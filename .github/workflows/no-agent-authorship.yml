@@ -1,0 +1,32 @@
+name: no-agent-authorship
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Reject commits crediting an agent
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            RANGE="HEAD"
+          else
+            RANGE="$BASE..HEAD"
+          fi
+          bad=0
+          for c in $(git rev-list "$RANGE"); do
+            if git log -1 --format='%B' "$c" | grep -Eiq '^(co-authored-by|signed-off-by):.*(claude|anthropic|codex|openai|chatgpt|copilot|cursor|gemini|devin|aider|bot|agent|noreply@)|generated (with|by) .*(claude|codex|copilot|cursor|gemini|chatgpt|aider|devin)' \
+              || git log -1 --format='%an %ae %cn %ce' "$c" | grep -Eiq 'claude|anthropic|openai|codex|copilot|cursor|gemini|devin|aider|\[bot\]'; then
+              echo "::error::commit $c credits an agent (see AGENTS.md)"
+              bad=1
+            fi
+          done
+          exit $bad

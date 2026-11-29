@@ -1,0 +1,7 @@
+#!/bin/sh
+# Reject any commit message that credits an AI agent.
+if grep -Eiq '^(co-authored-by|signed-off-by):.*(claude|anthropic|codex|openai|chatgpt|copilot|cursor|gemini|devin|aider|\bbot\b|\bagent\b|noreply@)' "$1" \
+  || grep -Eiq 'generated (with|by) .*(claude|codex|copilot|cursor|gemini|chatgpt|aider|devin)' "$1"; then
+  echo "commit rejected: agents may not be credited as authors (see AGENTS.md)" >&2
+  exit 1
+fi

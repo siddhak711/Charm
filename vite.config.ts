@@ -43,9 +43,11 @@ function anthropicProxy(key: string | undefined): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const key = env.ANTHROPIC_API_KEY || undefined;
-  // With a key present, the agent is the default. VITE_PROVIDER picks another:
+  // With the agent's key present, the agent is the default. VITE_PROVIDER picks another:
   // "anthropic" (the bare model) or "mock" (a fake model).
-  const provider = env.VITE_PROVIDER || (key ? "agent" : "mock");
+  // The agent reads the key of its own model service: OpenRouter's for openrouter:<vendor>/<model>, otherwise Anthropic's.
+  const agentKey = (env.CHARM_AGENT_MODEL || "").startsWith("openrouter:") ? env.OPENROUTER_API_KEY : key;
+  const provider = env.VITE_PROVIDER || (agentKey ? "agent" : "mock");
   const agentPort = env.CHARM_AGENT_PORT || "8123";
   const agentProxy: Record<string, ProxyOptions> = {
     "/api/agent": {

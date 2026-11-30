@@ -48,6 +48,8 @@ EOF
 uninstall() {
   for name in "${NAMES[@]}"; do
     launchctl bootout "$DOMAIN/com.charm.$name" 2>/dev/null || true
+    # Removal finishes after the command returns. Installing before then fails.
+    while launchctl print "$DOMAIN/com.charm.$name" >/dev/null 2>&1; do sleep 1; done
     rm -f "$AGENTS/com.charm.$name.plist"
   done
 }

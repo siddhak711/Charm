@@ -1,0 +1,32 @@
+// Layer 1: types. Shapes only. No logic, no imports.
+export type Role = "user" | "assistant";
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  input: string;
+  output?: string;
+}
+
+export interface Message {
+  id: string;
+  role: Role;
+  text: string;
+  tools: ToolCall[];
+  pending: boolean;
+}
+
+export type Chunk =
+  | { type: "text"; text: string }
+  | { type: "tool"; tool: ToolCall };
+
+export interface Provider {
+  name: string;
+  stream(history: Message[], signal: AbortSignal): AsyncIterable<Chunk>;
+}
+
+export interface Config {
+  provider: string;
+  tokenDelayMs: number;
+  storageKey: string;
+}

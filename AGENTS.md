@@ -13,3 +13,42 @@
 - Hide everything non-critical: no process narration, no command output, no file lists, no recaps, no option surveys. Give detail only when asked.
 - Ask a question only when blocked. One question, minimal options.
 - Never soften or omit a failure for the sake of brevity. Broken is stated as broken.
+
+## 3. Use pstack
+
+- Every agent on this project works through [pstack](https://github.com/michael-denyer/pstack-claude). Claude Code loads it automatically from `.claude/settings.json`. Any other tool: run `npx open-pstack` once, or follow that repo's install section for your tool.
+- Multi-file changes, design choices, and bugs with unknown cause go through its `poteto-mode` skill. One-file edits and questions: work directly.
+- Rules 1 and 2 of this file override anything pstack says.
+
+## 4. Layers
+
+All code lives in `src/<layer>/`. Order, earliest to latest:
+
+`types → config → repo → providers → service → runtime → ui → interface`
+
+| Layer | Its one job |
+| --- | --- |
+| types | Data shapes. No logic. |
+| config | Settings read from the environment. |
+| repo | Stored data (the saved conversation). |
+| providers | The outside world: model backends. |
+| service | The rules of one conversation turn. |
+| runtime | Live state while the app runs. |
+| ui | What is drawn on screen. |
+| interface | The entry point that starts the app. |
+
+- A file imports only from its own layer or the layer directly before it. Never a later layer. Never skip a layer.
+- Cross-layer imports target the layer's `index` only. If a later layer needs something from two layers back, the layer between re-exports it.
+- Each layer may use only the npm packages listed for it in `scripts/check-layers.mjs`.
+- Run `npm run layers` before every commit. CI blocks violations.
+
+## 5. File claims between agents
+
+An open pull request is a lock on every file it changes and every path in its claims block.
+
+- Before editing anything: `npm run claim -- check <path>...`. If it reports a claim by another pull request, do not touch that path. Pick other work or wait for the merge.
+- To start work: `npm run claim -- take <branch-name> <path>...`. This opens a draft pull request that claims the paths. A path ending in `/` claims the whole folder.
+- Need more files mid-task: `npm run claim -- add <path>...`.
+- See all claims: `npm run claim -- list`.
+- Claim the smallest set of files that covers the task. Release by merging or closing the pull request.
+- CI fails any pull request that overlaps an earlier open one. The earlier pull request wins.

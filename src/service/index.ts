@@ -1,0 +1,45 @@
+// Layer 5: service. The rules of one conversation turn. Imports: providers.
+import { clearMessages, getProvider, loadMessages, saveMessages } from "../providers";
+import type { Message } from "../providers";
+
+export type { Message, Role, ToolCall } from "../providers";
+
+export function loadHistory(): Message[] {
+  return loadMessages();
+}
+
+export function resetHistory(): void {
+  clearMessages();
+}
+
+export async function runTurn(
+  history: Message[],
+  text: string,
+  onChange: (messages: Message[]) => void,
+  signal: AbortSignal,
+): Promise<Message[]> {
+  const user: Message = { id: crypto.randomUUID(), role: "user", text, tools: [], pending: false };
+  let reply: Message = { id: crypto.randomUUID(), role: "assistant", text: "", tools: [], pending: true };
+  const base = [...history, user];
+  const emit = () => onChange([...base, reply]);
+  emit();
+
+  try {
+    for await (const chunk of getProvider().stream(base, signal)) {
+      reply =
+        chunk.type === "text"
+          ? { ...reply, text: reply.text + chunk.text }
+          : { ...reply, tools: [...reply.tools, chunk.tool] };
+      emit();
+    }
+  } catch (error) {
+    const stopped = error instanceof DOMException && error.name === "AbortError";
+    if (!stopped) reply = { ...reply, text: `${reply.text}\n[error] ${String(error)}` };
+  }
+
+  reply = { ...reply, text: reply.text.trimEnd(), pending: false };
+  const done = [...base, reply];
+  onChange(done);
+  saveMessages(done);
+  return done;
+}

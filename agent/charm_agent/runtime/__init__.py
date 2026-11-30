@@ -15,6 +15,14 @@ from ..service import (
     ResumeRequest,
     Settings,
     build_agent,
+    calendar_available,
+    calendar_connect_url,
+    calendar_connected,
+    calendar_tools,
+    drive_available,
+    drive_connect_url,
+    drive_connected,
+    drive_tools,
     gmail_available,
     gmail_connect_url,
     gmail_connected,
@@ -32,6 +40,8 @@ _log = logging.getLogger("uvicorn.error")
 _agent = None
 _stack: AsyncExitStack | None = None
 _gmail: list[Any] = []
+_drive: list[Any] = []
+_calendar: list[Any] = []
 _linkedin: list[Any] = []
 _linkedin_state = "disconnected"  # disconnected | connecting | connected
 _linkedin_error: str | None = None
@@ -52,7 +62,7 @@ async def _open_linkedin_tools() -> None:
         raise
     previous, _stack, _linkedin = _stack, stack, tools
     # In-flight turns finish on the old agent. The checkpointer is shared, so conversations carry over.
-    _agent = build_agent([*_gmail, *_linkedin])
+    _agent = build_agent([*_gmail, *_drive, *_calendar, *_linkedin])
     if previous:
         await previous.aclose()
 
@@ -60,10 +70,10 @@ async def _open_linkedin_tools() -> None:
 async def startup(accounts: bool = True) -> None:
     """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown().
 
-    accounts=False builds the agent with no Gmail or LinkedIn tools at all. Evals use it,
+    accounts=False builds the agent with no Gmail, Drive, Calendar or LinkedIn tools at all. Evals use it,
     so a test run can never read or act on the user's real accounts.
     """
-    global _agent, _gmail, _linkedin_state
+    global _agent, _gmail, _drive, _calendar, _linkedin_state
     if not accounts:
         _agent = build_agent([])
         return
@@ -78,7 +88,17 @@ async def startup(accounts: bool = True) -> None:
             _gmail = gmail_tools()
         except Exception as error:  # Boundary: a Composio outage must not stop the agent.
             _log.error("Gmail tools unavailable, starting without them: %s: %s", type(error).__name__, error)
-    _agent = build_agent([*_gmail, *_linkedin])
+    if drive_available():
+        try:
+            _drive = drive_tools()
+        except Exception as error:  # Boundary: a Composio outage must not stop the agent.
+            _log.error("Drive tools unavailable, starting without them: %s: %s", type(error).__name__, error)
+    if calendar_available():
+        try:
+            _calendar = calendar_tools()
+        except Exception as error:  # Boundary: a Composio outage must not stop the agent.
+            _log.error("Calendar tools unavailable, starting without them: %s: %s", type(error).__name__, error)
+    _agent = build_agent([*_gmail, *_drive, *_calendar, *_linkedin])
 
 
 async def connect_linkedin() -> None:
@@ -102,6 +122,8 @@ def connections() -> dict[str, dict[str, Any]]:
     available = gmail_available()
     return {
         "gmail": {"available": available, "connected": available and gmail_connected()},
+        "drive": {"available": drive_available(), "connected": drive_available() and drive_connected()},
+        "calendar": {"available": calendar_available(), "connected": calendar_available() and calendar_connected()},
         "linkedin": {
             "available": linkedin_available(),
             "connected": _linkedin_state == "connected",
@@ -112,10 +134,10 @@ def connections() -> dict[str, dict[str, Any]]:
 
 
 async def shutdown() -> None:
-    global _agent, _stack, _gmail, _linkedin, _linkedin_state, _linkedin_error
+    global _agent, _stack, _gmail, _drive, _calendar, _linkedin, _linkedin_state, _linkedin_error
     if _stack:
         await _stack.aclose()
-    _agent, _stack, _gmail, _linkedin = None, None, [], []
+    _agent, _stack, _gmail, _drive, _calendar, _linkedin = None, None, [], [], [], []
     _linkedin_state, _linkedin_error = "disconnected", None
 
 
@@ -222,7 +244,9 @@ __all__ = [
     "ResumeRequest",
     "Settings",
     "connect_linkedin",
+    "calendar_connect_url",
     "connections",
+    "drive_connect_url",
     "gmail_connect_url",
     "linkedin_ready",
     "resume_turn",

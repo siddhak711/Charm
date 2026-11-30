@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -12,8 +12,10 @@ from ..runtime import (
     ChatRequest,
     Event,
     ResumeRequest,
+    calendar_connect_url,
     connect_linkedin,
     connections,
+    drive_connect_url,
     gmail_connect_url,
     linkedin_ready,
     resume_turn,
@@ -70,14 +72,28 @@ def get_connections() -> dict[str, dict[str, object]]:
         raise HTTPException(status_code=502, detail=f"Could not reach Composio: {error}") from error
 
 
-@app.post("/connections/gmail")
-def connect_gmail() -> dict[str, str]:
-    if not connections()["gmail"]["available"]:
+def _composio_sign_in(name: str, connect_url: Callable[[], str]) -> dict[str, str]:
+    if not connections()[name.lower()]["available"]:
         raise HTTPException(status_code=400, detail="COMPOSIO_API_KEY is not set in .env.local")
     try:
-        return {"url": gmail_connect_url()}
+        return {"url": connect_url()}
     except Exception as error:  # Boundary: Composio is an outside service.
-        raise HTTPException(status_code=502, detail=f"Could not start the Gmail sign-in: {error}") from error
+        raise HTTPException(status_code=502, detail=f"Could not start the {name} sign-in: {error}") from error
+
+
+@app.post("/connections/gmail")
+def connect_gmail() -> dict[str, str]:
+    return _composio_sign_in("Gmail", gmail_connect_url)
+
+
+@app.post("/connections/drive")
+def connect_drive() -> dict[str, str]:
+    return _composio_sign_in("Drive", drive_connect_url)
+
+
+@app.post("/connections/calendar")
+def connect_calendar() -> dict[str, str]:
+    return _composio_sign_in("Calendar", calendar_connect_url)
 
 
 _tasks: set[asyncio.Task[None]] = set()

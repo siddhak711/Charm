@@ -21,6 +21,9 @@ from charm_evals.runtime import (  # noqa: E402
     compare,
     interval,
     list_suites,
+    pass_all,
+    pass_any,
+    wilson,
     load_suite,
     read_manifest,
     read_trials,
@@ -30,30 +33,44 @@ from charm_evals.runtime import (  # noqa: E402
 )
 
 
-def backend(script, judge_passes=True, model="fake:1"):
-    """script(message, call_number) -> list of agent events. call_number counts from 1."""
-    calls = {"n": 0, "judge": 0}
+def backend(script, verdict="pass", model="fake:1", writes=None):
+    """script(message, call_number) -> list of agent events. call_number counts from 1.
+    writes: files the fake agent leaves behind on every turn, on top of any seeded ones."""
+    calls = {"n": 0, "judge": 0, "judge_saw": ""}
+    disks = {}
 
     async def target(thread_id, message):
         calls["n"] += 1
+        disks.setdefault(thread_id, {}).update(writes or {})
         for event in script(message, calls["n"]):
             yield event
 
+    async def seed(thread_id, files):
+        disks.setdefault(thread_id, {}).update(files)
+
+    async def outcome(thread_id):
+        return dict(disks.get(thread_id, {}))
+
     async def judge(rubric, transcript):
         calls["judge"] += 1
-        return judge_passes, "scripted verdict"
+        calls["judge_saw"] = transcript
+        return verdict, "scripted verdict"
 
     @contextlib.contextmanager
     def meter():
         yield lambda: {"fake": {"input_tokens": 10, "output_tokens": 5}}
 
-    made = Backend(target=target, judge=judge, meter=meter, info={"model": model, "system_prompt": "p"})
+    made = Backend(target=target, seed=seed, outcome=outcome, judge=judge, meter=meter, info={"model": model, "system_prompt": "p"})
     return made, calls
 
 
-def suite_file(folder, cases, name="s.jsonl"):
+def swap(made, **parts):
+    return Backend(**{**{f: getattr(made, f) for f in ("target", "seed", "outcome", "judge", "meter", "info")}, **parts})
+
+
+def suite_file(folder, tasks, name="s.jsonl"):
     path = Path(folder) / name
-    path.write_text("\n".join(json.dumps(c) for c in cases) + "\n")
+    path.write_text("\n".join(json.dumps(c) for c in tasks) + "\n")
     return str(path)
 
 
@@ -75,7 +92,7 @@ GOOD = [
     {"type": "text", "text": "is 12:00 "},
     {"type": "text", "text": "UTC."},
 ]
-TIME_CASE = {
+TIME_TASK = {
     "id": "time",
     "turns": ["time?"],
     "checks": [{"type": "tool_called", "name": "current_time"}, {"type": "regex", "pattern": "\\d\\d:\\d\\d"}],
@@ -88,12 +105,12 @@ class Runs(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
 
     def test_pass_and_fail_are_recorded_with_transcript_and_usage(self):
-        cases = [TIME_CASE, {"id": "never", "turns": ["x"], "checks": [{"type": "contains", "value": "zebra"}]}]
+        tasks = [TIME_TASK, {"id": "never", "turns": ["x"], "checks": [{"type": "contains", "value": "zebra"}]}]
         made, _ = backend(lambda message, n: GOOD)
-        code, out, _ = cli(["run", suite_file(self.folder.name, cases), "--trials", "2"], made)
+        code, out, _ = cli(["run", suite_file(self.folder.name, tasks), "--trials", "2"], made)
         self.assertEqual(code, 0)
         run_id = run_id_of(out)
-        trials = {(t["case_id"], t["trial"]): t for t in read_trials(run_id)}
+        trials = {(t["task_id"], t["trial"]): t for t in read_trials(run_id)}
         self.assertEqual({k: t["status"] for k, t in trials.items()}, {("time", 1): "pass", ("time", 2): "pass", ("never", 1): "fail", ("never", 2): "fail"})
         steps = trials[("time", 1)]["turns"][0]["steps"]
         self.assertEqual([s["kind"] for s in steps], ["text", "tool", "text"])  # Text chunks merge; order is kept.
@@ -111,10 +128,9 @@ class Runs(unittest.TestCase):
             threads.append(thread_id)
             yield {"type": "text", "text": "ok" if len(threads) % 2 else "Bluefinch"}
 
-        made, _ = backend(None)
-        made = Backend(target=target, judge=made.judge, meter=made.meter, info=made.info)
-        case = {"id": "m", "turns": ["a", "b"], "checks": [{"type": "contains", "value": "bluefinch"}, {"type": "not_contains", "value": "ok"}]}
-        code, out, _ = cli(["run", suite_file(self.folder.name, [case]), "--trials", "2", "--concurrency", "1"], made)
+        made = swap(backend(None)[0], target=target)
+        task = {"id": "m", "turns": ["a", "b"], "checks": [{"type": "contains", "value": "bluefinch"}, {"type": "not_contains", "value": "ok"}]}
+        code, out, _ = cli(["run", suite_file(self.folder.name, [task]), "--trials", "2", "--concurrency", "1"], made)
         self.assertEqual(code, 0, out)
         self.assertEqual(threads[0], threads[1])
         self.assertNotEqual(threads[0], threads[2])  # Each trial gets a fresh conversation.
@@ -123,12 +139,12 @@ class Runs(unittest.TestCase):
         def script(message, n):
             return [{"type": "error", "message": "RateLimitError: slow down"}] if message == "bad" or n == 1 else GOOD
 
-        cases = [TIME_CASE, {**TIME_CASE, "id": "broken", "turns": ["bad"]}]
+        tasks = [TIME_TASK, {**TIME_TASK, "id": "broken", "turns": ["bad"]}]
         made, calls = backend(script)
-        code, out, _ = cli(["run", suite_file(self.folder.name, cases), "--concurrency", "1"], made)
+        code, out, _ = cli(["run", suite_file(self.folder.name, tasks), "--concurrency", "1"], made)
         self.assertEqual(code, 2)  # Errors make the run incomplete.
         self.assertEqual(calls["n"], 4)  # time: error then pass. broken: error twice.
-        status = {t["case_id"]: t["status"] for t in read_trials(run_id_of(out))}
+        status = {t["task_id"]: t["status"] for t in read_trials(run_id_of(out))}
         self.assertEqual(status, {"time": "pass", "broken": "error"})
         self.assertIn("score   100.0%", out)
         self.assertIn("INCOMPLETE", out)
@@ -140,9 +156,9 @@ class Runs(unittest.TestCase):
         def script(message, n):
             return [{"type": "error", "message": "down"}] if state["down"] and message == "bad" else GOOD
 
-        cases = [TIME_CASE, {**TIME_CASE, "id": "flaky", "turns": ["bad"]}]
+        tasks = [TIME_TASK, {**TIME_TASK, "id": "flaky", "turns": ["bad"]}]
         made, calls = backend(script)
-        _, out, _ = cli(["run", suite_file(self.folder.name, cases), "--retries", "0"], made)
+        _, out, _ = cli(["run", suite_file(self.folder.name, tasks), "--retries", "0"], made)
         run_id = run_id_of(out)
         state["down"], before = False, calls["n"]
         code, out, _ = cli(["run", "--resume", run_id], made)
@@ -152,22 +168,22 @@ class Runs(unittest.TestCase):
         self.assertNotIn("INCOMPLETE", out)
 
     def test_resume_refuses_a_changed_suite_or_model(self):
-        path = suite_file(self.folder.name, [TIME_CASE])
+        path = suite_file(self.folder.name, [TIME_TASK])
         made, _ = backend(lambda m, n: GOOD)
         run_id = run_id_of(cli(["run", path], made)[1])
         other, _ = backend(lambda m, n: GOOD, model="fake:2")
         code, _, err = cli(["run", "--resume", run_id], other)
         self.assertEqual(code, 2)
         self.assertIn("model differs", err)
-        suite_file(self.folder.name, [{**TIME_CASE, "turns": ["different"]}])
+        suite_file(self.folder.name, [{**TIME_TASK, "turns": ["different"]}])
         code, _, err = cli(["run", "--resume", run_id], made)
         self.assertEqual(code, 2)
         self.assertIn("changed since", err)
 
     def test_a_run_of_nothing_but_errors_stops_early(self):
-        cases = [{**TIME_CASE, "id": f"c{i}"} for i in range(20)]
+        tasks = [{**TIME_TASK, "id": f"c{i}"} for i in range(20)]
         made, calls = backend(lambda m, n: [{"type": "error", "message": "AuthenticationError"}])
-        code, _, err = cli(["run", suite_file(self.folder.name, cases), "--concurrency", "1", "--retries", "0"], made)
+        code, _, err = cli(["run", suite_file(self.folder.name, tasks), "--concurrency", "1", "--retries", "0"], made)
         self.assertEqual(code, 2)
         self.assertEqual(calls["n"], 5)
         self.assertIn("5 trials in a row errored", err)
@@ -179,32 +195,34 @@ class Runs(unittest.TestCase):
             await asyncio.sleep(5)
             yield {"type": "text", "text": "late"}
 
-        made, _ = backend(None)
-        made = Backend(target=target, judge=made.judge, meter=made.meter, info=made.info)
-        code, out, _ = cli(["run", suite_file(self.folder.name, [TIME_CASE]), "--timeout", "0.05", "--retries", "0"], made)
+        made = swap(backend(None)[0], target=target)
+        code, out, _ = cli(["run", suite_file(self.folder.name, [TIME_TASK]), "--timeout", "0.05", "--retries", "0"], made)
         trial = read_trials(run_id_of(out))[0]
         self.assertEqual((trial["status"], trial["error"]), ("error", "timed out after 0.05s"))
 
     def test_judge_verdict_and_judge_failure(self):
-        case = {"id": "j", "turns": ["x"], "checks": [{"type": "judge", "rubric": "is brief"}]}
-        path = suite_file(self.folder.name, [case])
-        for passes, expected in ((True, "pass"), (False, "fail")):
-            made, calls = backend(lambda m, n: GOOD, judge_passes=passes)
-            trial = read_trials(run_id_of(cli(["run", path], made)[1]))[0]
+        task = {"id": "j", "turns": ["x"], "checks": [{"type": "judge", "rubric": "is brief"}]}
+        path = suite_file(self.folder.name, [task])
+        for verdict, expected in (("pass", "pass"), ("fail", "fail"), ("unknown", "error")):
+            made, calls = backend(lambda m, n: GOOD, verdict=verdict, writes={"/a.txt": "kept"})
+            trial = read_trials(run_id_of(cli(["run", path, "--retries", "0"], made)[1]))[0]
             self.assertEqual((trial["status"], calls["judge"]), (expected, 1))
+        # An undecided judge leaves the trial unscored. It never becomes a pass or a fail.
+        self.assertIn("judge could not decide", trial["error"])
+        # The judge is shown the outcome, so it can check the agent's claims against it.
+        self.assertIn("FILES AFTER THE LAST TURN:\n--- /a.txt\nkept", calls["judge_saw"])
 
         async def broken(rubric, transcript):
             raise RuntimeError("judge down")
 
-        made, _ = backend(lambda m, n: GOOD)
-        made = Backend(target=made.target, judge=broken, meter=made.meter, info=made.info)
+        made = swap(backend(lambda m, n: GOOD)[0], judge=broken)
         trial = read_trials(run_id_of(cli(["run", path, "--retries", "0"], made)[1]))[0]
         self.assertEqual(trial["status"], "error")
         self.assertIn("grading failed", trial["error"])
 
     def test_filters_min_score_report_and_compare(self):
-        cases = [{**TIME_CASE, "id": f"c{i}", "tags": ["even" if i % 2 == 0 else "odd"]} for i in range(6)]
-        path = suite_file(self.folder.name, cases)
+        tasks = [{**TIME_TASK, "id": f"c{i}", "tags": ["even" if i % 2 == 0 else "odd"]} for i in range(6)]
+        path = suite_file(self.folder.name, tasks)
         good, _ = backend(lambda m, n: GOOD)
         bad, _ = backend(lambda m, n: [{"type": "text", "text": "no idea"}])
         code, out_a, _ = cli(["run", path, "--label", "bad", "--min-score", "0.9"], bad)
@@ -219,14 +237,112 @@ class Runs(unittest.TestCase):
         self.assertIn("verdict       B is better", out)
         code, out, _ = cli(["compare", b, b])
         self.assertIn("no detectable difference", out)
-        code, out, _ = cli(["report", b, "--case", "c0"])
+        code, out, _ = cli(["report", b, "--task", "c0"])
         self.assertIn("TOOL CALL current_time({}) -> 2026-01-01T12:00:00+00:00", out)
         code, out, _ = cli(["run", path, "--tag", "odd"], good)
-        self.assertEqual(read_manifest(run_id_of(out))["case_ids"], ["c1", "c3", "c5"])
-        code, _, err = cli(["run", path, "--case", "nope"], good)
+        self.assertEqual(read_manifest(run_id_of(out))["task_ids"], ["c1", "c3", "c5"])
+        code, _, err = cli(["run", path, "--task", "nope"], good)
         self.assertEqual(code, 2)
-        self.assertIn("no such case", err)
+        self.assertIn("no such task", err)
         self.assertIn(b, cli(["list"])[1])
+
+
+class Outcomes(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def test_files_are_seeded_and_the_outcome_is_graded_not_the_claim(self):
+        task = {
+            "id": "report",
+            "turns": ["Summarise /in.txt into /out.txt"],
+            "files": {"/in.txt": "raw notes"},
+            "checks": [
+                {"type": "file_contains", "path": "/in.txt", "value": "raw notes"},
+                {"type": "file_exists", "path": "/out.txt"},
+                {"type": "file_matches", "path": "/out.txt", "pattern": "^Summary"},
+                {"type": "file_equals", "path": "/out.txt", "value": "Summary: notes\n"},
+                {"type": "file_absent", "path": "/scratch.txt"},
+            ],
+        }
+        path = suite_file(self.folder.name, [task])
+        says_done = [{"type": "text", "text": "Done, I wrote /out.txt."}]
+        honest, _ = backend(lambda m, n: says_done, writes={"/out.txt": "Summary: notes"})
+        liar, _ = backend(lambda m, n: says_done)
+        trial = read_trials(run_id_of(cli(["run", path], honest)[1]))[0]
+        self.assertEqual((trial["status"], trial["files"]), ("pass", {"/in.txt": "raw notes", "/out.txt": "Summary: notes"}))
+        trial = read_trials(run_id_of(cli(["run", path], liar)[1]))[0]
+        self.assertEqual(trial["status"], "fail")
+        self.assertEqual([c["passed"] for c in trial["checks"]], [True, False, False, False, True])
+
+    def test_tool_input_matching(self):
+        call = [{"type": "tool", "id": "1", "name": "write_file", "input": json.dumps({"file_path": "/src/a.py", "content": "x"})}, {"type": "text", "text": "ok"}]
+        def run(check):
+            made, _ = backend(lambda m, n: call)
+            task = {"id": "t", "turns": ["x"], "checks": [{"type": "tool_called", "name": "write_file", **check}]}
+            return read_trials(run_id_of(cli(["run", suite_file(self.folder.name, [task])], made)[1]))[0]["status"]
+        self.assertEqual(run({"input": {"file_path": "/src/*"}}), "pass")
+        self.assertEqual(run({"input": {"file_path": "/src/a.py", "content": "x"}}), "pass")
+        self.assertEqual(run({"input": {"file_path": "/docs/*"}}), "fail")
+        self.assertEqual(run({"input": {"mode": "w"}}), "fail")
+
+    def test_partial_credit_threshold_and_required_checks(self):
+        def task(**extra):
+            return {
+                "id": "t",
+                "turns": ["x"],
+                "threshold": 0.6,
+                "checks": [
+                    {"type": "contains", "value": "12:00", "weight": 3},
+                    {"type": "contains", "value": "zebra", "weight": 1, **extra},
+                    {"type": "tool_called", "name": "current_time", "weight": 1},
+                ],
+            }
+        made, _ = backend(lambda m, n: GOOD)
+        code, out, _ = cli(["run", suite_file(self.folder.name, [task()])], made)
+        trial = read_trials(run_id_of(out))[0]
+        self.assertEqual((trial["status"], trial["score"]), ("pass", 0.8))  # 4 of 5 weight, over the 0.6 bar.
+        self.assertIn("score   100.0%", out)
+        self.assertIn("credit  80.0%", out)
+        trial = read_trials(run_id_of(cli(["run", suite_file(self.folder.name, [task(required=True)])], made)[1]))[0]
+        self.assertEqual((trial["status"], trial["score"]), ("fail", 0.8))  # A required check failed.
+        with self.assertRaises(EvalError):  # Weights without a threshold would be silently ignored.
+            load_suite(suite_file(self.folder.name, [{"id": "t", "turns": ["x"], "checks": [{"type": "contains", "value": "a", "weight": 2}]}]))
+
+    def test_reference_must_pass_its_own_checks(self):
+        task = {
+            "id": "t",
+            "turns": ["Write hello to /a.txt and say so"],
+            "checks": [
+                {"type": "file_contains", "path": "/a.txt", "value": "hello"},
+                {"type": "tool_called", "name": "write_file"},
+                {"type": "contains", "value": "wrote"},
+                {"type": "judge", "rubric": "polite"},  # Judge checks are skipped: no model at validate time.
+            ],
+            "reference": {"answer": "I wrote it.", "tool_calls": [{"name": "write_file", "input": {"file_path": "/a.txt"}}], "files": {"/a.txt": "hello"}},
+        }
+        validate(load_suite(suite_file(self.folder.name, [task])))
+        task["checks"][0]["value"] = "goodbye"  # A check the reference cannot meet: the task is broken.
+        with self.assertRaises(EvalError) as caught:
+            validate(load_suite(suite_file(self.folder.name, [task])))
+        self.assertIn("its own reference fails its checks", str(caught.exception))
+
+    def test_regression_suite_fails_the_run_and_capability_suite_flags_saturation(self):
+        head = {"suite": {"kind": "regression", "description": "must keep working"}}
+        tasks = [TIME_TASK, {"id": "never", "turns": ["x"], "checks": [{"type": "contains", "value": "zebra"}]}]
+        made, _ = backend(lambda m, n: GOOD)
+        code, out, _ = cli(["run", suite_file(self.folder.name, [head, *tasks]), "--trials", "3"], made)
+        self.assertEqual(code, 1)
+        self.assertIn("REGRESSION: never", out)
+        self.assertIn("0% over 3+ trials: never", out)
+        self.assertIn("pass^3  50.0%", out)
+        self.assertEqual(load_suite(suite_file(self.folder.name, [head, *tasks])).kind, "regression")
+        code, out, _ = cli(["run", suite_file(self.folder.name, [TIME_TASK, {**TIME_TASK, "id": "b"}])], made)
+        self.assertEqual(code, 0)
+        self.assertIn("SATURATED", out)
+        self.assertIn("from trial counts", out)
+        code, out, _ = cli(["report", "latest", "--failures"])
+        self.assertEqual(out.strip(), "every trial passed")
 
 
 class Suites(unittest.TestCase):
@@ -247,32 +363,56 @@ class Suites(unittest.TestCase):
             "unknown field": {"id": "a", "turns": ["x"], "check": [], "checks": [{"type": "contains", "value": "x"}]},
         }
         with tempfile.TemporaryDirectory() as folder:
-            for label, case in bad.items():
+            for label, task in bad.items():
                 with self.subTest(label), self.assertRaises(EvalError):
-                    validate(load_suite(suite_file(folder, [case])))
+                    validate(load_suite(suite_file(folder, [task])))
             with self.assertRaises(EvalError):
-                load_suite(suite_file(folder, [TIME_CASE, TIME_CASE]))  # Duplicate id.
+                load_suite(suite_file(folder, [TIME_TASK, TIME_TASK]))  # Duplicate id.
             made, calls = backend(lambda m, n: GOOD)
             code, _, _ = cli(["run", suite_file(folder, [bad["unknown check"]])], made)
             self.assertEqual((code, calls["n"]), (2, 0))
 
 
 class Stats(unittest.TestCase):
-    def trial(self, case_id, number, status):
-        return {"case_id": case_id, "trial": number, "status": status, "checks": [], "turns": [], "error": None, "seconds": 1.0, "usage": {}}
+    def trial(self, task_id, number, status):
+        score = {"pass": 1.0, "fail": 0.0, "error": None}[status]
+        return {"task_id": task_id, "trial": number, "status": status, "score": score, "checks": [], "turns": [], "files": {}, "error": None, "seconds": 1.0, "seconds_to_first_text": None, "usage": {}}
 
     def test_score_is_the_mean_of_case_rates_not_of_trials(self):
-        # Case a: 1 of 1. Case b: 1 of 3 scored, 1 error. Mean of rates = (1 + 1/3) / 2.
+        # Task a: 1 of 1. Task b: 1 of 3 scored, 1 error. Mean of rates = (1 + 1/3) / 2.
         trials = [self.trial("a", 1, "pass"), self.trial("b", 1, "pass"), self.trial("b", 2, "fail"), self.trial("b", 3, "fail"), self.trial("b", 4, "error")]
         summary = summarize(trials, ["a", "b", "c"], 4)
         self.assertAlmostEqual(summary["score"], 2 / 3)
-        self.assertEqual((summary["cases_scored"], summary["errors"], summary["missing"]), (2, 1, 7))
+        self.assertEqual((summary["tasks_scored"], summary["errors"], summary["missing"]), (2, 1, 7))
 
     def test_interval(self):
         self.assertIsNone(interval([1.0]))
-        self.assertEqual(interval([1.0] * 10), (1.0, 1.0))
+        self.assertIsNone(interval([1.0] * 10))  # No spread: no falsely exact interval.
         low, high = interval([0.0, 1.0] * 50)
-        self.assertTrue(0.38 < low < 0.5 < high < 0.62, (low, high))  # Normal theory: 0.5 +/- 0.098.
+        # sd = 0.5025, se = 0.05025, t(99) = 1.984: 0.5 +/- 0.0997.
+        self.assertAlmostEqual(low, 0.5 - 0.0997, places=3)
+        self.assertAlmostEqual(high, 0.5 + 0.0997, places=3)
+        low, high = interval([0.0, 1.0, 1.0])  # mean 2/3, se 1/3, t(2) = 4.303: clipped to [0, 1].
+        self.assertEqual((low, high), (0.0, 1.0))
+        low, high = wilson(45, 50)  # Textbook value: 0.786 to 0.957.
+        self.assertAlmostEqual(low, 0.786, places=3)
+        self.assertAlmostEqual(high, 0.957, places=3)
+
+    def test_all_passing_run_still_gets_a_real_interval(self):
+        summary = summarize([self.trial(f"t{i}", n, "pass") for i in range(10) for n in (1, 2, 3)], [f"t{i}" for i in range(10)], 3)
+        low, high = summary["ci95"]
+        self.assertEqual((summary["score"], summary["ci_method"], high), (1.0, "trials", 1.0))
+        self.assertAlmostEqual(low, 0.886, places=3)  # Wilson for 30 of 30.
+
+    def test_pass_at_k_and_pass_all_k(self):
+        # 2 passes in 4 trials, k=2: C(2,2)/C(4,2) = 1/6 for all, 1 - C(2,2)/C(4,2) = 5/6 for any.
+        self.assertAlmostEqual(pass_all(2, 4, 2), 1 / 6)
+        self.assertAlmostEqual(pass_any(2, 4, 2), 5 / 6)
+        self.assertEqual((pass_all(3, 4, 1), pass_any(3, 4, 1)), (0.75, 0.75))  # k=1 is the plain pass rate.
+        trials = [self.trial("a", n, "pass") for n in (1, 2, 3)] + [self.trial("b", n, s) for n, s in ((1, "pass"), (2, "fail"), (3, "fail"))]
+        summary = summarize(trials, ["a", "b"], 3)
+        self.assertAlmostEqual(summary["score"], 2 / 3)
+        self.assertEqual((summary["pass_any_k"], summary["pass_all_k"]), (1.0, 0.5))
 
     def test_compare_pairs_cases_and_needs_evidence(self):
         def run(rates):
@@ -284,7 +424,7 @@ class Stats(unittest.TestCase):
         result = compare(a, one_flip)
         self.assertAlmostEqual(result["delta"], 0.05)
         self.assertEqual(result["verdict"], "no detectable difference")
-        self.assertEqual([c["case_id"] for c in result["changed"]], ["c10"])
+        self.assertEqual([c["task_id"] for c in result["changed"]], ["c10"])
         worse = compare(a, run({c: False for c in ids[:15]}))
         self.assertEqual((worse["verdict"], worse["shared"], worse["only_a"]), ("B is worse", 15, ids[15:]))
 

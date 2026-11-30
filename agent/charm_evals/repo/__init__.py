@@ -10,18 +10,39 @@ from pathlib import Path
 from typing import Any
 
 from ..config import *  # noqa: F403
-from ..config import Case, Check, EvalError, Manifest, Suite, Summary, Trial, settings
+from ..config import Check, EvalError, Manifest, Reference, Suite, Summary, Task, Trial, settings
 from ..config import __all__ as _config
 
 
-def _case(raw: Any, where: str) -> Case:
+def _texts(raw: Any, where: str, field: str) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
+        raise EvalError(f'{where}: "{field}" must map file paths to their text')
+    return tuple(raw.items())
+
+
+def _reference(raw: Any, where: str) -> Reference:
+    if not isinstance(raw, dict) or set(raw) - {"answer", "tool_calls", "files"}:
+        raise EvalError(f'{where}: "reference" takes only "answer", "tool_calls" and "files"')
+    calls = raw.get("tool_calls", [])
+    if not isinstance(calls, list) or not all(isinstance(c, dict) and isinstance(c.get("name"), str) for c in calls):
+        raise EvalError(f'{where}: reference "tool_calls" must be a list of {{"name": ..., "input": {{...}}}}')
+    if not isinstance(raw.get("answer", ""), str):
+        raise EvalError(f'{where}: reference "answer" must be a string')
+    return Reference(
+        answer=raw.get("answer", ""),
+        tool_calls=tuple((c["name"], c.get("input", {})) for c in calls),
+        files=_texts(raw.get("files", {}), where, "reference.files"),
+    )
+
+
+def _task(raw: Any, where: str) -> Task:
     if not isinstance(raw, dict):
-        raise EvalError(f"{where}: a case must be a JSON object")
-    unknown = set(raw) - {"id", "turns", "checks", "tags"}
+        raise EvalError(f"{where}: a task must be a JSON object")
+    unknown = set(raw) - {"id", "turns", "checks", "tags", "files", "threshold", "reference"}
     if unknown:
         raise EvalError(f"{where}: unknown field(s) {sorted(unknown)}")
-    case_id, turns, checks, tags = raw.get("id"), raw.get("turns"), raw.get("checks"), raw.get("tags", [])
-    if not isinstance(case_id, str) or not case_id:
+    task_id, turns, checks, tags = raw.get("id"), raw.get("turns"), raw.get("checks"), raw.get("tags", [])
+    if not isinstance(task_id, str) or not task_id:
         raise EvalError(f'{where}: "id" must be a non-empty string')
     if not isinstance(turns, list) or not turns or not all(isinstance(t, str) and t for t in turns):
         raise EvalError(f'{where}: "turns" must be a non-empty list of user messages')
@@ -29,12 +50,31 @@ def _case(raw: Any, where: str) -> Case:
         raise EvalError(f'{where}: "checks" must be a non-empty list')
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         raise EvalError(f'{where}: "tags" must be a list of strings')
+    threshold = raw.get("threshold")
+    if threshold is not None and (isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 < threshold <= 1):
+        raise EvalError(f'{where}: "threshold" must be a number above 0 and at most 1')
     parsed = []
     for check in checks:
         if not isinstance(check, dict) or not isinstance(check.get("type"), str):
             raise EvalError(f'{where}: every check needs a string "type"')
-        parsed.append(Check(type=check["type"], args={k: v for k, v in check.items() if k != "type"}))
-    return Case(id=case_id, turns=tuple(turns), checks=tuple(parsed), tags=tuple(tags))
+        weight, required = check.get("weight", 1), check.get("required", False)
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight <= 0:
+            raise EvalError(f'{where}: check "weight" must be a number above 0')
+        if not isinstance(required, bool):
+            raise EvalError(f'{where}: check "required" must be true or false')
+        if threshold is None and ("weight" in check or "required" in check):
+            raise EvalError(f'{where}: "weight" and "required" only mean something on a task with a "threshold"')
+        args = {k: v for k, v in check.items() if k not in ("type", "weight", "required")}
+        parsed.append(Check(type=check["type"], args=args, weight=float(weight), required=required))
+    return Task(
+        id=task_id,
+        turns=tuple(turns),
+        checks=tuple(parsed),
+        tags=tuple(tags),
+        files=_texts(raw.get("files", {}), where, "files"),
+        threshold=threshold,
+        reference=_reference(raw["reference"], where) if "reference" in raw else None,
+    )
 
 
 def suite_path(name: str) -> Path:
@@ -51,8 +91,9 @@ def load_suite(name: str) -> Suite:
     if not path.is_file():
         raise EvalError(f"no suite at {path}. Suites: {', '.join(list_suites()) or 'none'}")
     data = path.read_bytes()
-    cases: list[Case] = []
+    tasks: list[Task] = []
     seen: set[str] = set()
+    kind, description = "capability", ""
     for number, line in enumerate(data.decode().splitlines(), 1):
         if not line.strip():
             continue
@@ -61,21 +102,29 @@ def load_suite(name: str) -> Suite:
             raw = json.loads(line)
         except json.JSONDecodeError as error:
             raise EvalError(f"{where}: not valid JSON ({error.msg})") from None
-        case = _case(raw, where)
-        if case.id in seen:
-            raise EvalError(f'{where}: duplicate case id "{case.id}"')
-        seen.add(case.id)
-        cases.append(case)
-    if not cases:
-        raise EvalError(f"{path.name}: no cases")
-    return Suite(name=path.stem, sha256=hashlib.sha256(data).hexdigest(), cases=tuple(cases))
+        # An optional first line describes the suite: {"suite": {"kind": "regression", "description": "..."}}
+        if isinstance(raw, dict) and set(raw) == {"suite"} and not tasks:
+            head = raw["suite"]
+            if not isinstance(head, dict) or set(head) - {"kind", "description"} or head.get("kind", kind) not in ("capability", "regression"):
+                raise EvalError(f'{where}: suite line takes "kind" (capability or regression) and "description"')
+            kind, description = head.get("kind", kind), str(head.get("description", ""))
+            continue
+        task = _task(raw, where)
+        if task.id in seen:
+            raise EvalError(f'{where}: duplicate task id "{task.id}"')
+        seen.add(task.id)
+        tasks.append(task)
+    if not tasks:
+        raise EvalError(f"{path.name}: no tasks")
+    return Suite(name=path.stem, sha256=hashlib.sha256(data).hexdigest(), tasks=tuple(tasks), kind=kind, description=description)
 
 
 def list_runs() -> list[str]:
-    """Run ids, oldest first. Ids start with a UTC timestamp, so name order is time order."""
+    """Run ids, oldest first, by the start time in each manifest."""
     if not settings.runs_dir.is_dir():
         return []
-    return sorted(p.name for p in settings.runs_dir.iterdir() if (p / "manifest.json").is_file())
+    started = {p.name: json.loads((p / "manifest.json").read_text())["started_at"] for p in settings.runs_dir.iterdir() if (p / "manifest.json").is_file()}
+    return sorted(started, key=lambda run_id: (started[run_id], run_id))
 
 
 def resolve_run(ref: str) -> str:
@@ -109,7 +158,7 @@ def append_trial(run_id: str, trial: Trial) -> None:
 
 
 def read_trials(run_id: str) -> list[Trial]:
-    """The latest record for each (case, trial). A resumed run appends over earlier errors."""
+    """The latest record for each (task, trial). A resumed run appends over earlier errors."""
     path = settings.runs_dir / run_id / "trials.jsonl"
     latest: dict[tuple[str, int], Trial] = {}
     if path.is_file():
@@ -119,7 +168,7 @@ def read_trials(run_id: str) -> list[Trial]:
                 trial: Trial = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            latest[(trial["case_id"], trial["trial"])] = trial
+            latest[(trial["task_id"], trial["trial"])] = trial
     return list(latest.values())
 
 

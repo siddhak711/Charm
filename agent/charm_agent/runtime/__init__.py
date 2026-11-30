@@ -6,7 +6,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
-from ..service import ChatRequest, ErrorEvent, Event, Settings, build_agent, settings
+from ..service import ChatRequest, ErrorEvent, Event, Settings, build_agent, files_from_state, files_to_state, settings
 
 _agent = None
 
@@ -64,4 +64,15 @@ async def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
         yield failure
 
 
-__all__ = ["ChatRequest", "Event", "Settings", "run_turn", "settings"]
+async def seed_files(thread_id: str, files: dict[str, str]) -> None:
+    """Put files into a thread's virtual file system, normally before its first turn."""
+    await _get_agent().aupdate_state({"configurable": {"thread_id": thread_id}}, files_to_state(files))
+
+
+async def read_files(thread_id: str) -> dict[str, str]:
+    """A thread's virtual file system as it stands now: path -> text."""
+    state = await _get_agent().aget_state({"configurable": {"thread_id": thread_id}})
+    return files_from_state(state.values)
+
+
+__all__ = ["ChatRequest", "Event", "Settings", "read_files", "run_turn", "seed_files", "settings"]

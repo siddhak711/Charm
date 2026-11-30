@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import { loadHistory, resetHistory, runTurn } from "../service";
 import type { Message } from "../service";
 
+export { providerLabel } from "../service";
 export type { Message, Role, ToolCall } from "../service";
 
 export interface Chat {

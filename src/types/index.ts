@@ -25,8 +25,13 @@ export interface Provider {
   stream(history: Message[], signal: AbortSignal): AsyncIterable<Chunk>;
 }
 
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface Config {
   provider: string;
+  model: string;
+  effort: Effort;
+  system: string;
   tokenDelayMs: number;
   storageKey: string;
 }

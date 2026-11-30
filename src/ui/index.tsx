@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { useChat } from "../runtime";
+import { providerLabel, useChat } from "../runtime";
 import type { Message, ToolCall } from "../runtime";
 import "./styles.css";
 
@@ -90,7 +90,9 @@ export function App() {
   return (
     <main className="app">
       <header className="bar">
-        <h1>Charm</h1>
+        <h1>
+          Charm <span className="label">{providerLabel()}</span>
+        </h1>
         <button type="button" className="ghost" onClick={chat.reset} disabled={chat.messages.length === 0}>
           Clear
         </button>

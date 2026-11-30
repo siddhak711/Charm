@@ -1,5 +1,7 @@
 // Layer 5: service. The rules of one conversation turn. Imports: providers.
 import { clearMessages, getProvider, loadMessages, saveMessages } from "../providers";
+
+export { providerLabel } from "../providers";
 import type { Message } from "../providers";
 
 export type { Message, Role, ToolCall } from "../providers";
@@ -34,7 +36,7 @@ export async function runTurn(
     }
   } catch (error) {
     const stopped = error instanceof DOMException && error.name === "AbortError";
-    if (!stopped) reply = { ...reply, text: `${reply.text}\n[error] ${String(error)}` };
+    if (!stopped) reply = { ...reply, text: `${reply.text}\n[error] ${error instanceof Error ? error.message : String(error)}` };
   }
 
   reply = { ...reply, text: reply.text.trimEnd(), pending: false };

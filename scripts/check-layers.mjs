@@ -11,7 +11,7 @@ const PACKAGES = {
   types: [],
   config: [],
   repo: [],
-  providers: [],
+  providers: ["@anthropic-ai/sdk"],
   service: [],
   runtime: ["react"],
   ui: ["react", "motion"],

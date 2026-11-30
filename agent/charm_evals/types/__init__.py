@@ -35,7 +35,8 @@ class Task:
     turns: tuple[str, ...]
     checks: tuple[Check, ...]
     tags: tuple[str, ...] = ()
-    files: tuple[tuple[str, str], ...] = ()  # The agent's file system before the first turn.
+    files: tuple[tuple[str, str], ...] = ()  # The agent's files folder before the first turn.
+    approvals: Literal["approve", "reject"] = "approve"  # The answer when the agent asks leave to act.
     threshold: float | None = None  # None: every check must pass. Else: weighted score needed.
     reference: Reference | None = None
 
@@ -64,9 +65,11 @@ class Evidence:
 
 
 class Step(TypedDict, total=False):
-    """One thing the agent did inside a turn, in order: a run of text, or a tool call."""
+    """One thing that happened inside a turn, in order: a run of text, a tool call, or the
+    agent pausing to ask leave for a tool call (with the answer the harness gave)."""
 
-    kind: Literal["text", "tool"]
+    kind: Literal["text", "tool", "approval"]
+    decision: str
     text: str
     id: str
     name: str
@@ -178,10 +181,15 @@ Judge = Callable[[str, str], Awaitable[tuple[Verdict, str]]]
 """(rubric, transcript) -> (verdict, reasoning). unknown: the transcript cannot settle it."""
 
 Seed = Callable[[str, dict[str, str]], Awaitable[None]]
-"""(thread_id, files) -> puts the files into that conversation's file system."""
+"""(thread_id, files) -> a clean files folder for that conversation, holding exactly these files.
+Called before every trial, with no files if the task has none."""
 
 Outcome = Callable[[str], Awaitable[dict[str, str]]]
-"""thread_id -> that conversation's file system now, path -> text."""
+"""thread_id -> that conversation's files folder now, path -> text."""
+
+Resume = Callable[[str, list[str]], AsyncIterator[dict[str, Any]]]
+"""(thread_id, decisions) -> the rest of a turn that paused for approval. One decision,
+approve or reject, per pending request, in order."""
 
 Meter = Callable[[], AbstractContextManager[Callable[[], dict[str, dict[str, Any]]]]]
 """Context manager that counts tokens used inside it. Yields a reader: model name -> counts."""
@@ -192,11 +200,13 @@ class Backend:
     """The system under test plus the things needed to score it. Tests swap in fakes."""
 
     target: Target
+    resume: Resume
     seed: Seed
     outcome: Outcome
     judge: Judge
     meter: Meter
     info: dict[str, Any]
+    max_concurrency: int | None = None  # Most trials the backend can keep apart at once. None: no limit.
 
 
 @dataclass(frozen=True)
@@ -235,6 +245,7 @@ __all__ = [
     "Meter",
     "Outcome",
     "Reference",
+    "Resume",
     "RunOptions",
     "Seed",
     "Status",

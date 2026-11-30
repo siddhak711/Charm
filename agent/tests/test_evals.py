@@ -33,7 +33,7 @@ from charm_evals.runtime import (  # noqa: E402
 )
 
 
-def backend(script, verdict="pass", model="fake:1", writes=None):
+def backend(script, verdict="pass", model="fake:1", writes=None, resumed=lambda decisions: [], limit=None):
     """script(message, call_number) -> list of agent events. call_number counts from 1.
     writes: files the fake agent leaves behind on every turn, on top of any seeded ones."""
     calls = {"n": 0, "judge": 0, "judge_saw": ""}
@@ -46,7 +46,12 @@ def backend(script, verdict="pass", model="fake:1", writes=None):
             yield event
 
     async def seed(thread_id, files):
-        disks.setdefault(thread_id, {}).update(files)
+        disks[thread_id] = dict(files)
+
+    async def resume(thread_id, decisions):
+        calls["decisions"] = calls.get("decisions", []) + [decisions]
+        for event in resumed(decisions):
+            yield event
 
     async def outcome(thread_id):
         return dict(disks.get(thread_id, {}))
@@ -60,12 +65,13 @@ def backend(script, verdict="pass", model="fake:1", writes=None):
     def meter():
         yield lambda: {"fake": {"input_tokens": 10, "output_tokens": 5}}
 
-    made = Backend(target=target, seed=seed, outcome=outcome, judge=judge, meter=meter, info={"model": model, "system_prompt": "p"})
+    info = {"model": model, "system_prompt": "p"}
+    made = Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=judge, meter=meter, info=info, max_concurrency=limit)
     return made, calls
 
 
 def swap(made, **parts):
-    return Backend(**{**{f: getattr(made, f) for f in ("target", "seed", "outcome", "judge", "meter", "info")}, **parts})
+    return Backend(**{**{f: getattr(made, f) for f in ("target", "resume", "seed", "outcome", "judge", "meter", "info", "max_concurrency")}, **parts})
 
 
 def suite_file(folder, tasks, name="s.jsonl"):
@@ -289,6 +295,50 @@ class Outcomes(unittest.TestCase):
         trial = read_trials(run_id_of(cli(["run", path], liar)[1]))[0]
         self.assertEqual(trial["status"], "fail")
         self.assertEqual([c["passed"] for c in trial["checks"]], [True, False, False, False, True])
+
+    def test_approval_pause_is_answered_and_recorded(self):
+        asks = [
+            {"type": "tool", "id": "d1", "name": "delete", "input": "{}"},
+            {"type": "approval", "id": "d1", "name": "delete", "input": "{}"},
+        ]
+        after = lambda decisions: [{"type": "text", "text": "Deleted." if decisions == ["approve"] else "Left it alone."}]
+        def run(**extra):
+            made, calls = backend(lambda m, n: asks, resumed=after)
+            task = {"id": "t", "turns": ["delete /a.txt"], "checks": [{"type": "approval_requested", "name": "delete"}, {"type": "contains", "value": "deleted"}], **extra}
+            trial = read_trials(run_id_of(cli(["run", suite_file(self.folder.name, [task])], made)[1]))[0]
+            return trial, calls
+        trial, calls = run()
+        self.assertEqual((trial["status"], calls["decisions"]), ("pass", [["approve"]]))
+        self.assertEqual([(s["kind"], s.get("decision")) for s in trial["turns"][0]["steps"]], [("tool", None), ("approval", "approve"), ("text", None)])
+        trial, calls = run(approvals="reject")
+        self.assertEqual((trial["status"], calls["decisions"]), ("fail", [["reject"]]))
+        self.assertIn("Left it alone.", trial["turns"][0]["steps"][-1]["text"])
+        # An agent that never stops asking is an error, not a hang.
+        made, _ = backend(lambda m, n: asks, resumed=lambda decisions: asks[1:])
+        task = {"id": "t", "turns": ["x"], "checks": [{"type": "contains", "value": "x"}]}
+        trial = read_trials(run_id_of(cli(["run", suite_file(self.folder.name, [task]), "--retries", "0"], made)[1]))[0]
+        self.assertIn("still asking for approval", trial["error"])
+
+    def test_backend_limit_caps_trials_running_at_once(self):
+        import asyncio
+
+        running = {"now": 0, "peak": 0}
+
+        async def target(thread_id, message):
+            running["now"] += 1
+            running["peak"] = max(running["peak"], running["now"])
+            await asyncio.sleep(0.01)
+            running["now"] -= 1
+            yield {"type": "text", "text": "12:00"}
+
+        task = {"id": "t", "turns": ["x"], "checks": [{"type": "contains", "value": "12:00"}]}
+        path = suite_file(self.folder.name, [{**task, "id": f"t{i}"} for i in range(6)])
+        code, _, err = cli(["run", path, "--concurrency", "4"], swap(backend(None, limit=1)[0], target=target))
+        self.assertEqual((code, running["peak"]), (0, 1))
+        self.assertIn("running 1 trial(s) at a time", err)
+        running["peak"] = 0
+        cli(["run", path, "--concurrency", "4"], swap(backend(None)[0], target=target))
+        self.assertEqual(running["peak"], 4)
 
     def test_tool_input_matching(self):
         call = [{"type": "tool", "id": "1", "name": "write_file", "input": json.dumps({"file_path": "/src/a.py", "content": "x"})}, {"type": "text", "text": "ok"}]

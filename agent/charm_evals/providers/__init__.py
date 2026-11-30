@@ -4,9 +4,12 @@ Third-party imports are made inside functions so everything except a live run wo
 on a bare Python install (the harness tests run without the agent's dependencies).
 """
 
+import atexit
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from importlib import metadata
@@ -79,25 +82,76 @@ def _version(package: str) -> str:
         return ""
 
 
+_MAX_SHOWN = 1_000_000  # Bytes. A larger file is listed in the outcome but its text is not kept.
+
+
+def _wipe(root: Path) -> None:
+    for entry in root.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for path, text in files.items():
+        target = (root / path.lstrip("/")).resolve()
+        if not target.is_relative_to(root):
+            raise EvalError(f"file {path!r} would land outside the eval files folder")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+
+def _read(root: Path) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for entry in sorted(root.rglob("*")):
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        name = "/" + entry.relative_to(root).as_posix()
+        size = entry.stat().st_size
+        try:
+            found[name] = entry.read_text() if size <= _MAX_SHOWN else f"<{size} bytes, not shown>"
+        except UnicodeDecodeError:
+            found[name] = f"<not text, {size} bytes>"
+    return found
+
+
 def agent_backend(model: str | None = None, system_prompt: str | None = None) -> Backend:
     """The real agent, run in this process. model and system_prompt override .env.local."""
-    # charm_agent reads its settings once, at import. Overrides must be in place before that.
-    if "charm_agent.config" in sys.modules and (model or system_prompt is not None):
-        raise EvalError("the agent is already loaded; model and prompt can no longer be changed")
+    # charm_agent reads its settings once, at import. Everything below must be in place before that.
+    if "charm_agent.config" in sys.modules:
+        raise EvalError("the agent is already loaded in this process; evals must load it themselves")
     if model:
         os.environ["CHARM_AGENT_MODEL"] = model
     if system_prompt is not None:
         os.environ["CHARM_AGENT_SYSTEM_PROMPT"] = system_prompt
+    # The agent works in one real folder, by default the user's own. Evals get a throwaway one.
+    root = Path(tempfile.mkdtemp(prefix="charm-eval-files-")).resolve()
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    os.environ["CHARM_AGENT_FILES_DIR"] = str(root)
 
-    from charm_agent.runtime import ChatRequest, read_files, run_turn, seed_files
+    from charm_agent.runtime import ChatRequest, ResumeRequest, resume_turn, run_turn
     from charm_agent.runtime import settings as agent
 
+    if agent.files_dir.resolve() != root:
+        raise EvalError(f"the agent would use {agent.files_dir}, not the eval files folder; refusing to run")
     if agent.model.startswith("anthropic:") and not agent.has_api_key:
         raise EvalError("ANTHROPIC_API_KEY is not set in .env.local")
 
     async def target(thread_id: str, message: str) -> AsyncIterator[dict[str, Any]]:
         async for event in run_turn(ChatRequest(thread_id=thread_id, message=message)):
             yield dict(event)
+
+    async def resume(thread_id: str, decisions: list[str]) -> AsyncIterator[dict[str, Any]]:
+        async for event in resume_turn(ResumeRequest(thread_id=thread_id, decisions=decisions)):
+            yield dict(event)
+
+    async def seed(thread_id: str, files: dict[str, str]) -> None:
+        _wipe(root)
+        _write(root, files)
+
+    async def outcome(thread_id: str) -> dict[str, str]:
+        return _read(root)
 
     info = {
         "judge_model": judge_model(),  # Read after the agent import above, which loads .env.local.
@@ -108,7 +162,9 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
         "git_dirty": bool(_git("status", "--porcelain")),
         "versions": {p: _version(p) for p in ("deepagents", "langchain", "langchain-anthropic", "langgraph")},
     }
-    return Backend(target=target, seed=seed_files, outcome=read_files, judge=_judge, meter=_meter, info=info)
+    # Every conversation shares the agent's one folder, so trials can only be kept apart
+    # by running one at a time and wiping the folder between them.
+    return Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=_judge, meter=_meter, info=info, max_concurrency=1)
 
 
 __all__ = [*_repo, "agent_backend"]

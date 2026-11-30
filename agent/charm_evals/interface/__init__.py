@@ -174,6 +174,8 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
     if backend is None:
         prompt = args.system_prompt_file.read_text() if args.system_prompt_file else None
         backend = agent_backend(args.model, prompt)
+    if backend.max_concurrency and args.concurrency > backend.max_concurrency and not args.resume:
+        print(f"note: running {backend.max_concurrency} trial(s) at a time, not {args.concurrency}: the agent has one files folder, shared by every conversation", file=sys.stderr)
     options = RunOptions(
         suite=args.suite or "",
         trials=args.trials,

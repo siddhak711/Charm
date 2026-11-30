@@ -17,6 +17,9 @@ from ..config import __all__ as _config
 def _texts(raw: Any, where: str, field: str) -> tuple[tuple[str, str], ...]:
     if not isinstance(raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
         raise EvalError(f'{where}: "{field}" must map file paths to their text')
+    for path in raw:
+        if not path.startswith("/") or ".." in path.split("/") or path.endswith("/"):
+            raise EvalError(f'{where}: "{field}" path {path!r} must start with / and stay inside the files folder')
     return tuple(raw.items())
 
 
@@ -38,7 +41,7 @@ def _reference(raw: Any, where: str) -> Reference:
 def _task(raw: Any, where: str) -> Task:
     if not isinstance(raw, dict):
         raise EvalError(f"{where}: a task must be a JSON object")
-    unknown = set(raw) - {"id", "turns", "checks", "tags", "files", "threshold", "reference"}
+    unknown = set(raw) - {"id", "turns", "checks", "tags", "files", "threshold", "reference", "approvals"}
     if unknown:
         raise EvalError(f"{where}: unknown field(s) {sorted(unknown)}")
     task_id, turns, checks, tags = raw.get("id"), raw.get("turns"), raw.get("checks"), raw.get("tags", [])
@@ -53,6 +56,9 @@ def _task(raw: Any, where: str) -> Task:
     threshold = raw.get("threshold")
     if threshold is not None and (isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 < threshold <= 1):
         raise EvalError(f'{where}: "threshold" must be a number above 0 and at most 1')
+    approvals = raw.get("approvals", "approve")
+    if approvals not in ("approve", "reject"):
+        raise EvalError(f'{where}: "approvals" must be "approve" or "reject"')
     parsed = []
     for check in checks:
         if not isinstance(check, dict) or not isinstance(check.get("type"), str):
@@ -73,6 +79,7 @@ def _task(raw: Any, where: str) -> Task:
         tags=tuple(tags),
         files=_texts(raw.get("files", {}), where, "files"),
         threshold=threshold,
+        approvals=approvals,
         reference=_reference(raw["reference"], where) if "reference" in raw else None,
     )
 

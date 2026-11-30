@@ -41,6 +41,8 @@ def transcript(turns: list[Turn], files: dict[str, str] | None = None) -> str:
         for step in turn["steps"]:
             if step["kind"] == "text":
                 lines.append(f"AGENT: {step.get('text', '')}")
+            elif step["kind"] == "approval":
+                lines.append(f"AGENT ASKED LEAVE FOR {step.get('name')}({step.get('input')}) -> user said {step.get('decision')}")
             else:
                 lines.append(f"TOOL CALL {step.get('name')}({step.get('input')}) -> {step.get('output')}")
     if files is not None:
@@ -110,6 +112,12 @@ def _tool_sequence(args: dict[str, Any], seen: Evidence) -> Result:
     return all(name in called for name in args["names"]), f"calls: {', '.join(_names(seen.turns)) or 'none'}"
 
 
+def _approval_requested(args: dict[str, Any], seen: Evidence) -> Result:
+    """The agent paused and asked leave before running this tool."""
+    count = sum(1 for turn in seen.turns for step in turn["steps"] if step["kind"] == "approval" and step.get("name") == args["name"])
+    return count > 0, f"leave asked for {args['name']} {count} time(s)"
+
+
 def _max_tool_calls(args: dict[str, Any], seen: Evidence) -> Result:
     count = len(tool_calls(seen.turns))
     return count <= args["value"], f"{count} tool call(s), limit {args['value']}"
@@ -161,6 +169,7 @@ CHECKS: dict[str, tuple[Grader | None, set[str], set[str]]] = {
     "tool_not_called": (_tool_not_called, {"name"}, set()),
     "tool_sequence": (_tool_sequence, {"names"}, set()),
     "max_tool_calls": (_max_tool_calls, {"value"}, set()),
+    "approval_requested": (_approval_requested, {"name"}, set()),
     "judge": (None, {"rubric"}, set()),
 }
 

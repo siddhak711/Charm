@@ -52,8 +52,13 @@ def _record(turn: Turn, event: dict[str, Any]) -> None:
         for step in steps:
             if step["kind"] == "tool" and step.get("id") == event["id"]:
                 step["output"] = event["output"]
+    elif kind == "approval":
+        steps.append({"kind": "approval", "id": event["id"], "name": event["name"], "input": event["input"]})
     elif kind == "error":
         raise _AgentError(event["message"])
+
+
+_MAX_PAUSES = 20  # Approval pauses allowed in one turn before the trial is called stuck.
 
 
 async def _attempt(task: Task, number: int, backend: Backend, timeout: float) -> Trial:
@@ -69,15 +74,25 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
         with backend.meter() as read_usage:
             try:
                 async with asyncio.timeout(timeout):
-                    if task.files:
-                        await backend.seed(thread_id, dict(task.files))
+                    await backend.seed(thread_id, dict(task.files))
                     for message in task.turns:
                         turn: Turn = {"user": message, "steps": []}
                         turns.append(turn)
-                        async for event in backend.target(thread_id, message):
-                            if first_text is None and event.get("type") == "text":
-                                first_text = round(time.monotonic() - started, 3)
-                            _record(turn, event)
+                        events = backend.target(thread_id, message)
+                        for pause in range(_MAX_PAUSES + 1):
+                            async for event in events:
+                                if first_text is None and event.get("type") == "text":
+                                    first_text = round(time.monotonic() - started, 3)
+                                _record(turn, event)
+                            # A turn that ends with unanswered requests is paused, not finished.
+                            waiting = [s for s in turn["steps"] if s["kind"] == "approval" and "decision" not in s]
+                            if not waiting:
+                                break
+                            if pause == _MAX_PAUSES:
+                                raise _AgentError(f"still asking for approval after {_MAX_PAUSES} answers")
+                            for step in waiting:
+                                step["decision"] = task.approvals
+                            events = backend.resume(thread_id, [task.approvals] * len(waiting))
                     files = await backend.outcome(thread_id)
             finally:
                 usage = read_usage()
@@ -166,7 +181,7 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
     run_id = manifest["run_id"]
     scored = {(t["task_id"], t["trial"]) for t in read_trials(run_id) if t["status"] != "error"}
     pending = [(c, n) for n in range(1, manifest["trials"] + 1) for c in tasks if (c.id, n) not in scored]
-    gate = asyncio.Semaphore(manifest["concurrency"])
+    gate = asyncio.Semaphore(min(manifest["concurrency"], backend.max_concurrency or manifest["concurrency"]))
     finished = 0
     errors_in_a_row = 0
     stopped = False

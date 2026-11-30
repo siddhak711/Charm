@@ -47,6 +47,11 @@ _VERDICT = {
 _judge_model: Any = None
 
 
+def _claude(model: str) -> bool:
+    """A Claude model, reached directly or through OpenRouter."""
+    return model.startswith(("anthropic:", "openrouter:anthropic/"))
+
+
 async def _judge(rubric: str, transcript: str) -> tuple[Verdict, str, list[str]]:
     global _judge_model
     if _judge_model is None:
@@ -54,13 +59,13 @@ async def _judge(rubric: str, transcript: str) -> tuple[Verdict, str, list[str]]
 
         # The newest Claude models refuse a forced tool call, which is how structured output is
         # asked for by default. Asking for the JSON shape directly works on all of them.
-        method = {"method": "json_schema"} if judge_model().startswith("anthropic:") else {}
+        method = {"method": "json_schema"} if _claude(judge_model()) else {}
         _judge_model = init_chat_model(judge_model()).with_structured_output(_VERDICT, **method)
     # The transcript goes first and is marked for caching: the checks of one trial are judged
     # one after another on the same transcript, so every call after the first reads it at the
     # cached price. Only the rubric changes between calls.
     shown: dict[str, Any] = {"type": "text", "text": f"<transcript>\n{transcript}\n</transcript>"}
-    if judge_model().startswith("anthropic:"):
+    if _claude(judge_model()):
         shown["cache_control"] = {"type": "ephemeral"}
     verdict = await _judge_model.ainvoke(
         [

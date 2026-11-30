@@ -6,7 +6,7 @@ import { anthropic } from "./anthropic";
 import { mock } from "./mock";
 
 export { clearMessages, config, loadMessages, saveMessages } from "../repo";
-export type { Chunk, Config, Message, Provider, Role, ToolCall } from "../repo";
+export type { Chunk, Config, Decision, Message, Provider, Role, ToolCall } from "../repo";
 
 const registry: Record<string, Provider> = { [mock.name]: mock, [anthropic.name]: anthropic, [agent.name]: agent };
 

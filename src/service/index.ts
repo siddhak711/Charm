@@ -2,9 +2,9 @@
 import { clearMessages, getProvider, loadMessages, saveMessages } from "../providers";
 
 export { providerLabel } from "../providers";
-import type { Chunk, Message } from "../providers";
+import type { Chunk, Decision, Message, ToolCall } from "../providers";
 
-export type { Message, Role, ToolCall } from "../providers";
+export type { Decision, Message, Role, ToolCall } from "../providers";
 
 export function loadHistory(): Message[] {
   return loadMessages();
@@ -14,31 +14,48 @@ export function resetHistory(): void {
   clearMessages();
 }
 
+function upsert(tools: ToolCall[], tool: ToolCall): ToolCall[] {
+  if (!tools.some((t) => t.id === tool.id)) return [...tools, tool];
+  return tools.map((t) => (t.id === tool.id ? { ...t, name: tool.name, input: tool.input } : t));
+}
+
 function apply(reply: Message, chunk: Chunk): Message {
   switch (chunk.type) {
     case "text":
       return { ...reply, text: reply.text + chunk.text };
     case "tool":
-      return { ...reply, tools: [...reply.tools, chunk.tool] };
+      return { ...reply, tools: upsert(reply.tools, chunk.tool) };
+    case "approval": {
+      const tools = upsert(reply.tools, chunk.tool);
+      const row = tools.find((t) => t.id === chunk.tool.id)!;
+      return { ...reply, tools: [...tools.filter((t) => t !== row), { ...row, status: "pending-approval" }] };
+    }
     case "result":
       return { ...reply, tools: reply.tools.map((t) => (t.id === chunk.id ? { ...t, output: chunk.output } : t)) };
   }
 }
 
-export async function runTurn(
-  history: Message[],
-  text: string,
+export function recordDecision(messages: Message[], toolId: string, decision: Decision): Message[] {
+  const status = decision === "approve" ? "approved" : "rejected";
+  return messages.map((m, i) =>
+    i === messages.length - 1
+      ? { ...m, tools: m.tools.map((t) => (t.id === toolId ? { ...t, status } : t)) }
+      : m,
+  );
+}
+
+async function play(
+  base: Message[],
+  start: Message,
+  chunks: () => AsyncIterable<Chunk>,
   onChange: (messages: Message[]) => void,
-  signal: AbortSignal,
 ): Promise<Message[]> {
-  const user: Message = { id: crypto.randomUUID(), role: "user", text, tools: [], pending: false };
-  let reply: Message = { id: crypto.randomUUID(), role: "assistant", text: "", tools: [], pending: true };
-  const base = [...history, user];
+  let reply: Message = { ...start, pending: true };
   const emit = () => onChange([...base, reply]);
   emit();
 
   try {
-    for await (const chunk of getProvider().stream(base, signal)) {
+    for await (const chunk of chunks()) {
       reply = apply(reply, chunk);
       emit();
     }
@@ -52,4 +69,35 @@ export async function runTurn(
   onChange(done);
   saveMessages(done);
   return done;
+}
+
+export function runTurn(
+  history: Message[],
+  text: string,
+  onChange: (messages: Message[]) => void,
+  signal: AbortSignal,
+): Promise<Message[]> {
+  const user: Message = { id: crypto.randomUUID(), role: "user", text, tools: [], pending: false };
+  const reply: Message = { id: crypto.randomUUID(), role: "assistant", text: "", tools: [], pending: true };
+  const base = [...history, user];
+  return play(base, reply, () => getProvider().stream(base, signal), onChange);
+}
+
+export function resumeTurn(
+  history: Message[],
+  decisions: Decision[],
+  onChange: (messages: Message[]) => void,
+  signal: AbortSignal,
+): Promise<Message[]> {
+  const last = history[history.length - 1];
+  return play(
+    history.slice(0, -1),
+    { ...last, text: `${last.text}${last.text ? "\n" : ""}` },
+    () => {
+      const provider = getProvider();
+      if (!provider.resume) throw new Error(`The ${provider.name} provider cannot resume.`);
+      return provider.resume(decisions, signal);
+    },
+    onChange,
+  );
 }

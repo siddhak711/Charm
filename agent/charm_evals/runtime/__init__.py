@@ -9,6 +9,7 @@ from typing import Any
 
 from ..service import *  # noqa: F403
 from ..service import (
+    Attempt,
     Backend,
     Task,
     EvalError,
@@ -17,6 +18,7 @@ from ..service import (
     RunOptions,
     Trial,
     Turn,
+    Usage,
     append_trial,
     create_run,
     grade,
@@ -64,7 +66,9 @@ _MAX_PAUSES = 20  # Approval pauses allowed in one turn before the trial is call
 async def _attempt(task: Task, number: int, backend: Backend, timeout: float) -> Trial:
     turns: list[Turn] = []
     files: dict[str, str] = {}
-    usage: dict[str, dict[str, Any]] = {}
+    usage: Usage = {}
+    judge_usage: Usage = {}
+    timed_out = False
     first_text: float | None = None
     error: str | None = None
     thread_id = uuid.uuid4().hex  # A fresh conversation for every attempt.
@@ -97,7 +101,7 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
             finally:
                 usage = read_usage()
     except TimeoutError:
-        error = f"timed out after {timeout:g}s"
+        timed_out = True
     except Exception as failure:  # Boundary: any failure of the agent is an unscored trial, not a crash.
         error = f"{type(failure).__name__}: {failure}"
     seconds = round(time.monotonic() - started, 3)
@@ -105,12 +109,19 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
     checks = []
     credit: float | None = None
     passed = False
-    if error is None:
-        try:
-            checks = await grade(task, Evidence(turns=turns, files=files), backend.judge)
-            credit, passed = score(task, checks)
-        except Exception as failure:  # Boundary: a judge failure or "unknown" also leaves the trial unscored.
-            error = f"grading failed: {type(failure).__name__}: {failure}"
+    if timed_out:
+        # Out of time is the agent's failure, not a fault of the run: it is scored as a fail
+        # with no credit and is not retried. Leaving it out would flatter an agent that hangs.
+        credit = 0.0
+    elif error is None:
+        with backend.meter() as read_judge_usage:
+            try:
+                checks = await grade(task, Evidence(turns=turns, files=files), backend.judge)
+                credit, passed = score(task, checks)
+            except Exception as failure:  # Boundary: a judge failure or "unknown" also leaves the trial unscored.
+                error = f"grading failed: {type(failure).__name__}: {failure}"
+            finally:
+                judge_usage = read_judge_usage()
     status = "error" if error else "pass" if passed else "fail"
     return {
         "task_id": task.id,
@@ -120,10 +131,13 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
         "checks": checks,
         "turns": turns,
         "files": files,
-        "error": error,
+        "error": f"timed out after {timeout:g}s" if timed_out else error,
         "seconds": seconds,
         "seconds_to_first_text": first_text,
         "usage": usage,
+        "judge_usage": judge_usage,
+        "web_searches": sum(s["kind"] == "tool" and s.get("name") == "web_search" for turn in turns for s in turn["steps"]),
+        "earlier_attempts": [],
     }
 
 
@@ -191,10 +205,14 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
         async with gate:
             if stopped:  # Trials already waiting must not start after the run is stopped.
                 return
-            for _ in range(manifest["retries"] + 1):
+            earlier: list[Attempt] = []
+            for left in range(manifest["retries"], -1, -1):
                 trial = await _attempt(task, number, backend, manifest["timeout"])
-                if trial["status"] != "error":
+                if trial["status"] != "error" or not left:
                     break
+                # The redone attempt was still paid for. Keep its cost with the trial.
+                earlier.append({key: trial[key] for key in ("error", "seconds", "usage", "judge_usage", "web_searches")})  # type: ignore[misc]
+            trial["earlier_attempts"] = earlier
             append_trial(run_id, trial)
             finished += 1
             errors_in_a_row = errors_in_a_row + 1 if trial["status"] == "error" else 0

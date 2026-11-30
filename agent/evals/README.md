@@ -65,10 +65,11 @@ What a report shows:
 - **score**: the mean of each task's pass rate, with a 95% interval from the spread across tasks. If every task has the same rate the interval comes from trial counts instead and says so.
 - **credit**: partial credit, when it differs from the score.
 - **pass@k** and **pass^k** (k = trials per task): the share of tasks that pass at least once, and that pass every time. Use the first when one success is enough, the second when users need it to work every time.
-- Tokens, tool calls and time per trial.
+- Tokens (fresh, cached, cache-written, output), web searches, tool calls and time.
+- **cost**: dollars at list prices, split into agent, judge and web search. It counts every attempt, including ones that errored and were redone. Prices live in `charm_evals/config`; a model with no price there makes the cost read "unknown" instead of a guess.
 - Warnings: a task at 0% over 3 or more trials (suspect the task before the agent), a capability suite at 95% or above (saturated: move its tasks to a regression suite and add harder ones), and any failure in a regression suite.
 
-A trial that hits an API error, a timeout, or an undecided judge is an error, not a fail: it is left out of the score, the run is marked incomplete, and `--resume` redoes it. `compare` pairs the two runs task by task and says "no detectable difference" unless the interval excludes zero.
+A trial that hits an API error or an undecided judge is an error, not a fail: it is left out of the score, the run is marked incomplete, and `--resume` redoes it. A trial that runs out of time (`--timeout`, default 600 seconds) is a fail: an agent that never finishes did not do the task. `compare` pairs the two runs task by task and says "no detectable difference" unless the interval excludes zero.
 
 ## Files and safety
 

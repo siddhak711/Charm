@@ -209,7 +209,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(calls["n"], 5)
         self.assertIn("5 trials in a row errored", err)
 
-    def test_timeout_is_an_error_not_a_fail(self):
+    def test_timeout_is_a_fail_and_is_not_retried(self):
         import asyncio
 
         async def target(thread_id, message):
@@ -217,9 +217,29 @@ class Runs(unittest.TestCase):
             yield {"type": "text", "text": "late"}
 
         made = swap(backend(None)[0], target=target)
-        code, out, _ = cli(["run", suite_file(self.folder.name, [TIME_TASK]), "--timeout", "0.05", "--retries", "0"], made)
+        code, out, _ = cli(["run", suite_file(self.folder.name, [TIME_TASK]), "--timeout", "0.05", "--retries", "3"], made)
         trial = read_trials(run_id_of(out))[0]
-        self.assertEqual((trial["status"], trial["error"]), ("error", "timed out after 0.05s"))
+        self.assertEqual((trial["status"], trial["score"], trial["error"]), ("fail", 0.0, "timed out after 0.05s"))
+        self.assertEqual(trial["earlier_attempts"], [])  # An agent that hangs is not given another go.
+        self.assertEqual(code, 0)  # Scored, so the run is complete.
+        self.assertIn("0 pass, 1 fail, 0 error", out)
+
+    def test_a_redone_attempt_keeps_its_cost(self):
+        made, _ = backend(lambda m, n: [{"type": "error", "message": "overloaded"}] if n == 1 else GOOD)
+        code, out, _ = cli(["run", suite_file(self.folder.name, [TIME_TASK])], made)
+        self.assertEqual(code, 0)
+        run_id = run_id_of(out)
+        trial = read_trials(run_id)[0]
+        self.assertEqual(trial["status"], "pass")
+        self.assertEqual([a["error"] for a in trial["earlier_attempts"]], ["_AgentError: overloaded"])
+        summary = json.loads((Path(_TMP.name) / run_id / "summary.json").read_text())
+        self.assertEqual(summary["retried_attempts"], 1)
+        # Two agent attempts at 10 in, 5 out each. Only the scored one was graded.
+        self.assertEqual(summary["agent_tokens"], {"input": 20, "cache_read": 0, "cache_write": 0, "output": 10})
+        self.assertEqual(summary["judge_tokens"]["input"], 10)
+        self.assertEqual(summary["unpriced_models"], ["fake"])
+        self.assertIsNone(summary["cost_usd"])
+        self.assertIn("cost    unknown", out)
 
     def test_judge_verdict_and_judge_failure(self):
         task = {"id": "j", "turns": ["x"], "checks": [{"type": "judge", "rubric": "is brief"}]}
@@ -446,6 +466,26 @@ class Stats(unittest.TestCase):
     def trial(self, task_id, number, status):
         score = {"pass": 1.0, "fail": 0.0, "error": None}[status]
         return {"task_id": task_id, "trial": number, "status": status, "score": score, "checks": [], "turns": [], "files": {}, "error": None, "seconds": 1.0, "seconds_to_first_text": None, "usage": {}}
+
+    def test_cost_prices_each_kind_of_token_and_every_attempt(self):
+        agent = {"claude-sonnet-5-5": {"input_tokens": 1_000_000, "output_tokens": 100_000, "input_token_details": {"cache_read": 600_000, "cache_creation": 0, "ephemeral_5m_input_tokens": 300_000, "ephemeral_1h_input_tokens": None}}}
+        judge = {"claude-opus-5-5-20260901": {"input_tokens": 50_000, "output_tokens": 10_000}}
+        earlier = {"error": "x", "seconds": 2.0, "usage": {"claude-sonnet-5-5": {"input_tokens": 100_000, "output_tokens": 0}}, "judge_usage": {}, "web_searches": 1}
+        trial = {**self.trial("a", 1, "pass"), "usage": agent, "judge_usage": judge, "web_searches": 3, "earlier_attempts": [earlier]}
+        result = summarize([trial], ["a"], 1)
+        self.assertEqual(result["agent_tokens"], {"input": 200_000, "cache_read": 600_000, "cache_write": 300_000, "output": 100_000})
+        # Sonnet: 0.2M fresh x $2 + 0.6M read x $0.10 + 0.3M written x $2.50 + 0.1M out x $10 = 0.40 + 0.06 + 0.75 + 1.00.
+        self.assertAlmostEqual(result["agent_cost_usd"], 2.21)
+        # Opus, matched through its dated id: 0.05M x $4 + 0.01M x $20.
+        self.assertAlmostEqual(result["judge_cost_usd"], 0.40)
+        self.assertAlmostEqual(result["search_cost_usd"], 0.04)
+        self.assertAlmostEqual(result["cost_usd"], 2.65)
+        self.assertEqual((result["retried_attempts"], result["total_seconds"]), (1, 3.0))
+        self.assertEqual(result["input_tokens"], 1_100_000)
+
+    def test_old_records_without_cost_fields_still_summarize(self):
+        result = summarize([self.trial("a", 1, "pass")], ["a"], 1)
+        self.assertEqual((result["cost_usd"], result["web_searches"], result["retried_attempts"]), (0.0, 0, 0))
 
     def test_score_is_the_mean_of_case_rates_not_of_trials(self):
         # Task a: 1 of 1. Task b: 1 of 3 scored, 1 error. Mean of rates = (1 + 1/3) / 2.

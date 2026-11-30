@@ -1,12 +1,30 @@
 // Layer 1: types. Shapes only. No logic, no imports.
 export type Role = "user" | "assistant";
 
+// A request to type a secret into the vault. The token lets this page, and nothing else, fill it.
+export interface SecretRequest {
+  token: string;
+  label: string;
+  kind: string;
+  domain: string;
+}
+
+// What is known about a saved secret. Never the value.
+export interface SecretEntry {
+  id: string;
+  label: string;
+  kind: string;
+  domain: string;
+  username: string;
+}
+
 export interface ToolCall {
   id: string;
   name: string;
   input: string;
   output?: string;
   status?: "pending-approval" | "approved" | "rejected";
+  secret?: SecretRequest;
 }
 
 export type Decision = "approve" | "reject";

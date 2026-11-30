@@ -42,7 +42,40 @@ class ErrorEvent(TypedDict):
     message: str
 
 
-Event = TextEvent | ToolEvent | ToolResultEvent | ApprovalEvent | ErrorEvent
+SecretKind = Literal["password", "api_key", "other"]
+
+
+class SecretRequestEvent(TypedDict):
+    """An approval that is answered by typing a secret into the vault form, not by a click."""
+
+    type: Literal["secret_request"]
+    id: str
+    name: str
+    input: str
+    token: str
+    label: str
+    kind: SecretKind
+    domain: str
+
+
+class SecretEntry(TypedDict):
+    """What may be shown about a saved secret. Never the value."""
+
+    id: str
+    label: str
+    kind: SecretKind
+    domain: str
+    username: str
+    created_at: str
+
+
+class SecretFill(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+    username: str = Field(default="", max_length=500)
+    value: str = Field(min_length=1, max_length=10_000)
+
+
+Event = TextEvent | ToolEvent | ToolResultEvent | ApprovalEvent | SecretRequestEvent | ErrorEvent
 
 Decision = Literal["approve", "reject"]
 
@@ -61,6 +94,7 @@ class Settings:
     port: int
     has_api_key: bool
     user_id: str
+    vault_dir: Path
     composio_api_key: str = field(default="", repr=False)
 
 
@@ -71,6 +105,10 @@ __all__ = [
     "ErrorEvent",
     "Event",
     "ResumeRequest",
+    "SecretEntry",
+    "SecretFill",
+    "SecretKind",
+    "SecretRequestEvent",
     "Settings",
     "TextEvent",
     "ToolEvent",

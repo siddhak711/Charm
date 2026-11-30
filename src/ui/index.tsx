@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { providerLabel, useChat, useConnections } from "../runtime";
-import type { Decision, Message, ToolCall } from "../runtime";
+import { providerLabel, saveSecret, useChat, useConnections, useVault } from "../runtime";
+import type { Decision, Message, SecretRequest, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import "./styles.css";
 
@@ -33,8 +33,71 @@ function Approval({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Dec
   );
 }
 
+// The value lives in this form only until it is sent to the vault. It never joins the conversation.
+function SecretForm({ secret, onDecide }: { secret: SecretRequest; onDecide: (decision: Decision) => void }) {
+  const [username, setUsername] = useState("");
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    if (!value || saving) return;
+    setSaving(true);
+    setError(null);
+    saveSecret(secret.token, username, value).then(
+      () => {
+        setValue("");
+        onDecide("approve");
+      },
+      (failure: unknown) => {
+        setSaving(false);
+        setError(failure instanceof Error ? failure.message : String(failure));
+      },
+    );
+  };
+
+  return (
+    <motion.form className="tool approval secret" layout {...enter} onSubmit={save} autoComplete="off">
+      <div className="secret-head">
+        <strong>Save to vault: {secret.label}</strong>
+        <span>
+          Charm will use this on <b>{secret.domain}</b> only. The agent never sees what you type.
+        </span>
+      </div>
+      {secret.kind === "password" && (
+        <input
+          type="text"
+          placeholder="Username or email (optional)"
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          autoComplete="off"
+        />
+      )}
+      <input
+        type="password"
+        placeholder={secret.kind === "api_key" ? "API key" : secret.kind === "password" ? "Password" : "Secret"}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        autoComplete="new-password"
+        autoFocus
+      />
+      {error && <p className="note error-note">{error}</p>}
+      <div className="approval-actions">
+        <button type="submit" disabled={!value || saving}>
+          Save to vault
+        </button>
+        <button type="button" className="secondary" onClick={() => onDecide("reject")} disabled={saving}>
+          Decline
+        </button>
+      </div>
+    </motion.form>
+  );
+}
+
 function Tool({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Decision) => void }) {
   const [open, setOpen] = useState(false);
+  if (tool.status === "pending-approval" && tool.secret) return <SecretForm secret={tool.secret} onDecide={onDecide} />;
   if (tool.status === "pending-approval") return <Approval tool={tool} onDecide={onDecide} />;
   return (
     <motion.div className="tool" layout {...enter}>
@@ -96,6 +159,7 @@ function Bubble({ message, onDecide }: { message: Message; onDecide: (toolId: st
 export function App() {
   const chat = useChat();
   const connections = useConnections();
+  const vault = useVault();
   const [draft, setDraft] = useState("");
   const end = useRef<HTMLDivElement>(null);
 
@@ -139,12 +203,33 @@ export function App() {
             <span className="note">Signing in to LinkedIn: finish in the browser window that opened</span>
           )}
           {connections.linkedin === "connected" && <span className="note">LinkedIn connected</span>}
+          {vault.enabled && (
+            <button type="button" className="ghost" onClick={vault.toggle} aria-expanded={vault.entries !== null}>
+              Vault
+            </button>
+          )}
           <button type="button" className="ghost" onClick={chat.reset} disabled={chat.messages.length === 0}>
             Clear
           </button>
         </div>
       </header>
       {connections.error && <p className="note error-note">{connections.error}</p>}
+      {vault.error && <p className="note error-note">{vault.error}</p>}
+      {vault.entries && (
+        <ul className="vault">
+          {vault.entries.length === 0 && <li className="note">Nothing saved. The agent asks when a task needs a password or key.</li>}
+          {vault.entries.map((entry) => (
+            <li key={entry.id}>
+              <span>
+                {entry.label} <span className="note">{[entry.domain, entry.username].filter(Boolean).join(" · ")}</span>
+              </span>
+              <button type="button" className="ghost" onClick={() => vault.remove(entry.id)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <ul className="list">
         {chat.messages.length === 0 && <li className="empty">Send a message to start.</li>}
@@ -161,7 +246,7 @@ export function App() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKey}
-          placeholder={chat.awaitingApproval ? "Approve or reject the action above" : "Message the agent"}
+          placeholder={chat.awaitingApproval ? "Answer the request above" : "Message the agent"}
           disabled={chat.awaitingApproval}
           rows={1}
           autoFocus

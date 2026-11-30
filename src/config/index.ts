@@ -1,7 +1,7 @@
 // Layer 2: config. Settings read from the environment. Imports: types.
 import type { Config, Effort } from "../types";
 
-export type { Chunk, Config, Connections, Decision, Message, Provider, Role, ToolCall } from "../types";
+export type { Chunk, Config, Connections, Decision, Message, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../types";
 
 export const config: Config = {
   provider: import.meta.env.VITE_PROVIDER ?? "mock",

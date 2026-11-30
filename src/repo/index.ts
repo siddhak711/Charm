@@ -3,7 +3,7 @@ import { config } from "../config";
 import type { Message } from "../config";
 
 export { config } from "../config";
-export type { Chunk, Config, Connections, Decision, Message, Provider, Role, ToolCall } from "../config";
+export type { Chunk, Config, Connections, Decision, Message, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../config";
 
 export function loadMessages(): Message[] {
   try {
@@ -12,7 +12,7 @@ export function loadMessages(): Message[] {
     return saved.map((m) => ({
       ...m,
       pending: false,
-      tools: m.tools.map((t) => (t.status === "pending-approval" ? { ...t, status: "rejected" } : t)),
+      tools: m.tools.map((t) => (t.status === "pending-approval" ? { ...t, status: "rejected", secret: undefined } : t)),
     }));
   } catch {
     return [];

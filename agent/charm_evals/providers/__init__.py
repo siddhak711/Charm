@@ -129,6 +129,10 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
     root = Path(tempfile.mkdtemp(prefix="charm-eval-files-")).resolve()
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     os.environ["CHARM_AGENT_FILES_DIR"] = str(root)
+    # Likewise the vault: an eval must never see or change the user's saved secrets.
+    vault = Path(tempfile.mkdtemp(prefix="charm-eval-vault-")).resolve()
+    atexit.register(shutil.rmtree, vault, ignore_errors=True)
+    os.environ["CHARM_VAULT_DIR"] = str(vault)
     # An empty key, set before .env.local is read, wins over the one in the file. With no key
     # the agent builds no Gmail tools and does not tell the model it has Gmail.
     os.environ["COMPOSIO_API_KEY"] = ""
@@ -138,6 +142,8 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
 
     if agent.files_dir.resolve() != root:
         raise EvalError(f"the agent would use {agent.files_dir}, not the eval files folder; refusing to run")
+    if agent.vault_dir.resolve() != vault:
+        raise EvalError(f"the agent would use the vault at {agent.vault_dir}, not the eval one; refusing to run")
     if agent.composio_api_key:
         raise EvalError("the agent still holds a Gmail key; refusing to run")
     if agent.model.startswith("anthropic:") and not agent.has_api_key:

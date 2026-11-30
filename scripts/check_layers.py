@@ -17,7 +17,7 @@ TREES = {
     "charm_agent": {
         "types": {"pydantic"},
         "config": {"dotenv"},
-        "repo": {"langgraph"},
+        "repo": {"langgraph", "cryptography"},
         "providers": {"langchain", "langchain_mcp_adapters", "composio", "composio_langchain"},
         "service": {"deepagents", "langgraph"},
         "runtime": {"langchain_core"},

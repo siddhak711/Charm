@@ -3,6 +3,8 @@
 import asyncio
 import json
 import logging
+import secrets
+import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from typing import Any
@@ -13,8 +15,13 @@ from ..service import (
     ChatRequest,
     Event,
     ResumeRequest,
+    SECRET_TOOL,
+    SecretEntry,
+    SecretFill,
     Settings,
+    VaultError,
     build_agent,
+    check_request,
     gmail_available,
     gmail_connect_url,
     gmail_connected,
@@ -24,7 +31,10 @@ from ..service import (
     linkedin_signed_in,
     open_linkedin,
     resume_input,
+    save_secret,
     settings,
+    vault_delete,
+    vault_entries,
 )
 
 _log = logging.getLogger("uvicorn.error")
@@ -119,6 +129,47 @@ async def shutdown() -> None:
     _linkedin_state, _linkedin_error = "disconnected", None
 
 
+# Open vault forms: token -> (label, kind, site, expiry). The token reaches the page with the
+# request and never reaches the model, so only the person looking at the form can fill it.
+_secret_requests: dict[str, tuple[str, str, str, float]] = {}
+_SECRET_REQUEST_SECONDS = 15 * 60
+
+
+def _open_secret_request(args: Any) -> dict[str, str] | None:
+    """Start a vault form for one request_secret call. None if the request is not a valid one."""
+    try:
+        label, kind, site = check_request(
+            *(str((args or {}).get(name, "")) for name in ("label", "kind", "domain"))
+        )
+    except VaultError:
+        return None
+    now = time.monotonic()
+    for token in [t for t, request in _secret_requests.items() if request[3] < now]:
+        del _secret_requests[token]
+    token = secrets.token_urlsafe(32)
+    _secret_requests[token] = (label, kind, site, now + _SECRET_REQUEST_SECONDS)
+    return {"token": token, "label": label, "kind": kind, "domain": site}
+
+
+def fill_secret(fill: SecretFill) -> SecretEntry:
+    """Save what the user typed into a vault form. The form closes only once the save works."""
+    request = _secret_requests.get(fill.token)
+    if request is None or request[3] < time.monotonic():
+        raise VaultError("This form has expired. Ask the agent again.")
+    label, kind, site, _ = request
+    entry = save_secret(label, kind, site, fill.username, fill.value)
+    del _secret_requests[fill.token]
+    return entry
+
+
+def secrets_saved() -> list[SecretEntry]:
+    return vault_entries()
+
+
+def forget_secret(entry_id: str) -> bool:
+    return vault_delete(entry_id)
+
+
 def _as_text(value: Any) -> str:
     if isinstance(value, str):
         return value
@@ -184,12 +235,14 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
                             match = next((c for c in calls if c[1] == request["name"]), None)
                             if match:
                                 calls.remove(match)
-                            yield {
-                                "type": "approval",
+                            pause = {
                                 "id": match[0] if match else f"approval-{interrupt.id}",
                                 "name": request["name"],
                                 "input": _as_text(request.get("args")),
                             }
+                            form = _open_secret_request(request.get("args")) if request["name"] == SECRET_TOOL else None
+                            # An invalid secret request falls back to a plain approval; the tool then explains why.
+                            yield {"type": "secret_request", **pause, **form} if form else {"type": "approval", **pause}
                     continue
                 for message in _messages(update):
                     if isinstance(message, AIMessage):
@@ -220,13 +273,19 @@ __all__ = [
     "ChatRequest",
     "Event",
     "ResumeRequest",
+    "SecretEntry",
+    "SecretFill",
     "Settings",
+    "VaultError",
     "connect_linkedin",
     "connections",
+    "fill_secret",
+    "forget_secret",
     "gmail_connect_url",
     "linkedin_ready",
     "resume_turn",
     "run_turn",
+    "secrets_saved",
     "settings",
     "shutdown",
     "startup",

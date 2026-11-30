@@ -80,3 +80,13 @@ button { font: inherit; cursor: pointer; }
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.5; } 40% { transform: translateY(-4px); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .caret, .dots i { animation: none; } }
+.secret { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
+.secret-head { display: flex; flex-direction: column; gap: 2px; padding: 0 10px; }
+.secret-head span { color: var(--muted); }
+.secret-head b { color: var(--text); }
+.secret input { margin: 0 10px; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); outline: none; }
+.secret input:focus { border-color: var(--accent); }
+.secret .error-note { padding: 0 10px; }
+.approval-actions button:disabled { opacity: 0.4; cursor: default; }
+.vault { list-style: none; margin: 8px 0 0; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.vault li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }

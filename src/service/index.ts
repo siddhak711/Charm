@@ -1,10 +1,19 @@
 // Layer 5: service. The rules of one conversation turn. Imports: providers.
 import { clearMessages, getProvider, loadMessages, saveMessages } from "../providers";
 
-export { connectionsEnabled, connectLinkedin, fetchConnections, gmailConnectUrl, providerLabel } from "../providers";
+export {
+  connectionsEnabled,
+  connectLinkedin,
+  deleteSecret,
+  fetchConnections,
+  fetchSecrets,
+  gmailConnectUrl,
+  providerLabel,
+  saveSecret,
+} from "../providers";
 import type { Chunk, Decision, Message, ToolCall } from "../providers";
 
-export type { Connections, Decision, Message, Role, ToolCall } from "../providers";
+export type { Connections, Decision, Message, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
 
 export function loadHistory(): Message[] {
   return loadMessages();
@@ -16,7 +25,7 @@ export function resetHistory(): void {
 
 function upsert(tools: ToolCall[], tool: ToolCall): ToolCall[] {
   if (!tools.some((t) => t.id === tool.id)) return [...tools, tool];
-  return tools.map((t) => (t.id === tool.id ? { ...t, name: tool.name, input: tool.input } : t));
+  return tools.map((t) => (t.id === tool.id ? { ...t, ...tool } : t));
 }
 
 function apply(reply: Message, chunk: Chunk): Message {

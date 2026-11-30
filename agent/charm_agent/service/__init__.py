@@ -15,6 +15,8 @@ from ..providers import (
     Decision,
     Event,
     ResumeRequest,
+    SecretEntry,
+    SecretFill,
     Settings,
     build_model,
     checkpointer,
@@ -28,14 +30,22 @@ from ..providers import (
     linkedin_signed_in,
     open_linkedin,
     settings,
+    vault_delete,
+    vault_entries,
 )
 from .tools import NEEDS_APPROVAL, TOOLS
+from .vault import SECRET_TOOL, VaultError, check_request, save_secret, secret_for_site
 
 REJECTED = "The user rejected this action. Do not retry it unless asked."
 # Built-in deepagents tools that also wait for the user.
 BUILT_IN_NEEDS_APPROVAL = {"delete"}
 
 
+VAULT_PROMPT = (
+    " When a task needs a password or API key, call request_secret: it opens a secure form and pauses"
+    " for the user by itself. Never ask for a secret in chat, and never ask for card numbers. You never"
+    " see saved values."
+)
 LINKEDIN_PROMPT = " You also have LinkedIn tools."
 GMAIL_PROMPT = (
     " You also have Gmail tools: search, read, draft, and send. Sending pauses for the user's approval"
@@ -46,7 +56,7 @@ GMAIL_PROMPT = (
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
-    prompt = settings.system_prompt
+    prompt = settings.system_prompt + VAULT_PROMPT
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
@@ -81,8 +91,13 @@ __all__ = [
     "Decision",
     "Event",
     "ResumeRequest",
+    "SECRET_TOOL",
+    "SecretEntry",
+    "SecretFill",
     "Settings",
+    "VaultError",
     "build_agent",
+    "check_request",
     "gmail_available",
     "gmail_connect_url",
     "gmail_connected",
@@ -92,5 +107,9 @@ __all__ = [
     "linkedin_signed_in",
     "open_linkedin",
     "resume_input",
+    "save_secret",
+    "secret_for_site",
     "settings",
+    "vault_delete",
+    "vault_entries",
 ]

@@ -12,12 +12,18 @@ from ..runtime import (
     ChatRequest,
     Event,
     ResumeRequest,
+    SecretEntry,
+    SecretFill,
+    VaultError,
     connect_linkedin,
     connections,
+    fill_secret,
+    forget_secret,
     gmail_connect_url,
     linkedin_ready,
     resume_turn,
     run_turn,
+    secrets_saved,
     settings,
     shutdown,
     startup,
@@ -78,6 +84,27 @@ def connect_gmail() -> dict[str, str]:
         return {"url": gmail_connect_url()}
     except Exception as error:  # Boundary: Composio is an outside service.
         raise HTTPException(status_code=502, detail=f"Could not start the Gmail sign-in: {error}") from error
+
+
+# The vault. Values come in through /vault/fill only. No route ever sends one back out.
+@app.get("/vault")
+def get_vault() -> list[SecretEntry]:
+    return secrets_saved()
+
+
+@app.post("/vault/fill")
+def fill_vault(fill: SecretFill) -> SecretEntry:
+    try:
+        return fill_secret(fill)
+    except VaultError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.delete("/vault/{entry_id}")
+def delete_vault(entry_id: str) -> dict[str, bool]:
+    if not forget_secret(entry_id):
+        raise HTTPException(status_code=404, detail="No such vault entry")
+    return {"deleted": True}
 
 
 _tasks: set[asyncio.Task[None]] = set()

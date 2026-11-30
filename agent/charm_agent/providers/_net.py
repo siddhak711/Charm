@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import ipaddress
+import os
 import socket
 import urllib.request
 from collections.abc import Callable
@@ -16,6 +17,22 @@ def public_ip(text: str) -> bool:
     ip = ipaddress.ip_address(text)
     mapped = getattr(ip, "ipv4_mapped", None)
     return (mapped or ip).is_global
+
+
+def trusted_private(host: str, address: str) -> bool:
+    """Whether a host the person named in CHARM_AGENT_PRIVATE_HOSTS may be reached at this private address.
+
+    A university's sign-in host resolves to a private address from inside its own network. Names are
+    separated by commas, and one that starts with a dot covers every host under it. This machine itself
+    and link-local addresses, where cloud credentials are served, stay out of reach for every name.
+    """
+    host = host.rstrip(".").lower()
+    names = [name.strip().lower() for name in os.environ.get("CHARM_AGENT_PRIVATE_HOSTS", "").split(",")]
+    if not any(host.endswith(name) if name.startswith(".") else host == name for name in names if name.strip(".")):
+        return False
+    ip = ipaddress.ip_address(address)
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified)
 
 
 def _literal(host: str) -> str | None:
@@ -59,7 +76,7 @@ def refuse_url(url: str, resolve: bool = True) -> str | None:
     except OSError:
         # Behind a proxy the proxy looks the name up, and it cannot reach this machine's network.
         return None if proxied(parts.scheme) else "the host name does not resolve"
-    if any(not public_ip(info[4][0]) for info in found):
+    if any(not public_ip(info[4][0]) and not trusted_private(host, info[4][0]) for info in found):
         return LOCAL
     return None
 
@@ -118,7 +135,8 @@ class Gatekeeper:
         for info in found:
             address = info[4][0]
             # Connect to the very address that was checked, never to the name again.
-            if self._refuse(f"http://{f'[{address}]' if ':' in address else address}:{port}/", False):
+            refused = self._refuse(f"http://{f'[{address}]' if ':' in address else address}:{port}/", False)
+            if refused and not trusted_private(host, address):
                 continue
             try:
                 reader, writer = await asyncio.open_connection(address, port)

@@ -111,6 +111,51 @@ class Addresses(unittest.TestCase):
         with mock.patch.object(_net.socket, "getaddrinfo", return_value=[(0, 0, 0, "", ("192.168.0.7", 0))]):
             self.assertEqual(_net.refuse_url("https://looks-public.test/"), _net.LOCAL)
 
+    def test_a_named_host_may_resolve_inside_its_own_network(self):
+        def resolves_to(address):
+            return mock.patch.object(_net.socket, "getaddrinfo", return_value=[(0, 0, 0, "", (address, 0))])
+
+        named = mock.patch.dict(_net.os.environ, {"CHARM_AGENT_PRIVATE_HOSTS": "sso.school.test, .campus.test"})
+        with named, resolves_to("10.131.107.100"):
+            self.assertIsNone(_net.refuse_url("https://sso.school.test/idp"))
+            self.assertIsNone(_net.refuse_url("https://login.campus.test/"))
+            self.assertEqual(_net.refuse_url("https://other.school.test/"), _net.LOCAL)
+            self.assertEqual(_net.refuse_url("https://notcampus.test/"), _net.LOCAL)
+            self.assertEqual(_net.refuse_url("http://10.131.107.100/"), _net.LOCAL)
+        for address in ["127.0.0.1", "169.254.169.254", "0.0.0.0", "::1", "::ffff:127.0.0.1"]:
+            with named, resolves_to(address):
+                self.assertEqual(_net.refuse_url("https://sso.school.test/"), _net.LOCAL, address)
+        with resolves_to("10.131.107.100"):
+            self.assertEqual(_net.refuse_url("https://sso.school.test/"), _net.LOCAL)
+
+    def test_the_gatekeeper_connects_a_named_host_to_its_private_address(self):
+        async def connected(names):
+            tried = []
+
+            async def lookup(host, port, **_):
+                return [(0, 0, 0, "", ("10.131.107.100", port))]
+
+            async def connect(address, port):
+                tried.append(address)
+                raise OSError("stop here")
+
+            loop = asyncio.get_running_loop()
+            with (
+                mock.patch.dict(_net.os.environ, {"CHARM_AGENT_PRIVATE_HOSTS": names}),
+                mock.patch.object(loop, "getaddrinfo", lookup),
+                mock.patch.object(_net.asyncio, "open_connection", connect),
+                mock.patch.object(_net.urllib.request, "getproxies", return_value={}),
+            ):
+                with self.assertRaises(OSError) as raised:
+                    await _net.Gatekeeper()._connect("https://sso.school.test:443/", "sso.school.test", 443, True)
+            return tried, raised.exception
+
+        tried, _ = asyncio.run(connected("sso.school.test"))
+        self.assertEqual(tried, ["10.131.107.100"])
+        tried, error = asyncio.run(connected(""))
+        self.assertEqual(tried, [])
+        self.assertIsInstance(error, PermissionError)
+
 
 class Files(unittest.TestCase):
     def test_paths_stay_inside_the_files_folder(self):

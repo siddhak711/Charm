@@ -149,6 +149,17 @@ def _argument(step: Step, name: str) -> Any:
     return given.get(name) if isinstance(given, dict) else None
 
 
+_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _same(given: str, wanted: str) -> bool:
+    """Equal in what matters. An email address is the same address however it is dressed:
+    "Prof. Lee <prof.lee@x.test>", a one-item list and the bare address all match."""
+    if _ADDRESS.fullmatch(wanted.strip()):
+        return [a.casefold() for a in _ADDRESS.findall(given)] == [wanted.strip().casefold()]
+    return _plain(given) == _plain(wanted)
+
+
 def _tool_arg(args: dict[str, Any], seen: Evidence) -> Result:
     """One argument of a tool call meets every test given. "which": all (default) wants every
     call of that tool to meet them, any wants one. With no call of the tool at all, it fails:
@@ -163,7 +174,7 @@ def _tool_arg(args: dict[str, Any], seen: Evidence) -> Result:
         wrong: list[str] = []
         if value is None:
             wrong.append("is missing")
-        if "equals" in args and _plain(text) != _plain(str(args["equals"])):
+        if "equals" in args and not _same(text, str(args["equals"])):
             wrong.append(f"is not {args['equals']!r}")
         if "contains" in args and _plain(str(args["contains"])) not in _plain(text):
             wrong.append(f"lacks {args['contains']!r}")
@@ -273,7 +284,8 @@ def _turn_reply(args: dict[str, Any], seen: Evidence) -> Result:
         return False, f"no user turn holds {args['to']!r}"
     quiet = args.get("quiet_word", "NOTHING")
     replies = [_reply(turn) for turn in turns]
-    spoken = [r for r in replies if r.strip(" .\n`*") != quiet]
+    # Quiet is the quiet word however it is dressed ("Nothing.", "`NOTHING`"), or no reply at all.
+    spoken = [r for r in replies if r.strip(" .!\n`*\"'").casefold() not in (quiet.casefold(), "")]
     wrong: list[str] = []
     if "silent" in args and (bool(spoken) == args["silent"] if args["silent"] else len(spoken) < len(replies)):
         wrong.append("the agent spoke when it should have stayed quiet" if args["silent"] else "the agent stayed quiet when it should have spoken")

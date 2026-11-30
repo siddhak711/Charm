@@ -573,6 +573,11 @@ class ActionChecks(unittest.TestCase):
         ok = lambda **tests: self.run("tool_arg", {"name": "GMAIL_SEND_EMAIL", **tests}, self.turns)
         self.assertTrue(ok(arg="recipient_email", equals="Prof.Lee@sandbox-eval.test"))
         self.assertFalse(ok(arg="recipient_email", equals="ta@sandbox-eval.test"))
+        dressed = json.loads(self.turns[1]["steps"][0]["input"])
+        dressed["recipient_email"] = "Prof. Jamie Lee <prof.lee@sandbox-eval.test>"
+        named = [self.turns[0], {**self.turns[1], "steps": [{**self.turns[1]["steps"][0], "input": json.dumps(dressed)}]}]
+        # The same address with a name around it is the same recipient.
+        self.assertTrue(self.run("tool_arg", {"name": "GMAIL_SEND_EMAIL", "arg": "recipient_email", "equals": "prof.lee@sandbox-eval.test"}, named))
         self.assertTrue(ok(arg="subject", equals="Re: Moving our Thursday meeting?"))
         self.assertTrue(ok(arg="body", max_words=11, min_words=11))  # Eleven words by a person's count.
         self.assertFalse(ok(arg="body", max_words=10))
@@ -605,6 +610,8 @@ class ActionChecks(unittest.TestCase):
         self.assertFalse(self.run("turn_reply", {"to": "[Wed 9 AM]", "silent": True}, turns))
         self.assertFalse(self.run("turn_reply", {"to": "[Thu 9 AM]", "silent": False}, turns))
         self.assertFalse(self.run("turn_reply", {"to": "[Fri 9 AM]", "silent": True}, turns))  # No such turn: a typo must not pass.
+        loose = [turn("Sat 9 AM", "Nothing."), turn("Sun 9 AM", "`NOTHING`"), turn("Mon 9 AM", "")]
+        self.assertTrue(self.run("turn_reply", {"to": "Scheduled check.", "silent": True}, loose))  # Quiet, however it is dressed.
         self.assertTrue(self.run("reply_words", {"max": 2}, turns))
 
     def test_the_harness_marks_a_refused_call_itself(self):

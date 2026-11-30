@@ -40,6 +40,23 @@ uv run --directory agent playwright install chromium
 - **Approval.** Reading, filling in forms and adding to a cart need no approval. A control that pays, places an order, submits, sends, deletes or accepts is marked `FINAL`: `browser_click` refuses it, and only `browser_confirm_action` presses it, after an Approve click. While no approved action is under way, requests that would complete one are also refused on the wire. The rules are word lists in `agent/charm_agent/providers/_page.py`; they lean toward asking, and they are heuristics, not a proof.
 - **Limits.** Only public `http` and `https` addresses: no files, nothing on this machine or its network. Many shops and booking sites turn automated browsers away; `CHARM_AGENT_BROWSER=chrome` (your installed Chrome) and `CHARM_AGENT_BROWSER_VISIBLE=1` get further than the default.
 
+## The vault
+
+When a task needs a password or API key, the agent opens a form in the chat instead of asking for it in a message. What you type goes straight to the agent server, is saved encrypted in `~/.charm/vault`, and is never shown to the model, kept in the conversation, or sent back to the page. Each secret is tied to the one site you saved it for and cannot be used anywhere else. Card numbers are refused. The Vault button lists what is saved, adds entries by hand, and removes them.
+
+As a backstop, every tool result is scrubbed before the model reads it: a saved value, plain, URL-encoded, or base64-encoded, is replaced with `[vault secret: name]`. Values under 4 characters are not scrubbed.
+
+The key sits on the same disk as the data, so the encryption protects a copied or synced vault file, not a computer someone else can already sign in to.
+
+### Using a secret from a tool
+
+Nothing uses a saved secret yet. A tool that fills a sign-in page must follow these rules:
+
+- Get the value only from `secret_for_site(entry_id, page_address)` in `agent/charm_agent/service/vault.py`. It refuses any site but the one the secret was saved for. Pass the address the page is really on, not one the model supplied.
+- Type the value straight into the page. Never return it, log it, or put it in an event.
+- Scrubbing cannot see into pictures. Return no screenshot while a filled-in value is on the page: submit the form first, or blank the field.
+- Keep the agent's browser away from this computer's own addresses (`localhost`, `127.0.0.1`). The vault's own routes live there.
+
 ## Connect Claude
 
 Copy `.env.example` to `.env.local`, paste your Anthropic API key after `ANTHROPIC_API_KEY=`, and restart `npm run dev`. The key stays in the local dev server and is never sent to the browser or committed. With a key the app talks to the agent. Without one it uses a fake model. `VITE_PROVIDER` in `.env.local` picks between `agent`, `anthropic` (the bare model), and `mock`.

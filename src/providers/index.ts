@@ -5,9 +5,10 @@ import { agent } from "./agent";
 import { anthropic } from "./anthropic";
 import { mock } from "./mock";
 
-export { clearMessages, config, loadMessages, saveMessages } from "../repo";
+export { clearMessages, config, loadMessages, saveMessages, spent } from "../repo";
 export { accountConnectUrl, connectionsEnabled, connectLinkedin, fetchConnections, openBrowser } from "./connections";
-export type { Chunk, Config, Connections, Decision, LinkedAccount, Message, Provider, Role, ToolCall } from "../repo";
+export { addSecret, deleteSecret, fetchSecrets, saveSecret } from "./vault";
+export type { Chunk, Config, Connections, Decision, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../repo";
 
 const registry: Record<string, Provider> = { [mock.name]: mock, [anthropic.name]: anthropic, [agent.name]: agent };
 

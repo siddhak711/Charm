@@ -1,10 +1,21 @@
 // Layer 5: service. The rules of one conversation turn. Imports: providers.
-import { clearMessages, getProvider, loadMessages, saveMessages } from "../providers";
+import { clearMessages, getProvider, loadMessages, saveMessages, spent } from "../providers";
 
-export { accountConnectUrl, connectionsEnabled, connectLinkedin, fetchConnections, openBrowser, providerLabel } from "../providers";
+export {
+  accountConnectUrl,
+  addSecret,
+  connectionsEnabled,
+  connectLinkedin,
+  deleteSecret,
+  fetchConnections,
+  fetchSecrets,
+  openBrowser,
+  providerLabel,
+  saveSecret,
+} from "../providers";
 import type { Chunk, Decision, Message, ToolCall } from "../providers";
 
-export type { Connections, Decision, LinkedAccount, Message, Role, ToolCall } from "../providers";
+export type { Connections, Decision, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
 
 export function loadHistory(): Message[] {
   return loadMessages();
@@ -16,7 +27,7 @@ export function resetHistory(): void {
 
 function upsert(tools: ToolCall[], tool: ToolCall): ToolCall[] {
   if (!tools.some((t) => t.id === tool.id)) return [...tools, tool];
-  return tools.map((t) => (t.id === tool.id ? { ...t, name: tool.name, input: tool.input } : t));
+  return tools.map((t) => (t.id === tool.id ? { ...t, ...tool } : t));
 }
 
 function apply(reply: Message, chunk: Chunk): Message {
@@ -39,9 +50,19 @@ export function recordDecision(messages: Message[], toolId: string, decision: De
   const status = decision === "approve" ? "approved" : "rejected";
   return messages.map((m, i) =>
     i === messages.length - 1
-      ? { ...m, tools: m.tools.map((t) => (t.id === toolId ? { ...t, status } : t)) }
+      ? { ...m, tools: m.tools.map((t) => (t.id === toolId ? spent({ ...t, status }) : t)) }
       : m,
   );
+}
+
+// A declined secret request the user filled in after all. Kept, so it still shows after a reload.
+export function recordLateSave(messages: Message[], toolId: string): Message[] {
+  const next = messages.map((m) => ({
+    ...m,
+    tools: m.tools.map((t) => (t.id === toolId ? { ...t, status: "approved" as const, output: "Saved to vault." } : t)),
+  }));
+  saveMessages(next);
+  return next;
 }
 
 async function play(

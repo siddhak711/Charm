@@ -2,9 +2,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { providerLabel, useChat, useConnections } from "../runtime";
+import { providerLabel, useChat, useConnections, useVault } from "../runtime";
 import type { Decision, Message, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
+import { SecretForm, SecretLine, VaultButton, VaultPanel } from "./vault";
 import "./styles.css";
 
 const enter = {
@@ -33,8 +34,9 @@ function Approval({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Dec
   );
 }
 
-function Tool({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Decision) => void }) {
+function Tool({ tool, onDecide, onSavedLater }: { tool: ToolCall; onDecide: (decision: Decision) => void; onSavedLater: () => void }) {
   const [open, setOpen] = useState(false);
+  if (tool.secret) return tool.status === "pending-approval" ? <SecretForm tool={tool} onDecide={onDecide} /> : <SecretLine tool={tool} onSavedLater={onSavedLater} />;
   if (tool.status === "pending-approval") return <Approval tool={tool} onDecide={onDecide} />;
   return (
     <motion.div className="tool" layout {...enter}>
@@ -63,13 +65,23 @@ function Tool({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Decisio
   );
 }
 
-function Bubble({ message, onDecide }: { message: Message; onDecide: (toolId: string, decision: Decision) => void }) {
+function Bubble(props: {
+  message: Message;
+  onDecide: (toolId: string, decision: Decision) => void;
+  onSecretSaved: (toolId: string, label: string) => void;
+}) {
+  const { message, onDecide, onSecretSaved } = props;
   const thinking = message.pending && !message.text && message.tools.length === 0;
   return (
     <motion.li className={`row ${message.role}`} layout="position" {...enter}>
       <div className="bubble">
         {message.tools.map((tool) => (
-          <Tool key={tool.id} tool={tool} onDecide={(decision) => onDecide(tool.id, decision)} />
+          <Tool
+            key={tool.id}
+            tool={tool}
+            onDecide={(decision) => onDecide(tool.id, decision)}
+            onSavedLater={() => onSecretSaved(tool.id, tool.secret?.label ?? tool.name)}
+          />
         ))}
         {thinking && (
           <span className="dots" aria-label="Thinking">
@@ -96,6 +108,7 @@ function Bubble({ message, onDecide }: { message: Message; onDecide: (toolId: st
 export function App() {
   const chat = useChat();
   const connections = useConnections();
+  const vault = useVault();
   const [draft, setDraft] = useState("");
   const end = useRef<HTMLDivElement>(null);
 
@@ -150,18 +163,19 @@ export function App() {
             </button>
           )}
           {connections.browser === "open" && <span className="note">Sign in to sites in the browser window that opened, then close it</span>}
+          <VaultButton vault={vault} />
           <button type="button" className="ghost" onClick={chat.reset} disabled={chat.messages.length === 0}>
             Clear
           </button>
         </div>
+        <VaultPanel vault={vault} />
       </header>
       {connections.error && <p className="note error-note">{connections.error}</p>}
-
       <ul className="list">
         {chat.messages.length === 0 && <li className="empty">Send a message to start.</li>}
         <AnimatePresence initial={false}>
           {chat.messages.map((message) => (
-            <Bubble key={message.id} message={message} onDecide={chat.decide} />
+            <Bubble key={message.id} message={message} onDecide={chat.decide} onSecretSaved={chat.secretSaved} />
           ))}
         </AnimatePresence>
         <div ref={end} />
@@ -172,7 +186,7 @@ export function App() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKey}
-          placeholder={chat.awaitingApproval ? "Approve or reject the action above" : "Message the agent"}
+          placeholder={chat.awaitingApproval ? "Answer the request above" : "Message the agent"}
           disabled={chat.awaitingApproval}
           rows={1}
           autoFocus

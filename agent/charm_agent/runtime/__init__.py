@@ -3,6 +3,8 @@
 import asyncio
 import json
 import logging
+import secrets
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack
 from typing import Any
@@ -29,6 +31,12 @@ from ..service import (
     drive_connect_url,
     drive_connected,
     drive_tools,
+    SECRET_TOOL,
+    SecretEntry,
+    SecretFill,
+    SecretNew,
+    VaultError,
+    check_request,
     gmail_available,
     gmail_connect_url,
     gmail_connected,
@@ -42,7 +50,10 @@ from ..service import (
     linkedin_signed_in,
     open_linkedin,
     resume_input,
+    save_secret,
     settings,
+    vault_delete,
+    vault_entries,
 )
 
 _log = logging.getLogger("uvicorn.error")
@@ -202,6 +213,56 @@ async def shutdown() -> None:
     _linkedin_state, _linkedin_error = "disconnected", None
 
 
+# Open vault forms: token -> (label, kind, site, expiry, thread). The token reaches the page with
+# the request and never reaches the model, so only the person looking at the form can fill it.
+_secret_requests: dict[str, tuple[str, str, str, float, str]] = {}
+_SECRET_REQUEST_SECONDS = 15 * 60
+
+
+def _close_secret_requests(thread_id: str) -> None:
+    """A conversation that moves on, by a save or a decline, leaves no form behind that still works."""
+    now = time.monotonic()
+    for token in [t for t, r in _secret_requests.items() if r[4] == thread_id or r[3] < now]:
+        del _secret_requests[token]
+
+
+def _open_secret_request(args: Any, thread_id: str) -> dict[str, str] | None:
+    """Start a vault form for one request_secret call. None if the request is not a valid one."""
+    try:
+        label, kind, site = check_request(
+            *(str((args or {}).get(name, "")) for name in ("label", "kind", "domain"))
+        )
+    except VaultError:
+        return None
+    token = secrets.token_urlsafe(32)
+    _secret_requests[token] = (label, kind, site, time.monotonic() + _SECRET_REQUEST_SECONDS, thread_id)
+    return {"token": token, "label": label, "kind": kind, "domain": site}
+
+
+def fill_secret(fill: SecretFill) -> SecretEntry:
+    """Save what the user typed into a vault form. The form closes only once the save works."""
+    request = _secret_requests.get(fill.token)
+    if request is None or request[3] < time.monotonic():
+        raise VaultError("This form has expired. Ask the agent again.")
+    label, kind, site, _, _ = request
+    entry = save_secret(label, kind, site, fill.username, fill.value)
+    _secret_requests.pop(fill.token, None)
+    return entry
+
+
+def add_secret(new: SecretNew) -> SecretEntry:
+    """Save a secret the user typed into the vault list."""
+    return save_secret(new.label, new.kind, new.domain, new.username, new.value)
+
+
+def secrets_saved() -> list[SecretEntry]:
+    return vault_entries()
+
+
+def forget_secret(entry_id: str) -> bool:
+    return vault_delete(entry_id)
+
+
 def _as_text(value: Any) -> str:
     if isinstance(value, str):
         return value
@@ -250,6 +311,7 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
     config = {"configurable": {"thread_id": thread_id}}
     searches: set[str] = set()
     calls: list[tuple[str, str]] = []  # (id, name) of every tool call this turn, for matching approvals
+    _close_secret_requests(thread_id)
     try:
         async for mode, data in _agent.astream(graph_input, config=config, stream_mode=["messages", "updates"]):
             if mode == "messages":
@@ -270,12 +332,14 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
                             match = next((c for c in calls if c[1] == request["name"]), None)
                             if match:
                                 calls.remove(match)
-                            yield {
-                                "type": "approval",
+                            pause = {
                                 "id": match[0] if match else f"approval-{interrupt.id}",
                                 "name": request["name"],
                                 "input": _as_text(request.get("args")),
                             }
+                            form = _open_secret_request(request.get("args"), thread_id) if request["name"] == SECRET_TOOL else None
+                            # An invalid secret request falls back to a plain approval; the tool then explains why.
+                            yield {"type": "secret_request", **pause, **form} if form else {"type": "approval", **pause}
                     continue
                 for message in _messages(update):
                     if isinstance(message, AIMessage):
@@ -306,18 +370,26 @@ __all__ = [
     "ChatRequest",
     "Event",
     "ResumeRequest",
+    "SecretEntry",
+    "SecretFill",
+    "SecretNew",
     "Settings",
     "connect_browser",
+    "VaultError",
+    "add_secret",
     "connect_linkedin",
     "calendar_connect_url",
     "connections",
     "drive_connect_url",
+    "fill_secret",
+    "forget_secret",
     "gmail_connect_url",
     "granola_connect_url",
     "linkedin_ready",
     "loaded_tools",
     "resume_turn",
     "run_turn",
+    "secrets_saved",
     "settings",
     "shutdown",
     "startup",

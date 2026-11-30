@@ -1,9 +1,14 @@
 // Layer 3: repo. Stored data: the saved conversation. Imports: config.
 import { config } from "../config";
-import type { Message } from "../config";
+import type { Message, ToolCall } from "../config";
 
 export { config } from "../config";
-export type { Chunk, Config, Connections, Decision, LinkedAccount, Message, Provider, Role, ToolCall } from "../config";
+export type { Chunk, Config, Connections, Decision, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../config";
+
+// What is kept of a secret request once it is answered: its name and site, never its token.
+export function spent(tool: ToolCall): ToolCall {
+  return tool.secret ? { ...tool, secret: { ...tool.secret, token: "" } } : tool;
+}
 
 export function loadMessages(): Message[] {
   try {
@@ -12,7 +17,7 @@ export function loadMessages(): Message[] {
     return saved.map((m) => ({
       ...m,
       pending: false,
-      tools: m.tools.map((t) => (t.status === "pending-approval" ? { ...t, status: "rejected" } : t)),
+      tools: m.tools.map((t) => spent(t.status === "pending-approval" ? { ...t, status: "rejected" } : t)),
     }));
   } catch {
     return [];
@@ -21,7 +26,8 @@ export function loadMessages(): Message[] {
 
 export function saveMessages(messages: Message[]): void {
   try {
-    localStorage.setItem(config.storageKey, JSON.stringify(messages));
+    const kept = messages.map((m) => ({ ...m, tools: m.tools.map(spent) }));
+    localStorage.setItem(config.storageKey, JSON.stringify(kept));
   } catch {
     // Storage unavailable: the conversation simply is not kept.
   }

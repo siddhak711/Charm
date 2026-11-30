@@ -17,11 +17,19 @@ from ..runtime import (
     connect_linkedin,
     connections,
     drive_connect_url,
+    SecretEntry,
+    SecretFill,
+    SecretNew,
+    VaultError,
+    add_secret,
+    fill_secret,
+    forget_secret,
     gmail_connect_url,
     granola_connect_url,
     linkedin_ready,
     resume_turn,
     run_turn,
+    secrets_saved,
     settings,
     shutdown,
     startup,
@@ -96,6 +104,35 @@ def connect_drive() -> dict[str, str]:
 @app.post("/connections/calendar")
 def connect_calendar() -> dict[str, str]:
     return _composio_sign_in("Calendar", calendar_connect_url)
+
+
+# The vault. Values come in through /vault/fill only. No route ever sends one back out.
+@app.get("/vault")
+def get_vault() -> list[SecretEntry]:
+    return secrets_saved()
+
+
+@app.post("/vault")
+def add_to_vault(new: SecretNew) -> SecretEntry:
+    try:
+        return add_secret(new)
+    except VaultError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/vault/fill")
+def fill_vault(fill: SecretFill) -> SecretEntry:
+    try:
+        return fill_secret(fill)
+    except VaultError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.delete("/vault/{entry_id}")
+def delete_vault(entry_id: str) -> dict[str, bool]:
+    if not forget_secret(entry_id):
+        raise HTTPException(status_code=404, detail="No such vault entry")
+    return {"deleted": True}
 
 
 _tasks: set[asyncio.Task[None]] = set()

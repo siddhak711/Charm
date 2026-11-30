@@ -6,7 +6,25 @@ from typing import Any
 from langchain.chat_models import init_chat_model
 from langchain.chat_models.base import BaseChatModel
 
-from ..repo import ChatRequest, Decision, Event, ResumeRequest, Settings, checkpointer, files_dir, settings
+from ..repo import (
+    ChatRequest,
+    Decision,
+    Event,
+    ResumeRequest,
+    SecretEntry,
+    SecretFill,
+    SecretKind,
+    SecretNew,
+    Settings,
+    checkpointer,
+    files_dir,
+    settings,
+    vault_delete,
+    vault_entries,
+    vault_put,
+    vault_redact,
+    vault_value,
+)
 from .browser import (
     BROWSER_NEEDS_APPROVAL,
     BROWSER_WRITES,
@@ -27,6 +45,7 @@ from .documents import document_tools
 from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_connect_url, drive_connected, drive_tools
 from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
 from .granola import granola_available, granola_connect_url, granola_connected, granola_tools
+from .redact import RedactSecrets
 from .linkedin import LINKEDIN_NEEDS_APPROVAL, linkedin_available, linkedin_sign_in, linkedin_signed_in, open_linkedin
 from .web import WEB_SEARCH, search_tools, web_tools
 
@@ -64,12 +83,17 @@ __all__ = [
     "DRIVE_NEEDS_APPROVAL",
     "GMAIL_NEEDS_APPROVAL",
     "LINKEDIN_NEEDS_APPROVAL",
+    "RedactSecrets",
     "WEB_SEARCH",
     "WRITE_TOOLS",
     "ChatRequest",
     "Decision",
     "Event",
     "ResumeRequest",
+    "SecretEntry",
+    "SecretFill",
+    "SecretKind",
+    "SecretNew",
     "Settings",
     "browser_available",
     "browser_sign_in",
@@ -103,4 +127,8 @@ __all__ = [
     "search_tools",
     "settings",
     "web_tools",
+    "vault_delete",
+    "vault_entries",
+    "vault_put",
+    "vault_value",
 ]

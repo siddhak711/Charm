@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from ..types import ChatRequest, Decision, Event, ResumeRequest, Settings
+from ..types import ChatRequest, Decision, Event, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, Settings
 
 # The key lives in the repo-root .env.local, shared with the web app.
 _ROOT = Path(__file__).resolve().parents[3]
@@ -37,7 +37,9 @@ settings = Settings(
     browser_visible=os.environ.get("CHARM_AGENT_BROWSER_VISIBLE", "") not in ("", "0", "false"),
     # One Composio connected account per user id. A fixed value until there is sign-in.
     user_id=os.environ.get("CHARM_USER_ID", "default"),
+    # Saved secrets. Kept outside the files folder so the agent's file tools cannot reach them.
+    vault_dir=Path(os.environ.get("CHARM_VAULT_DIR", "~/.charm/vault")).expanduser(),
     composio_api_key=os.environ.get("COMPOSIO_API_KEY", ""),
 )
 
-__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "Settings", "settings"]
+__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "Settings", "settings"]

@@ -7,6 +7,7 @@ type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; input: string }
   | { type: "approval"; id: string; name: string; input: string }
+  | { type: "secret_request"; id: string; name: string; input: string; token: string; label: string; kind: string; domain: string }
   | { type: "tool_result"; id: string; output: string }
   | { type: "error"; message: string };
 
@@ -20,6 +21,10 @@ function toChunk(event: AgentEvent): Chunk {
       return { type: "tool", tool: { id: event.id, name: event.name, input: event.input } };
     case "approval":
       return { type: "approval", tool: { id: event.id, name: event.name, input: event.input } };
+    case "secret_request": {
+      const secret = { token: event.token, label: event.label, kind: event.kind, domain: event.domain };
+      return { type: "approval", tool: { id: event.id, name: event.name, input: event.input, secret } };
+    }
     case "tool_result":
       return { type: "result", id: event.id, output: event.output };
     case "error":

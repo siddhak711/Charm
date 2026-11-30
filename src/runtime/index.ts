@@ -1,10 +1,10 @@
 // Layer 6: runtime. Live state while the app is running. Imports: service.
 import { useCallback, useRef, useState } from "react";
-import { loadHistory, recordDecision, resetHistory, resumeTurn, runTurn } from "../service";
+import { loadHistory, recordDecision, recordLateSave, resetHistory, resumeTurn, runTurn } from "../service";
 import type { Decision, Message } from "../service";
 
 export { providerLabel } from "../service";
-export { saveSecret, useVault } from "./vault";
+export { addSecret, saveSecret, useVault } from "./vault";
 export type { VaultState } from "./vault";
 export { useConnections } from "./connections";
 export type { ConnectionsState } from "./connections";
@@ -16,6 +16,8 @@ export interface Chat {
   awaitingApproval: boolean;
   send(text: string): void;
   decide(toolId: string, decision: Decision): void;
+  // A declined secret request was filled in after all: record it and tell the agent.
+  secretSaved(toolId: string, label: string): void;
   stop(): void;
   reset(): void;
 }
@@ -68,6 +70,15 @@ export function useChat(): Chat {
     [run, update],
   );
 
+  const secretSaved = useCallback(
+    (toolId: string, label: string) => {
+      update(recordLateSave(latest.current, toolId));
+      // The agent was told the request was declined, so it needs to hear that it can go on.
+      send(`I have now saved "${label}" to the vault. Please continue.`);
+    },
+    [send, update],
+  );
+
   const stop = useCallback(() => abort.current?.abort(), []);
 
   const reset = useCallback(() => {
@@ -77,5 +88,5 @@ export function useChat(): Chat {
     update([]);
   }, [update]);
 
-  return { messages, busy, awaitingApproval, send, decide, stop, reset };
+  return { messages, busy, awaitingApproval, send, decide, secretSaved, stop, reset };
 }

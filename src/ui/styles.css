@@ -126,3 +126,4 @@ button { font: inherit; cursor: pointer; }
 .entry-confirm { display: flex; flex: none; }
 .danger { color: #b3261e; }
 @media (prefers-color-scheme: dark) { .form-error, .danger { color: #f2867d; } .vault-panel { box-shadow: 0 12px 32px rgb(0 0 0 / 0.5); } }
+.secret-line-action { flex: none; padding: 0 0 0 4px; color: var(--accent); font-weight: 600; }

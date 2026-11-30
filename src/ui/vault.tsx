@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { saveSecret } from "../runtime";
+import { addSecret, saveSecret } from "../runtime";
 import type { Decision, SecretEntry, ToolCall, VaultState } from "../runtime";
 
 const KINDS: Record<string, string> = { password: "Password", api_key: "API key", other: "Secret" };
@@ -59,8 +59,11 @@ function SecretInput(props: { id: string; value: string; onChange: (value: strin
 }
 
 // The value lives in this form only until it is sent to the vault. It never joins the conversation.
+// While the agent waits, the form answers its request. Opened again after a decline, it saves the
+// same name and site as the user's own entry: the old request stays closed.
 export function SecretForm({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Decision) => void }) {
   const secret = tool.secret!;
+  const waiting = tool.status === "pending-approval";
   const [username, setUsername] = useState("");
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
@@ -71,7 +74,10 @@ export function SecretForm({ tool, onDecide }: { tool: ToolCall; onDecide: (deci
     if (!value || saving) return;
     setSaving(true);
     setError(null);
-    saveSecret(secret.token, username, value).then(
+    const sent = waiting
+      ? saveSecret(secret.token, username, value)
+      : addSecret({ label: secret.label, kind: secret.kind, domain: secret.domain, username, value });
+    sent.then(
       () => {
         setValue("");
         onDecide("approve");
@@ -120,24 +126,34 @@ export function SecretForm({ tool, onDecide }: { tool: ToolCall; onDecide: (deci
           {saving ? "Saving" : "Save to vault"}
         </button>
         <button type="button" className="secondary" onClick={() => onDecide("reject")} disabled={saving}>
-          Decline
+          {waiting ? "Decline" : "Cancel"}
         </button>
       </div>
     </motion.form>
   );
 }
 
-// What an answered request leaves in the conversation.
-export function SecretLine({ tool }: { tool: ToolCall }) {
+// What an answered request leaves in the conversation. A declined one can still be filled in.
+export function SecretLine({ tool, onSavedLater }: { tool: ToolCall; onSavedLater: () => void }) {
   const secret = tool.secret!;
+  const [reopened, setReopened] = useState(false);
+  const declined = tool.status === "rejected";
   const failed = tool.output?.startsWith("Not saved");
-  const state = tool.status === "rejected" ? "Declined" : failed ? "Not saved" : tool.output ? "Saved to vault" : "Saving";
+  const state = declined ? "Declined" : failed ? "Not saved" : tool.output ? "Saved to vault" : "Saving";
+
+  if (declined && reopened)
+    return <SecretForm tool={tool} onDecide={(decision) => (decision === "approve" ? onSavedLater() : setReopened(false))} />;
   return (
     <motion.div className={`tool secret-line${state === "Saved to vault" ? " saved" : ""}`} layout {...enter}>
       <Lock />
       <span className="secret-line-name">{secret.label}</span>
       <span className="secret-line-site">{secret.domain}</span>
       <span className="secret-line-state">{state}</span>
+      {declined && (
+        <button type="button" className="ghost secret-line-action" onClick={() => setReopened(true)}>
+          Enter it now
+        </button>
+      )}
     </motion.div>
   );
 }

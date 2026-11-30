@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { addSecret, connectionsEnabled, deleteSecret, fetchSecrets, saveSecret as sendSecret } from "../service";
+import { addSecret as sendNewSecret, connectionsEnabled, deleteSecret, fetchSecrets, saveSecret as sendSecret } from "../service";
 import type { NewSecret, SecretEntry } from "../service";
 
 export interface VaultState {
@@ -18,6 +18,11 @@ const listeners = new Set<() => void>();
 
 export async function saveSecret(token: string, username: string, value: string): Promise<void> {
   await sendSecret(token, username, value);
+  for (const refresh of listeners) refresh();
+}
+
+export async function addSecret(secret: NewSecret): Promise<void> {
+  await sendNewSecret(secret);
   for (const refresh of listeners) refresh();
 }
 
@@ -48,13 +53,7 @@ export function useVault(): VaultState {
   }, [refresh]);
   const close = useCallback(() => setOpen(false), []);
 
-  const add = useCallback(
-    async (secret: NewSecret) => {
-      await addSecret(secret);
-      refresh();
-    },
-    [refresh],
-  );
+  const add = addSecret;
 
   const remove = useCallback(async (id: string) => {
     await deleteSecret(id);

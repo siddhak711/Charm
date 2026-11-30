@@ -34,9 +34,9 @@ function Approval({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Dec
   );
 }
 
-function Tool({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Decision) => void }) {
+function Tool({ tool, onDecide, onSavedLater }: { tool: ToolCall; onDecide: (decision: Decision) => void; onSavedLater: () => void }) {
   const [open, setOpen] = useState(false);
-  if (tool.secret) return tool.status === "pending-approval" ? <SecretForm tool={tool} onDecide={onDecide} /> : <SecretLine tool={tool} />;
+  if (tool.secret) return tool.status === "pending-approval" ? <SecretForm tool={tool} onDecide={onDecide} /> : <SecretLine tool={tool} onSavedLater={onSavedLater} />;
   if (tool.status === "pending-approval") return <Approval tool={tool} onDecide={onDecide} />;
   return (
     <motion.div className="tool" layout {...enter}>
@@ -65,13 +65,23 @@ function Tool({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Decisio
   );
 }
 
-function Bubble({ message, onDecide }: { message: Message; onDecide: (toolId: string, decision: Decision) => void }) {
+function Bubble(props: {
+  message: Message;
+  onDecide: (toolId: string, decision: Decision) => void;
+  onSecretSaved: (toolId: string, label: string) => void;
+}) {
+  const { message, onDecide, onSecretSaved } = props;
   const thinking = message.pending && !message.text && message.tools.length === 0;
   return (
     <motion.li className={`row ${message.role}`} layout="position" {...enter}>
       <div className="bubble">
         {message.tools.map((tool) => (
-          <Tool key={tool.id} tool={tool} onDecide={(decision) => onDecide(tool.id, decision)} />
+          <Tool
+            key={tool.id}
+            tool={tool}
+            onDecide={(decision) => onDecide(tool.id, decision)}
+            onSavedLater={() => onSecretSaved(tool.id, tool.secret?.label ?? tool.name)}
+          />
         ))}
         {thinking && (
           <span className="dots" aria-label="Thinking">
@@ -154,7 +164,7 @@ export function App() {
         {chat.messages.length === 0 && <li className="empty">Send a message to start.</li>}
         <AnimatePresence initial={false}>
           {chat.messages.map((message) => (
-            <Bubble key={message.id} message={message} onDecide={chat.decide} />
+            <Bubble key={message.id} message={message} onDecide={chat.decide} onSecretSaved={chat.secretSaved} />
           ))}
         </AnimatePresence>
         <div ref={end} />

@@ -54,6 +54,16 @@ export function recordDecision(messages: Message[], toolId: string, decision: De
   );
 }
 
+// A declined secret request the user filled in after all. Kept, so it still shows after a reload.
+export function recordLateSave(messages: Message[], toolId: string): Message[] {
+  const next = messages.map((m) => ({
+    ...m,
+    tools: m.tools.map((t) => (t.id === toolId ? { ...t, status: "approved" as const, output: "Saved to vault." } : t)),
+  }));
+  saveMessages(next);
+  return next;
+}
+
 async function play(
   base: Message[],
   start: Message,

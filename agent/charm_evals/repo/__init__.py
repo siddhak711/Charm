@@ -70,17 +70,27 @@ def _times(raw: dict[str, Any], turns: list[Any], where: str) -> tuple[str, ...]
 def _task(raw: Any, where: str) -> Task:
     if not isinstance(raw, dict):
         raise EvalError(f"{where}: a task must be a JSON object")
-    unknown = set(raw) - {"id", "turns", "checks", "tags", "files", "threshold", "reference", "approvals", "now", "timezone"}
+    unknown = set(raw) - {"id", "title", "turns", "checks", "tags", "files", "threshold", "reference", "approvals", "now", "timezone"}
     if unknown:
         raise EvalError(f"{where}: unknown field(s) {sorted(unknown)}")
     task_id, turns, checks, tags = raw.get("id"), raw.get("turns"), raw.get("checks"), raw.get("tags", [])
     if not isinstance(task_id, str) or not task_id:
         raise EvalError(f'{where}: "id" must be a non-empty string')
-    timed = lambda t: isinstance(t, dict) and set(t) == {"at", "text"} and isinstance(t["text"], str) and t["text"]  # noqa: E731
-    if not isinstance(turns, list) or not turns or not all((isinstance(t, str) and t) or timed(t) for t in turns):
-        raise EvalError(f'{where}: "turns" must be a non-empty list of user messages, each a string or {{"at": time, "text": message}}')
+    detailed = lambda t: (  # noqa: E731
+        isinstance(t, dict)
+        and "text" in t
+        and not set(t) - {"at", "text", "approvals"}
+        and isinstance(t["text"], str)
+        and t["text"]
+        and t.get("approvals", "approve") in ("approve", "reject")
+    )
+    if not isinstance(turns, list) or not turns or not all((isinstance(t, str) and t) or detailed(t) for t in turns):
+        raise EvalError(f'{where}: "turns" must be a non-empty list of user messages, each a string or {{"text": message, "at": time, "approvals": "approve" or "reject"}}')
     times = _times(raw, turns, where)
+    answers = [t.get("approvals") if isinstance(t, dict) else None for t in turns]
     turns = [t["text"] if isinstance(t, dict) else t for t in turns]
+    if not isinstance(raw.get("title", ""), str):
+        raise EvalError(f'{where}: "title" must be a string')
     if not isinstance(checks, list) or not checks:
         raise EvalError(f'{where}: "checks" must be a non-empty list')
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
@@ -96,14 +106,29 @@ def _task(raw: Any, where: str) -> Task:
         if not isinstance(check, dict) or not isinstance(check.get("type"), str):
             raise EvalError(f'{where}: every check needs a string "type"')
         weight, required = check.get("weight", 1), check.get("required", False)
+        gate, points, name = check.get("gate", False), check.get("points"), check.get("label", "")
+        if not isinstance(gate, bool) or not isinstance(name, str):
+            raise EvalError(f'{where}: check "gate" must be true or false, and "label" a string')
+        if points is not None and (isinstance(points, bool) or not isinstance(points, (int, float)) or points <= 0):
+            raise EvalError(f'{where}: check "points" must be a number above 0')
+        if gate and points is not None:
+            raise EvalError(f'{where}: a check is a gate or carries points, not both')
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight <= 0:
             raise EvalError(f'{where}: check "weight" must be a number above 0')
         if not isinstance(required, bool):
             raise EvalError(f'{where}: check "required" must be true or false')
         if threshold is None and ("weight" in check or "required" in check):
             raise EvalError(f'{where}: "weight" and "required" only mean something on a task with a "threshold"')
-        args = {k: v for k, v in check.items() if k not in ("type", "weight", "required")}
-        parsed.append(Check(type=check["type"], args=args, weight=float(weight), required=required))
+        args = {k: v for k, v in check.items() if k not in ("type", "weight", "required", "gate", "points", "label")}
+        parsed.append(Check(type=check["type"], args=args, weight=float(weight), required=required, gate=gate, points=None if points is None else float(points), name=name))
+    gated = any(c.gate or c.points is not None for c in parsed)
+    if gated:
+        if threshold is not None or any("weight" in c or "required" in c for c in checks):
+            raise EvalError(f'{where}: a task scored with "gate" and "points" takes no "threshold", "weight" or "required"')
+        if not all(c.gate or c.points is not None for c in parsed):
+            raise EvalError(f'{where}: when one check is a gate or carries points, every check must be one or the other')
+        if not any(c.gate for c in parsed):
+            raise EvalError(f"{where}: a task scored with points needs at least one gate; the gates decide a pass")
     return Task(
         id=task_id,
         turns=tuple(turns),
@@ -112,6 +137,8 @@ def _task(raw: Any, where: str) -> Task:
         files=_texts(raw.get("files", {}), where, "files"),
         threshold=threshold,
         approvals=approvals,
+        turn_approvals=tuple(a or approvals for a in answers) if any(answers) else (),
+        title=raw.get("title", ""),
         times=times,
         timezone=raw.get("timezone", "America/New_York"),
         reference=_reference(raw["reference"], where) if "reference" in raw else None,

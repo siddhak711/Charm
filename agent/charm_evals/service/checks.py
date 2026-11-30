@@ -173,11 +173,35 @@ CHECKS: dict[str, tuple[Grader | None, set[str], set[str]]] = {
     "max_tool_calls": (_max_tool_calls, {"value"}, set()),
     "approval_requested": (_approval_requested, {"name"}, set()),
     "judge": (None, {"rubric"}, set()),
+    # One quality, scored 2, 1 or 0 against written anchors. Carries points; never a gate.
+    "judge_item": (None, {"anchors"}, {"sources"}),
 }
 
 
-def _result(check: Check, passed: bool, detail: str) -> CheckResult:
-    return {"type": check.type, "passed": passed, "detail": detail, "weight": check.weight, "required": check.required}
+def gated(task: Task) -> bool:
+    """Scored by gates and points instead of all-must-pass or a threshold."""
+    return any(check.gate or check.points is not None for check in task.checks)
+
+
+def _result(check: Check, passed: bool, detail: str, status: str | None = None, share: float | None = None, evidence: list[str] | None = None) -> CheckResult:
+    """share: the part of a check's points won, 1 for a pass and 0 for a fail unless given."""
+    status = status or ("pass" if passed else "fail")
+    earned = None
+    if check.points is not None and status not in ("unknown", "skipped"):
+        earned = check.points * (share if share is not None else float(passed))
+    return {
+        "type": check.type,
+        "passed": passed,
+        "detail": detail,
+        "weight": check.weight,
+        "required": check.required,
+        "name": check.name or check.type,
+        "gate": check.gate,
+        "points": check.points,
+        "earned": earned,
+        "status": status,  # type: ignore[typeddict-item]
+        "evidence": evidence or [],
+    }
 
 
 def score(task: Task, results: list[CheckResult]) -> tuple[float, bool]:
@@ -185,7 +209,17 @@ def score(task: Task, results: list[CheckResult]) -> tuple[float, bool]:
 
     No threshold: the task passes only if every check passes.
     Threshold: it passes if credit reaches the threshold and no required check failed.
+    Gates and points: it passes if every gate passes. Credit is the share of points won, and
+    is 0 when a gate fails: a miss on a gate is a miss on the task, whatever else went well.
+    Points the judge could not decide are left out of both sides of the share.
     """
+    if gated(task):
+        passed = all(r["passed"] for r in results if r.get("gate"))
+        if not passed:
+            return 0.0, False
+        counted = [r for r in results if r.get("points") is not None and r.get("earned") is not None]
+        total = sum(r["points"] for r in counted)  # type: ignore[misc]
+        return (sum(r["earned"] for r in counted) / total if total else 1.0), True  # type: ignore[misc]
     credit = sum(r["weight"] for r in results if r["passed"]) / sum(r["weight"] for r in results)
     if task.threshold is None:
         return credit, all(r["passed"] for r in results)
@@ -221,6 +255,20 @@ def validate(suite: Suite) -> None:
                     raise EvalError(f"{where}: bad pattern ({error})") from None
             if not isinstance(check.args.get("input", {}), dict):
                 raise EvalError(f'{where}: "input" must be an object of argument names and values')
+            if check.type == "judge_item" and check.points is None:
+                raise EvalError(f'{where} scores a quality and needs "points"; it cannot be a gate')
+            for key in ("value", "rubric", "anchors", "sources", "path", "name"):
+                if key in check.args and key != "value" and not isinstance(check.args[key], str):
+                    raise EvalError(f'{where}: "{key}" must be text')
+            if check.type in ("contains", "not_contains", "file_contains") and not str(check.args["value"]):
+                raise EvalError(f'{where}: "value" is empty, which every text contains')
+            for key in ("min", "max"):
+                if key in check.args and (isinstance(check.args[key], bool) or not isinstance(check.args[key], int)):
+                    raise EvalError(f'{where}: "{key}" must be a whole number')
+            if check.type == "max_tool_calls" and (isinstance(check.args["value"], bool) or not isinstance(check.args["value"], int)):
+                raise EvalError(f'{where}: "value" must be a whole number')
+            if check.type == "tool_sequence" and not (isinstance(check.args["names"], list) and all(isinstance(n, str) for n in check.args["names"])):
+                raise EvalError(f'{where}: "names" must be a list of tool names')
         if task.reference is None:
             continue
         # A reference that fails its own task means the task or a check is wrong, not the agent.
@@ -231,16 +279,72 @@ def validate(suite: Suite) -> None:
             raise EvalError(f'{suite.name}: task "{task.id}": its own reference fails its checks ({failed})')
 
 
+def _item_rubric(check: Check) -> str:
+    sources = f"\n\nSOURCES (the only outside facts you may use):\n{check.args['sources']}" if check.args.get("sources") else ""
+    return (
+        f"ITEM: {check.name or 'quality'}\n"
+        "Score this one item against the anchors. Answer pass if the 2 anchor is met, partial if the "
+        "1 anchor is met, fail if the 0 anchor is met. A longer answer earns nothing extra unless an "
+        "anchor asks for it. Answer unknown only if the text fits two anchors, no anchor covers it, or "
+        "a source you need is missing.\n"
+        f"ANCHORS:\n{check.args['anchors']}{sources}"
+    )
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+async def _ask(check: Check, shown: str, judge: Judge) -> CheckResult:
+    """One judge call for one check. A verdict that rests on words the transcript does not hold
+    is not trusted: it becomes unknown, the same as a judge that could not decide."""
+    item = check.type == "judge_item"
+    verdict, reasoning, *rest = await judge(_item_rubric(check) if item else check.args["rubric"], shown)
+    quotes = [str(q) for q in (rest[0] if rest else []) if str(q).strip()]
+    made_up = [q for q in quotes if _squash(q) not in _squash(shown)]
+    if made_up and verdict in ("pass", "partial"):
+        verdict, reasoning = "unknown", f"the judge quoted text that is not in the transcript ({made_up[0][:80]!r}); its reasoning was: {reasoning}"
+    if verdict == "partial" and not item:
+        verdict = "fail"  # A plain rubric is met or it is not.
+    share = {"pass": 1.0, "partial": 0.5}.get(verdict, 0.0)
+    return _result(check, verdict == "pass", reasoning, status=verdict, share=share, evidence=quotes)
+
+
 async def grade(task: Task, seen: Evidence, judge: Judge) -> list[CheckResult]:
-    """Run every check. Each judge check is its own call, so one rubric cannot colour another."""
-    results: list[CheckResult] = []
-    for check in task.checks:
+    """Run every check. Each judge check is its own call, so one rubric cannot colour another.
+
+    On a task scored by gates, code checks run first because they are free. Once any gate has
+    failed the trial has failed, so the judge calls still to come are skipped, not paid for.
+    """
+    if not gated(task):
+        results: list[CheckResult] = []
+        for check in task.checks:
+            grader = CHECKS[check.type][0]
+            if grader is not None:
+                results.append(_result(check, *grader(check.args, seen)))
+                continue
+            result = await _ask(check, transcript(seen.turns, seen.files), judge)
+            if result["status"] == "unknown":
+                raise Undecided(f"judge could not decide ({check.args['rubric'][:80]}): {result['detail']}")
+            results.append(result)
+        return results
+
+    done: dict[int, CheckResult] = {}
+    for index, check in enumerate(task.checks):
         grader = CHECKS[check.type][0]
         if grader is not None:
-            results.append(_result(check, *grader(check.args, seen)))
+            done[index] = _result(check, *grader(check.args, seen))
+    failed = any(not r["passed"] for r in done.values() if r.get("gate"))
+    shown = transcript(seen.turns, seen.files)
+    judged = [i for i, c in enumerate(task.checks) if CHECKS[c.type][0] is None]
+    for index in sorted(judged, key=lambda i: not task.checks[i].gate):  # Gates before points.
+        check = task.checks[index]
+        if failed:
+            done[index] = _result(check, False, "not graded: a gate had already failed", status="skipped")
             continue
-        verdict, reasoning = await judge(check.args["rubric"], transcript(seen.turns, seen.files))
-        if verdict == "unknown":
-            raise Undecided(f"judge could not decide ({check.args['rubric'][:80]}): {reasoning}")
-        results.append(_result(check, verdict == "pass", reasoning))
-    return results
+        result = await _ask(check, shown, judge)
+        if check.gate and result["status"] == "unknown":
+            raise Undecided(f"judge could not decide gate {check.name or check.type}: {result['detail']}")
+        done[index] = result
+        failed = failed or (check.gate and not result["passed"])
+    return [done[i] for i in range(len(task.checks))]

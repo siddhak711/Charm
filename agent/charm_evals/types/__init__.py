@@ -17,6 +17,11 @@ class Check:
     args: dict[str, Any]
     weight: float = 1.0
     required: bool = False
+    # Gated scoring, used by suites that separate "did it succeed" from "how good was it":
+    # a gate must pass for the trial to pass; points are partial credit and never decide a pass.
+    gate: bool = False
+    points: float | None = None
+    name: str = ""  # A short label for reports ("label" in the suite file). Defaults to the check type.
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,8 @@ class Task:
     tags: tuple[str, ...] = ()
     files: tuple[tuple[str, str], ...] = ()  # The agent's files folder before the first turn.
     approvals: Literal["approve", "reject"] = "approve"  # The answer when the agent asks leave to act.
+    turn_approvals: tuple[str, ...] = ()  # The answer during each turn, when turns differ. Empty: approvals for all.
+    title: str = ""
     threshold: float | None = None  # None: every check must pass. Else: weighted score needed.
     reference: Reference | None = None
     # The pretend date and time of each turn, ISO with offset, one per turn. Empty: no pretend
@@ -87,12 +94,25 @@ class Turn(TypedDict):
     steps: list[Step]
 
 
-class CheckResult(TypedDict):
+class _CheckResult(TypedDict):
     type: str
     passed: bool
     detail: str
     weight: float
     required: bool
+
+
+class CheckResult(_CheckResult, total=False):
+    """The extra fields are set on gated tasks."""
+
+    name: str
+    gate: bool
+    points: float | None
+    earned: float | None  # Points won. None when the check was skipped or the judge could not decide.
+    # partial: a judged item met its middle anchor. unknown: the judge could not decide; left out
+    # of the points. skipped: not graded because a gate had already failed.
+    status: Literal["pass", "partial", "fail", "unknown", "skipped"]
+    evidence: list[str]  # What the judge quoted from the transcript.
 
 
 # pass and fail are verdicts on the agent. error means the trial could not be scored
@@ -145,6 +165,7 @@ class Manifest(TypedDict):
     started_at: str
     judge_model: str
     backend: dict[str, Any]
+    task_info: dict[str, dict[str, Any]]  # task id -> title and tags, so reports need no suite file.
 
 
 class TaskSummary(TypedDict):
@@ -216,10 +237,12 @@ class Comparison(TypedDict):
 Target = Callable[[str, str], AsyncIterator[dict[str, Any]]]
 """(thread_id, user message) -> the agent's event stream for that turn."""
 
-Verdict = Literal["pass", "fail", "unknown"]
+Verdict = Literal["pass", "partial", "fail", "unknown"]
 
-Judge = Callable[[str, str], Awaitable[tuple[Verdict, str]]]
-"""(rubric, transcript) -> (verdict, reasoning). unknown: the transcript cannot settle it."""
+Judge = Callable[[str, str], Awaitable[tuple[Any, ...]]]
+"""(rubric, transcript) -> (verdict, reasoning) or (verdict, reasoning, quotes).
+unknown: the transcript cannot settle it. partial: only a judged item with a middle anchor uses it.
+quotes: the parts of the transcript the verdict rests on, word for word."""
 
 Seed = Callable[[str, dict[str, str]], Awaitable[None]]
 """(thread_id, files) -> a clean files folder for that conversation, holding exactly these files.

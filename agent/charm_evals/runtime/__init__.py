@@ -109,9 +109,10 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
                                 break
                             if pause == _MAX_PAUSES:
                                 raise _AgentError(f"still asking for approval after {_MAX_PAUSES} answers")
+                            answer = task.turn_approvals[index] if task.turn_approvals else task.approvals
                             for step in waiting:
-                                step["decision"] = task.approvals
-                            events = backend.resume(thread_id, [task.approvals] * len(waiting))
+                                step["decision"] = answer
+                            events = backend.resume(thread_id, [answer] * len(waiting))
                     files = await backend.outcome(thread_id)
             finally:
                 usage = read_usage()
@@ -201,6 +202,7 @@ def _start(options: RunOptions, backend: Backend) -> tuple[Manifest, list[Task]]
         "started_at": now.isoformat(timespec="microseconds"),
         "judge_model": str(backend.info.get("judge_model", "")),
         "backend": backend.info,
+        "task_info": {c.id: {"title": c.title, "tags": list(c.tags)} for c in tasks},
     }
     create_run(manifest)
     return manifest, tasks

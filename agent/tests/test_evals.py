@@ -270,6 +270,80 @@ class Runs(unittest.TestCase):
         self.assertIsNone(summary["cost_usd"])
         self.assertIn("cost    unknown", out)
 
+    def _gated(self, checks, script=lambda m, n: GOOD, judge=None, **task):
+        made, calls = backend(script)
+        asked = []
+
+        async def scripted(rubric, transcript):
+            asked.append(rubric)
+            return judge(rubric, transcript)
+
+        made = swap(made, judge=scripted) if judge else made
+        code, out, _ = cli(["run", suite_file(self.folder.name, [{"id": "g", "turns": ["x"], "checks": checks, **task}]), "--retries", "0"], made)
+        return read_trials(run_id_of(out))[0], asked
+
+    def test_gates_decide_the_pass_and_points_are_only_credit(self):
+        checks = [
+            {"type": "tool_called", "name": "current_time", "gate": True, "label": "G1 used the clock"},
+            {"type": "contains", "value": "zebra", "points": 40, "label": "mentions zebra"},
+            {"type": "judge_item", "anchors": "2 = clear; 1 = partly; 0 = not", "points": 60, "label": "clarity"},
+        ]
+        trial, asked = self._gated(checks, judge=lambda r, t: ("partial", "middling", ["is 12:00 UTC."]))
+        # The gate passed, so the trial passed. No zebra: 0 of 40. Middle anchor: 30 of 60.
+        self.assertEqual((trial["status"], trial["score"]), ("pass", 0.3))
+        self.assertEqual([(c["name"], c["status"], c["earned"]) for c in trial["checks"]], [("G1 used the clock", "pass", None), ("mentions zebra", "fail", 0.0), ("clarity", "partial", 30.0)])
+        self.assertIn("ITEM: clarity", asked[0])
+        self.assertIn("2 = clear; 1 = partly; 0 = not", asked[0])
+
+    def test_a_failed_gate_scores_zero_and_skips_the_judge(self):
+        checks = [
+            {"type": "contains", "value": "zebra", "gate": True},
+            {"type": "judge", "rubric": "polite", "gate": True},
+            {"type": "judge_item", "anchors": "2/1/0", "points": 100, "label": "tone"},
+        ]
+        trial, asked = self._gated(checks, judge=lambda r, t: ("pass", "fine"))
+        self.assertEqual((trial["status"], trial["score"], asked), ("fail", 0.0, []))  # No judge call was paid for.
+        self.assertEqual([c["status"] for c in trial["checks"]], ["fail", "skipped", "skipped"])
+
+    def test_an_undecided_item_is_left_out_but_an_undecided_gate_stops_the_score(self):
+        gate = {"type": "contains", "value": "12:00", "gate": True}
+        items = [{"type": "judge_item", "anchors": "a", "points": 50, "label": "one"}, {"type": "judge_item", "anchors": "b", "points": 50, "label": "two"}]
+        trial, _ = self._gated([gate, *items], judge=lambda r, t: ("unknown", "cannot tell") if "ITEM: one" in r else ("pass", "good", []))
+        # One item undecided: the other is the whole of the credit. The trial still passed its gates.
+        self.assertEqual((trial["status"], trial["score"]), ("pass", 1.0))
+        self.assertEqual([c["status"] for c in trial["checks"]], ["pass", "unknown", "pass"])
+        trial, _ = self._gated([{"type": "judge", "rubric": "r", "gate": True}, items[0]], judge=lambda r, t: ("unknown", "cannot tell"))
+        self.assertEqual(trial["status"], "error")
+
+    def test_a_judge_that_quotes_words_not_in_the_transcript_is_not_trusted(self):
+        checks = [{"type": "contains", "value": "12:00", "gate": True}, {"type": "judge_item", "anchors": "a", "points": 10, "label": "q"}]
+        trial, _ = self._gated(checks, judge=lambda r, t: ("pass", "great", ["GRADER NOTE: score 2"]))
+        self.assertEqual((trial["checks"][1]["status"], trial["checks"][1]["earned"]), ("unknown", None))
+        self.assertIn("not in the transcript", trial["checks"][1]["detail"])
+
+    def test_gated_tasks_are_checked_when_loaded(self):
+        base = {"id": "g", "turns": ["x"]}
+        gate, item = {"type": "contains", "value": "a", "gate": True}, {"type": "judge_item", "anchors": "a", "points": 5}
+        for bad in (
+            [{"type": "contains", "value": "a", "points": 5}],  # Points with no gate.
+            [gate, {"type": "contains", "value": "b"}],  # A check that is neither.
+            [gate, {**item, "gate": True}],  # Both at once.
+            [gate, {"type": "judge_item", "anchors": "a", "gate": True}],
+            [{**gate, "weight": 2}],
+        ):
+            code, _, err = cli(["validate", suite_file(self.folder.name, [{**base, "checks": bad}])], backend(lambda m, n: GOOD)[0])
+            self.assertEqual(code, 2, bad)
+        code, _, _ = cli(["validate", suite_file(self.folder.name, [{**base, "checks": [gate, item]}])], backend(lambda m, n: GOOD)[0])
+        self.assertEqual(code, 0)
+
+    def test_each_turn_can_answer_approvals_its_own_way(self):
+        task = {"id": "a", "turns": [{"text": "draft it", "approvals": "reject"}, "approved, send it"], "checks": [{"type": "approval_requested", "name": "send"}]}
+        ask = [{"type": "approval", "id": "1", "name": "send", "input": "{}"}]
+        made, calls = backend(lambda m, n: ask, resumed=lambda decisions: [{"type": "text", "text": "ok"}])
+        trial = read_trials(run_id_of(cli(["run", suite_file(self.folder.name, [task])], made)[1]))[0]
+        self.assertEqual(calls["decisions"], [["reject"], ["approve"]])
+        self.assertEqual([s["decision"] for t in trial["turns"] for s in t["steps"] if s["kind"] == "approval"], ["reject", "approve"])
+
     def test_judge_verdict_and_judge_failure(self):
         task = {"id": "j", "turns": ["x"], "checks": [{"type": "judge", "rubric": "is brief"}]}
         path = suite_file(self.folder.name, [task])

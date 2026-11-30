@@ -57,9 +57,16 @@ async def _open_linkedin_tools() -> None:
         await previous.aclose()
 
 
-async def startup() -> None:
-    """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown()."""
+async def startup(accounts: bool = True) -> None:
+    """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown().
+
+    accounts=False builds the agent with no Gmail or LinkedIn tools at all. Evals use it,
+    so a test run can never read or act on the user's real accounts.
+    """
     global _agent, _gmail, _linkedin_state
+    if not accounts:
+        _agent = build_agent([])
+        return
     if linkedin_available() and await asyncio.to_thread(linkedin_signed_in):
         try:
             await _open_linkedin_tools()

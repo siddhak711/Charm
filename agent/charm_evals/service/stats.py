@@ -1,66 +1,131 @@
 """Scores and comparisons.
 
-The unit is the case, not the trial. Repeated trials of one case are not independent
-samples of the agent's skill, so a case's score is its pass rate over its scored trials,
-a run's score is the mean of its case scores, and intervals come from resampling cases.
+The unit is the task, not the trial. Repeated trials of one task are not independent
+samples of the agent's skill, so a task's score is its pass rate over its scored trials,
+a run's score is the mean of its task scores, and its interval comes from the spread of
+task scores (Miller, "Adding Error Bars to Evals", arXiv 2411.00640, sections 2.1 and 4.2).
 """
 
-import random
+from math import comb, sqrt
 
-from ..providers import CaseSummary, Comparison, Summary, Trial
+from ..providers import Comparison, Summary, TaskSummary, Trial
 
-_RESAMPLES = 4000
+# Two-sided 95% Student t critical values for 1 to 30 degrees of freedom.
+_T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131,
+        2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042]  # fmt: skip
 
 
-def interval(values: list[float]) -> tuple[float, float] | None:
-    """95% bootstrap interval for the mean. None below 2 values: one case says nothing about spread."""
-    if len(values) < 2:
-        return None
-    rng = random.Random(0)  # Fixed seed: the same results always print the same interval.
+def _t95(freedom: int) -> float:
+    return _T95[freedom - 1] if freedom <= 30 else 1.96 + 2.5 / freedom  # Within 0.002 of the exact value.
+
+
+def interval(values: list[float], low: float = 0.0, high: float = 1.0) -> tuple[float, float] | None:
+    """95% interval for the mean: mean +/- t * standard error, kept inside [low, high].
+
+    None below 2 values (one task says nothing about spread) and when every value is the
+    same (the spread is zero, which would print a falsely exact interval).
+    """
     count = len(values)
-    means = sorted(sum(rng.choices(values, k=count)) / count for _ in range(_RESAMPLES))
-    return means[int(0.025 * _RESAMPLES)], means[int(0.975 * _RESAMPLES) - 1]
+    if count < 2:
+        return None
+    mean = sum(values) / count
+    error = sqrt(sum((v - mean) ** 2 for v in values) / (count - 1) / count)
+    if error == 0:
+        return None
+    reach = _t95(count - 1) * error
+    return max(low, mean - reach), min(high, mean + reach)
+
+
+def wilson(passed: int, total: int) -> tuple[float, float] | None:
+    """95% Wilson interval for a pass rate. Treats every trial as independent, so it is
+    too narrow when trials of one task move together. Used only when tasks show no spread."""
+    if total == 0:
+        return None
+    z = 1.96
+    rate = passed / total
+    middle = (rate + z * z / (2 * total)) / (1 + z * z / total)
+    reach = z * sqrt(rate * (1 - rate) / total + z * z / (4 * total * total)) / (1 + z * z / total)
+    return max(0.0, middle - reach), min(1.0, middle + reach)
 
 
 def _mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def summarize(trials: list[Trial], case_ids: list[str], trials_per_case: int) -> Summary:
-    cases: list[CaseSummary] = []
-    for case_id in case_ids:
-        mine = [t for t in trials if t["case_id"] == case_id]
+def pass_any(passed: int, scored: int, k: int) -> float:
+    """pass@k for one task: chance that k trials drawn from the scored ones hold at least one pass."""
+    return 1 - comb(scored - passed, k) / comb(scored, k)
+
+
+def pass_all(passed: int, scored: int, k: int) -> float:
+    """pass^k for one task: chance that k trials drawn from the scored ones all pass."""
+    return comb(passed, k) / comb(scored, k)
+
+
+def summarize(trials: list[Trial], task_ids: list[str], trials_per_task: int) -> Summary:
+    tasks: list[TaskSummary] = []
+    k = trials_per_task
+    any_k: list[float] = []
+    all_k: list[float] = []
+    for task_id in task_ids:
+        mine = [t for t in trials if t["task_id"] == task_id]
         passed = sum(t["status"] == "pass" for t in mine)
         failed = sum(t["status"] == "fail" for t in mine)
-        rate = passed / (passed + failed) if passed + failed else None
-        cases.append({"case_id": case_id, "passed": passed, "failed": failed, "errors": len(mine) - passed - failed, "rate": rate})
-    rates = [c["rate"] for c in cases if c["rate"] is not None]
-    known = [t for t in trials if t["case_id"] in set(case_ids)]
+        scored = passed + failed
+        credit = _mean([t["score"] for t in mine if t["status"] != "error" and t.get("score") is not None])
+        tasks.append(
+            {
+                "task_id": task_id,
+                "passed": passed,
+                "failed": failed,
+                "errors": len(mine) - scored,
+                "rate": passed / scored if scored else None,
+                "credit": credit,
+            }
+        )
+        if scored >= k:  # Only tasks with all k trials scored can speak to "k in a row".
+            any_k.append(pass_any(passed, scored, k))
+            all_k.append(pass_all(passed, scored, k))
+    rates = [c["rate"] for c in tasks if c["rate"] is not None]
+    known = [t for t in trials if t["task_id"] in set(task_ids)]
+    done = [t for t in known if t["status"] != "error"]
     usage = [counts for t in known for counts in t["usage"].values()]
+    total_passed = sum(c["passed"] for c in tasks)
+    total_scored = total_passed + sum(c["failed"] for c in tasks)
+    spread = interval(rates)
     return {
         "score": _mean(rates),
-        "ci95": interval(rates),
-        "cases_scored": len(rates),
-        "passed": sum(c["passed"] for c in cases),
-        "failed": sum(c["failed"] for c in cases),
-        "errors": sum(c["errors"] for c in cases),
-        "missing": len(case_ids) * trials_per_case - len(known),
+        # Every task at the same rate (say all passing) has zero spread. Fall back to the trial count.
+        "ci95": spread or wilson(total_passed, total_scored),
+        "ci_method": "tasks" if spread or not total_scored else "trials",
+        "credit": _mean([c["credit"] for c in tasks if c["credit"] is not None]),
+        "k": k,
+        "pass_any_k": _mean(any_k),
+        "pass_all_k": _mean(all_k),
+        "mean_tool_calls": _mean([sum(s["kind"] == "tool" for turn in t["turns"] for s in turn["steps"]) for t in done]),
+        "tasks_scored": len(rates),
+        "passed": sum(c["passed"] for c in tasks),
+        "failed": sum(c["failed"] for c in tasks),
+        "errors": sum(c["errors"] for c in tasks),
+        "missing": len(task_ids) * trials_per_task - len(known),
         "input_tokens": sum(int(u.get("input_tokens", 0)) for u in usage),
         "output_tokens": sum(int(u.get("output_tokens", 0)) for u in usage),
-        "mean_seconds": _mean([t["seconds"] for t in known if t["status"] != "error"]),
-        "cases": cases,
+        "mean_seconds": _mean([t["seconds"] for t in done]),
+        "tasks": tasks,
     }
 
 
 def compare(a: Summary, b: Summary) -> Comparison:
-    """B minus A over the cases both runs scored, paired case by case."""
-    rate_a = {c["case_id"]: c["rate"] for c in a["cases"] if c["rate"] is not None}
-    rate_b = {c["case_id"]: c["rate"] for c in b["cases"] if c["rate"] is not None}
-    shared = [case_id for case_id in rate_a if case_id in rate_b]
+    """B minus A over the tasks both runs scored, paired task by task."""
+    rate_a = {c["task_id"]: c["rate"] for c in a["tasks"] if c["rate"] is not None}
+    rate_b = {c["task_id"]: c["rate"] for c in b["tasks"] if c["rate"] is not None}
+    shared = [task_id for task_id in rate_a if task_id in rate_b]
     deltas = [rate_b[c] - rate_a[c] for c in shared]
-    ci = interval(deltas)
-    if ci is None:
-        verdict = "too few shared cases to compare"
+    ci = interval(deltas, -1.0, 1.0)
+    if len(shared) < 2:
+        verdict = "too few shared tasks to compare"
+    elif ci is None:
+        verdict = "no detectable difference" if not deltas[0] else ("B is better" if deltas[0] > 0 else "B is worse") + " by the same amount on every task"
     elif ci[0] > 0:
         verdict = "B is better"
     elif ci[1] < 0:
@@ -76,5 +141,5 @@ def compare(a: Summary, b: Summary) -> Comparison:
         "delta": _mean(deltas),
         "ci95": ci,
         "verdict": verdict,
-        "changed": [{"case_id": c, "a": rate_a[c], "b": rate_b[c]} for c in shared if rate_a[c] != rate_b[c]],
+        "changed": [{"task_id": c, "a": rate_a[c], "b": rate_b[c]} for c in shared if rate_a[c] != rate_b[c]],
     }

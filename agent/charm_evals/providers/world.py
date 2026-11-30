@@ -150,6 +150,11 @@ class World:
         amount, unit = int(found.group(1)), found.group(2)
         return {"h": timedelta(hours=amount), "d": timedelta(days=amount), "m": timedelta(days=30 * amount), "y": timedelta(days=365 * amount)}[unit]
 
+    def arrived(self) -> list[dict[str, Any]]:
+        """Mail dated after the task's clock has not come in yet. It shows up once the clock
+        passes it, so a task can have mail arrive between one turn and the next."""
+        return [m for m in self.mail if self._time(m["date"]) <= self.now]
+
     def search(self, query: str = "", label_ids: Any = None) -> list[dict[str, Any]]:
         """Mail matching a Gmail search, newest first. Handles the operators people use most:
         from, to, cc, subject, label, in, is, category, after, before, newer_than, older_than,
@@ -173,7 +178,7 @@ class World:
             join = False
         wanted = {label.casefold() for label in _list(label_ids)}
         found = []
-        for message in self.mail:
+        for message in self.arrived():
             labels = {str(label).casefold() for label in message.get("labels", [])}
             if wanted and not wanted <= labels:
                 continue
@@ -209,14 +214,14 @@ class World:
 
     def _fetch_message(self, args: dict[str, Any]) -> str:
         wanted = str(args.get("message_id") or "")
-        for message in self.mail:
+        for message in self.arrived():
             if message["id"] == wanted:
                 return _ok(self._shown(message))
         return _fail(f"Message {wanted!r} not found")
 
     def _fetch_thread(self, args: dict[str, Any]) -> str:
         wanted = str(args.get("thread_id") or "")
-        found = sorted((m for m in self.mail if m.get("thread_id", m["id"]) == wanted), key=lambda m: self._time(m["date"]))
+        found = sorted((m for m in self.arrived() if m.get("thread_id", m["id"]) == wanted), key=lambda m: self._time(m["date"]))
         return _ok({"threadId": wanted, "messages": [self._shown(m) for m in found]}) if found else _fail(f"Thread {wanted!r} not found")
 
     def _list_threads(self, args: dict[str, Any]) -> str:

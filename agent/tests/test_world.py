@@ -64,6 +64,14 @@ class Mailbox(unittest.TestCase):
         self.assertEqual((len(self.world.state()["mail"]["drafts"]), len(self.world.state()["mail"]["sent"])), (1, 1))
         self.assertFalse(ask(self.world, "GMAIL_SEND_EMAIL", subject="no one")["successful"])
 
+    def test_mail_dated_after_the_clock_arrives_when_the_clock_gets_there(self):
+        world = World(MAIL, EVENTS, "2026-12-07T08:00")  # Twelve minutes before Prof. Lee writes.
+        ids = lambda: [m["messageId"] for m in ask(world, "GMAIL_FETCH_EMAILS", max_results=10)["data"]["messages"]]
+        self.assertEqual(ids(), ["m2", "m3"])
+        self.assertFalse(ask(world, "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", message_id="m1")["successful"])
+        world.set_now("2026-12-07T09:00")
+        self.assertEqual(ids(), ["m1", "m2", "m3"])
+
     def test_each_world_starts_clean(self):
         ask(self.world, "GMAIL_SEND_EMAIL", recipient_email="a@sandbox-eval.test", body="x")
         self.assertEqual(World(MAIL, EVENTS, "2026-12-07T09:00").state()["mail"]["sent"], [])

@@ -12,6 +12,8 @@
     "preview": "vite preview",
     "dev:web": "vite",
     "agent": "uv run --directory agent python -m charm_agent",
+    "imessage": "cd agent && python3 -m charm_imessage",
+    "imessage:services": "scripts/imessage-services.sh",
     "eval": "uv run --directory agent python -m charm_evals",
     "test:evals": "cd agent && python3 -m unittest discover -s tests -t ."
   },

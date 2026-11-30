@@ -4,6 +4,8 @@ import { loadHistory, recordDecision, resetHistory, resumeTurn, runTurn } from "
 import type { Decision, Message } from "../service";
 
 export { providerLabel } from "../service";
+export { useConnections } from "./connections";
+export type { ConnectionsState } from "./connections";
 export type { Decision, Message, Role, ToolCall } from "../service";
 
 export interface Chat {

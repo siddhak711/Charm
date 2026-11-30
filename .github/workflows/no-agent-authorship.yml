@@ -2,6 +2,8 @@ name: no-agent-authorship
 on:
   push:
   pull_request:
+    # edited: the description can change without a new commit.
+    types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
 jobs:
@@ -30,3 +32,16 @@ jobs:
             fi
           done
           exit $bad
+      - name: Reject a pull request title or description crediting an agent
+        if: github.event_name == 'pull_request'
+        env:
+          # Passed through the environment, never pasted into the script: the text is untrusted.
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Bugbot writes its own summary into the description. The author cannot remove it, so skip it.
+          text=$(printf '%s\n%s\n' "$TITLE" "$BODY" | tr -d '\r' | sed '/<!-- CURSOR_SUMMARY -->/,/<!-- \/CURSOR_SUMMARY -->/d')
+          if printf '%s\n' "$text" | grep -Ein '^(co-authored-by|signed-off-by):.*(claude|anthropic|codex|openai|chatgpt|copilot|cursor|gemini|devin|aider|bot|agent|noreply@)|generated (with|by) .*(claude|codex|copilot|cursor|gemini|chatgpt|aider|devin)|claude\.ai/code|🤖'; then
+            echo "::error::the pull request title or description credits an agent (see AGENTS.md)"
+            exit 1
+          fi

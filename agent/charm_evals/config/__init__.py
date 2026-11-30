@@ -12,7 +12,13 @@ _EVALS = Path(__file__).resolve().parents[2] / "evals"
 settings = EvalSettings(
     suites_dir=_EVALS / "suites",
     runs_dir=Path(os.environ.get("CHARM_EVAL_RUNS_DIR", _EVALS / "runs")),
-    judge_model=os.environ.get("CHARM_EVAL_JUDGE_MODEL", "anthropic:claude-opus-5-5"),
 )
 
-__all__ = [*_types, "settings"]
+
+def judge_model() -> str:
+    """Read when asked, not at import: .env.local is loaded by the agent's own config,
+    which runs after this module is imported. An import-time read would miss it."""
+    return os.environ.get("CHARM_EVAL_JUDGE_MODEL", "anthropic:claude-opus-5-5")
+
+
+__all__ = [*_types, "judge_model", "settings"]

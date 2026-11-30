@@ -25,7 +25,6 @@ from ..service import (
     read_trials,
     resolve_run,
     score,
-    settings,
     summarize,
     validate,
     write_summary,
@@ -154,7 +153,7 @@ def _start(options: RunOptions, backend: Backend) -> tuple[Manifest, list[Task]]
         "timeout": options.timeout,
         "retries": options.retries,
         "started_at": now.isoformat(timespec="microseconds"),
-        "judge_model": settings.judge_model,
+        "judge_model": str(backend.info.get("judge_model", "")),
         "backend": backend.info,
     }
     create_run(manifest)

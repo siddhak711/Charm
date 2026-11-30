@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..repo import *  # noqa: F403
-from ..repo import Backend, EvalError, Verdict, settings
+from ..repo import Backend, EvalError, Verdict, judge_model
 from ..repo import __all__ as _repo
 
 _JUDGE_SYSTEM = (
@@ -44,7 +44,7 @@ async def _judge(rubric: str, transcript: str) -> tuple[Verdict, str]:
     if _judge_model is None:
         from langchain.chat_models import init_chat_model
 
-        _judge_model = init_chat_model(settings.judge_model).with_structured_output(_VERDICT)
+        _judge_model = init_chat_model(judge_model()).with_structured_output(_VERDICT)
     verdict = await _judge_model.ainvoke(
         [
             ("system", _JUDGE_SYSTEM),
@@ -100,6 +100,7 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
             yield dict(event)
 
     info = {
+        "judge_model": judge_model(),  # Read after the agent import above, which loads .env.local.
         "model": agent.model,
         "system_prompt": agent.system_prompt,
         "git_sha": _git("rev-parse", "HEAD"),

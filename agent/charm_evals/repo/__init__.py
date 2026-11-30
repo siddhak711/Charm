@@ -153,8 +153,12 @@ def read_manifest(run_id: str) -> Manifest:
 
 
 def append_trial(run_id: str, trial: Trial) -> None:
-    with (settings.runs_dir / run_id / "trials.jsonl").open("a") as file:
-        file.write(json.dumps(trial, ensure_ascii=False) + "\n")
+    path = settings.runs_dir / run_id / "trials.jsonl"
+    # A run killed mid-write leaves a last line with no newline. Start on a fresh line,
+    # or this record would be glued to that fragment and both would be unreadable.
+    torn = path.is_file() and path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
+    with path.open("a") as file:
+        file.write(("\n" if torn else "") + json.dumps(trial, ensure_ascii=False) + "\n")
 
 
 def read_trials(run_id: str) -> list[Trial]:

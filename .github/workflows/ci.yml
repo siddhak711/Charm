@@ -20,7 +20,8 @@ jobs:
       - name: Agent rules stay under 250 words
         run: |
           for file in AGENTS.md CLAUDE.md; do
-            words=$(wc -w < "$file")
+            # awk, not wc: wc counts differently depending on the machine's language settings.
+            words=$(awk '{ n += NF } END { print n + 0 }' "$file")
             if [ "$words" -ge 250 ]; then
               echo "::error::$file has $words words; it must stay under 250. Move detail to docs/rules.md."
               exit 1

@@ -1,6 +1,6 @@
 # Rules for every agent in this repo
 
-Keep this file under 250 words; CI enforces it. Detail: `docs/rules.md`.
+Under 250 words, enforced by CI. Detail: `docs/rules.md`.
 
 ## 1. No agent authorship
 
@@ -8,7 +8,7 @@ Never credit an AI agent or tool in a commit, pull request, issue, comment, or f
 
 ## 2. Talking to the human
 
-- Raise only what is critical and needs the human's judgment. Otherwise report the result in a line or two.
+- Raise only what is critical and needs the human's judgment. Otherwise give the result in a line or two.
 - Stay abstract: outcomes, not process, files, commands, or recaps. Detail only when asked.
 - Never ask what you can decide. If the answer is obvious or the choice is low-risk and reversible, decide and proceed.
 - Ask only when blocked on a choice that is truly the human's. One question, with your recommendation.
@@ -24,4 +24,4 @@ Work through pstack. Multi-file changes, design choices, and unknown-cause bugs 
 
 ## 5. File claims
 
-An open pull request locks the files it changes and the paths in its claims block. Before editing, run `npm run claim -- check <path>`. Never touch a path another pull request claims.
+An open pull request locks the files it changes and the paths in its claims block. Before editing, run `npm run claim -- check <path>`. Never touch a claimed path.

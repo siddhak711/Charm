@@ -137,12 +137,17 @@ export function App() {
           Charm <span className="label">{providerLabel()}</span>
         </h1>
         <div className="bar-actions">
-          {connections.gmail === "disconnected" && (
-            <button type="button" className="ghost" onClick={connections.connectGmail}>
-              Connect Gmail
-            </button>
+          {connections.accounts.map((account) =>
+            account.state === "disconnected" ? (
+              <button key={account.key} type="button" className="ghost" onClick={account.connect}>
+                Connect {account.label}
+              </button>
+            ) : account.state === "connected" ? (
+              <span key={account.key} className="note">
+                {account.label} connected
+              </span>
+            ) : null,
           )}
-          {connections.gmail === "connected" && <span className="note">Gmail connected</span>}
           {connections.linkedin === "disconnected" && (
             <button type="button" className="ghost" onClick={connections.connectLinkedin}>
               Connect LinkedIn
@@ -152,6 +157,12 @@ export function App() {
             <span className="note">Signing in to LinkedIn: finish in the browser window that opened</span>
           )}
           {connections.linkedin === "connected" && <span className="note">LinkedIn connected</span>}
+          {connections.browser === "closed" && (
+            <button type="button" className="ghost" onClick={connections.openBrowser} title="Sign in to the websites the agent should reach">
+              Open browser
+            </button>
+          )}
+          {connections.browser === "open" && <span className="note">Sign in to sites in the browser window that opened, then close it</span>}
           <VaultButton vault={vault} />
           <button type="button" className="ghost" onClick={chat.reset} disabled={chat.messages.length === 0}>
             Clear

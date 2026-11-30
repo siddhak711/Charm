@@ -39,6 +39,11 @@ class Task:
     approvals: Literal["approve", "reject"] = "approve"  # The answer when the agent asks leave to act.
     threshold: float | None = None  # None: every check must pass. Else: weighted score needed.
     reference: Reference | None = None
+    # The pretend date and time of each turn, ISO with offset, one per turn. Empty: no pretend
+    # clock, the agent sees the real time. A task set in the past or future needs this, or
+    # "today" and "tomorrow" mean something different on every run.
+    times: tuple[str, ...] = ()
+    timezone: str = "America/New_York"
 
 
 # capability: tasks the agent struggles with; a low score is expected and gives room to climb.
@@ -91,8 +96,22 @@ class CheckResult(TypedDict):
 
 
 # pass and fail are verdicts on the agent. error means the trial could not be scored
-# (API failure, timeout, judge failure) and is kept out of the score.
+# (API failure, judge failure) and is kept out of the score. A trial that runs out of
+# time is a fail: an agent that never finishes did not do the task.
 Status = Literal["pass", "fail", "error"]
+
+Usage = dict[str, dict[str, Any]]
+"""Model name -> token counts, as the model library reports them."""
+
+
+class Attempt(TypedDict):
+    """An earlier try at a trial that errored and was redone. Kept because it was paid for."""
+
+    error: str | None
+    seconds: float
+    usage: Usage
+    judge_usage: Usage
+    web_searches: int
 
 
 class Trial(TypedDict):
@@ -106,7 +125,10 @@ class Trial(TypedDict):
     error: str | None
     seconds: float
     seconds_to_first_text: float | None
-    usage: dict[str, dict[str, Any]]
+    usage: Usage  # The agent's tokens, subagents included.
+    judge_usage: Usage  # The judge's tokens for grading this trial.
+    web_searches: int  # Billed per search, on top of tokens.
+    earlier_attempts: list[Attempt]
 
 
 class Manifest(TypedDict):
@@ -134,6 +156,15 @@ class TaskSummary(TypedDict):
     credit: float | None
 
 
+class Tokens(TypedDict):
+    """Token counts split the way they are billed."""
+
+    input: int  # Read at full price.
+    cache_read: int
+    cache_write: int
+    output: int
+
+
 class Summary(TypedDict):
     score: float | None  # Mean over tasks of the share of trials passed.
     ci95: tuple[float, float] | None
@@ -148,8 +179,18 @@ class Summary(TypedDict):
     failed: int
     errors: int
     missing: int
-    input_tokens: int
+    input_tokens: int  # The agent's, cached ones included, over every attempt.
     output_tokens: int
+    agent_tokens: Tokens  # Every attempt counts, retried ones too: all of it was billed.
+    judge_tokens: Tokens
+    web_searches: int
+    retried_attempts: int
+    cost_usd: float | None  # At list prices. None when a model used has no known price.
+    agent_cost_usd: float | None
+    judge_cost_usd: float | None
+    search_cost_usd: float
+    unpriced_models: list[str]
+    total_seconds: float  # Time spent in trials, retried attempts included.
     mean_seconds: float | None
     tasks: list[TaskSummary]
 
@@ -191,7 +232,10 @@ Resume = Callable[[str, list[str]], AsyncIterator[dict[str, Any]]]
 """(thread_id, decisions) -> the rest of a turn that paused for approval. One decision,
 approve or reject, per pending request, in order."""
 
-Meter = Callable[[], AbstractContextManager[Callable[[], dict[str, dict[str, Any]]]]]
+Clock = Callable[[str | None], None]
+"""Sets the time the agent's own clock reports (ISO with offset). None puts the real time back."""
+
+Meter = Callable[[], AbstractContextManager[Callable[[], Usage]]]
 """Context manager that counts tokens used inside it. Yields a reader: model name -> counts."""
 
 
@@ -206,6 +250,8 @@ class Backend:
     judge: Judge
     meter: Meter
     info: dict[str, Any]
+    clock: Clock | None = None  # None: the backend has no clock to set.
+    prepare: Callable[[], Awaitable[None]] | None = None  # Run once before the first trial; may fill in info.
     max_concurrency: int | None = None  # Most trials the backend can keep apart at once. None: no limit.
 
 
@@ -214,7 +260,7 @@ class RunOptions:
     suite: str
     trials: int = 1
     concurrency: int = 4
-    timeout: float = 300.0
+    timeout: float = 600.0
     retries: int = 1
     max_consecutive_errors: int = 5
     label: str = ""
@@ -224,17 +270,30 @@ class RunOptions:
 
 
 @dataclass(frozen=True)
+class Price:
+    """US dollars per million tokens."""
+
+    input: float
+    output: float
+    cache_read: float
+    cache_write: float  # Kept 5 minutes, the default.
+    cache_write_1h: float
+
+
+@dataclass(frozen=True)
 class EvalSettings:
     suites_dir: Path
     runs_dir: Path
 
 
 __all__ = [
+    "Attempt",
     "Backend",
     "Task",
     "TaskDelta",
     "TaskSummary",
     "Check",
+    "Clock",
     "CheckResult",
     "Comparison",
     "EvalError",
@@ -244,6 +303,7 @@ __all__ = [
     "Manifest",
     "Meter",
     "Outcome",
+    "Price",
     "Reference",
     "Resume",
     "RunOptions",
@@ -254,7 +314,9 @@ __all__ = [
     "SuiteKind",
     "Summary",
     "Target",
+    "Tokens",
     "Trial",
     "Turn",
+    "Usage",
     "Verdict",
 ]

@@ -8,7 +8,7 @@ task scores (Miller, "Adding Error Bars to Evals", arXiv 2411.00640, sections 2.
 
 from math import comb, sqrt
 
-from ..providers import Comparison, Summary, TaskSummary, Trial
+from ..providers import WEB_SEARCH_USD, Comparison, Summary, TaskSummary, Tokens, Trial, Usage, price_of
 
 # Two-sided 95% Student t critical values for 1 to 30 degrees of freedom.
 _T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131,
@@ -62,6 +62,40 @@ def pass_all(passed: int, scored: int, k: int) -> float:
     return comb(passed, k) / comb(scored, k)
 
 
+def _spend(usages: list[Usage]) -> tuple[Tokens, float, list[str]]:
+    """Tokens split the way they are billed, their list price in dollars, and the models
+    with no known price. The library's input count includes cached tokens; they are taken
+    back out here because each kind has its own price."""
+    tokens: Tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0}
+    dollars = 0.0
+    unpriced: set[str] = set()
+    for usage in usages:
+        for model, counts in usage.items():
+            detail = counts.get("input_token_details") or {}
+            read = int(detail.get("cache_read") or 0)
+            long_write = int(detail.get("ephemeral_1h_input_tokens") or 0)
+            # The library reports writes either by lifetime or as one number, never both.
+            short_write = int(detail.get("ephemeral_5m_input_tokens") or 0) + int(detail.get("cache_creation") or 0)
+            fresh = max(0, int(counts.get("input_tokens") or 0) - read - short_write - long_write)
+            output = int(counts.get("output_tokens") or 0)
+            tokens["input"] += fresh
+            tokens["cache_read"] += read
+            tokens["cache_write"] += short_write + long_write
+            tokens["output"] += output
+            price = price_of(model)
+            if price is None:
+                unpriced.add(model)
+                continue
+            dollars += (
+                fresh * price.input
+                + read * price.cache_read
+                + short_write * price.cache_write
+                + long_write * price.cache_write_1h
+                + output * price.output
+            ) / 1_000_000
+    return tokens, dollars, sorted(unpriced)
+
+
 def summarize(trials: list[Trial], task_ids: list[str], trials_per_task: int) -> Summary:
     tasks: list[TaskSummary] = []
     k = trials_per_task
@@ -89,7 +123,12 @@ def summarize(trials: list[Trial], task_ids: list[str], trials_per_task: int) ->
     rates = [c["rate"] for c in tasks if c["rate"] is not None]
     known = [t for t in trials if t["task_id"] in set(task_ids)]
     done = [t for t in known if t["status"] != "error"]
-    usage = [counts for t in known for counts in t["usage"].values()]
+    # Everything billed counts: the kept attempt of each trial and the ones redone before it.
+    attempts = [a for t in known for a in (t, *t.get("earlier_attempts", []))]
+    agent_tokens, agent_cost, agent_unpriced = _spend([a["usage"] for a in attempts])
+    judge_tokens, judge_cost, judge_unpriced = _spend([a.get("judge_usage", {}) for a in attempts])
+    searches = sum(int(a.get("web_searches", 0)) for a in attempts)
+    unpriced = sorted({*agent_unpriced, *judge_unpriced})
     total_passed = sum(c["passed"] for c in tasks)
     total_scored = total_passed + sum(c["failed"] for c in tasks)
     spread = interval(rates)
@@ -108,8 +147,18 @@ def summarize(trials: list[Trial], task_ids: list[str], trials_per_task: int) ->
         "failed": sum(c["failed"] for c in tasks),
         "errors": sum(c["errors"] for c in tasks),
         "missing": len(task_ids) * trials_per_task - len(known),
-        "input_tokens": sum(int(u.get("input_tokens", 0)) for u in usage),
-        "output_tokens": sum(int(u.get("output_tokens", 0)) for u in usage),
+        "input_tokens": agent_tokens["input"] + agent_tokens["cache_read"] + agent_tokens["cache_write"],
+        "output_tokens": agent_tokens["output"],
+        "agent_tokens": agent_tokens,
+        "judge_tokens": judge_tokens,
+        "web_searches": searches,
+        "retried_attempts": len(attempts) - len(known),
+        "cost_usd": None if unpriced else agent_cost + judge_cost + searches * WEB_SEARCH_USD,
+        "agent_cost_usd": None if agent_unpriced else agent_cost,
+        "judge_cost_usd": None if judge_unpriced else judge_cost,
+        "search_cost_usd": searches * WEB_SEARCH_USD,
+        "unpriced_models": unpriced,
+        "total_seconds": sum(a["seconds"] for a in attempts),
         "mean_seconds": _mean([t["seconds"] for t in done]),
         "tasks": tasks,
     }

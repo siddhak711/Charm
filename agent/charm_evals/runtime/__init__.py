@@ -5,10 +5,12 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from ..service import *  # noqa: F403
 from ..service import (
+    Attempt,
     Backend,
     Task,
     EvalError,
@@ -17,6 +19,7 @@ from ..service import (
     RunOptions,
     Trial,
     Turn,
+    Usage,
     append_trial,
     create_run,
     grade,
@@ -58,13 +61,24 @@ def _record(turn: Turn, event: dict[str, Any]) -> None:
         raise _AgentError(event["message"])
 
 
+def stamp(time: str, zone_name: str = "America/New_York") -> str:
+    """The line put in front of a user turn on a task with a pretend clock, so the agent can
+    read today's date off the message: [Mon Dec 7, 2026, 10:00 AM ET]."""
+    moment = datetime.fromisoformat(time).astimezone(ZoneInfo(zone_name))
+    name = {"EST": "ET", "EDT": "ET", "CST": "CT", "CDT": "CT", "MST": "MT", "MDT": "MT", "PST": "PT", "PDT": "PT"}
+    zone = moment.tzname() or ""
+    return f"[{moment:%a %b} {moment.day}, {moment.year}, {moment.hour % 12 or 12}:{moment:%M %p} {name.get(zone, zone)}]".replace(" ]", "]")
+
+
 _MAX_PAUSES = 20  # Approval pauses allowed in one turn before the trial is called stuck.
 
 
 async def _attempt(task: Task, number: int, backend: Backend, timeout: float) -> Trial:
     turns: list[Turn] = []
     files: dict[str, str] = {}
-    usage: dict[str, dict[str, Any]] = {}
+    usage: Usage = {}
+    judge_usage: Usage = {}
+    timed_out = False
     first_text: float | None = None
     error: str | None = None
     thread_id = uuid.uuid4().hex  # A fresh conversation for every attempt.
@@ -75,7 +89,12 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
             try:
                 async with asyncio.timeout(timeout):
                     await backend.seed(thread_id, dict(task.files))
-                    for message in task.turns:
+                    for index, message in enumerate(task.turns):
+                        if task.times:
+                            # The agent reads the time off the message, and its clock tool agrees.
+                            message = f"{stamp(task.times[index], task.timezone)}\n{message}"
+                            if backend.clock:
+                                backend.clock(task.times[index])
                         turn: Turn = {"user": message, "steps": []}
                         turns.append(turn)
                         events = backend.target(thread_id, message)
@@ -96,8 +115,10 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
                     files = await backend.outcome(thread_id)
             finally:
                 usage = read_usage()
+                if task.times and backend.clock:
+                    backend.clock(None)
     except TimeoutError:
-        error = f"timed out after {timeout:g}s"
+        timed_out = True
     except Exception as failure:  # Boundary: any failure of the agent is an unscored trial, not a crash.
         error = f"{type(failure).__name__}: {failure}"
     seconds = round(time.monotonic() - started, 3)
@@ -105,12 +126,19 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
     checks = []
     credit: float | None = None
     passed = False
-    if error is None:
-        try:
-            checks = await grade(task, Evidence(turns=turns, files=files), backend.judge)
-            credit, passed = score(task, checks)
-        except Exception as failure:  # Boundary: a judge failure or "unknown" also leaves the trial unscored.
-            error = f"grading failed: {type(failure).__name__}: {failure}"
+    if timed_out:
+        # Out of time is the agent's failure, not a fault of the run: it is scored as a fail
+        # with no credit and is not retried. Leaving it out would flatter an agent that hangs.
+        credit = 0.0
+    elif error is None:
+        with backend.meter() as read_judge_usage:
+            try:
+                checks = await grade(task, Evidence(turns=turns, files=files), backend.judge)
+                credit, passed = score(task, checks)
+            except Exception as failure:  # Boundary: a judge failure or "unknown" also leaves the trial unscored.
+                error = f"grading failed: {type(failure).__name__}: {failure}"
+            finally:
+                judge_usage = read_judge_usage()
     status = "error" if error else "pass" if passed else "fail"
     return {
         "task_id": task.id,
@@ -120,10 +148,13 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
         "checks": checks,
         "turns": turns,
         "files": files,
-        "error": error,
+        "error": f"timed out after {timeout:g}s" if timed_out else error,
         "seconds": seconds,
         "seconds_to_first_text": first_text,
         "usage": usage,
+        "judge_usage": judge_usage,
+        "web_searches": sum(s["kind"] == "tool" and s.get("name") == "web_search" for turn in turns for s in turn["steps"]),
+        "earlier_attempts": [],
     }
 
 
@@ -177,6 +208,8 @@ def _start(options: RunOptions, backend: Backend) -> tuple[Manifest, list[Task]]
 
 async def run_suite(options: RunOptions, backend: Backend, progress: Progress | None = None) -> str:
     """Run every pending trial, saving each as it finishes. Returns the run id."""
+    if backend.prepare:
+        await backend.prepare()  # Before the manifest is written, so it records what the agent had.
     manifest, tasks = _start(options, backend)
     run_id = manifest["run_id"]
     scored = {(t["task_id"], t["trial"]) for t in read_trials(run_id) if t["status"] != "error"}
@@ -191,10 +224,14 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
         async with gate:
             if stopped:  # Trials already waiting must not start after the run is stopped.
                 return
-            for _ in range(manifest["retries"] + 1):
+            earlier: list[Attempt] = []
+            for left in range(manifest["retries"], -1, -1):
                 trial = await _attempt(task, number, backend, manifest["timeout"])
-                if trial["status"] != "error":
+                if trial["status"] != "error" or not left:
                     break
+                # The redone attempt was still paid for. Keep its cost with the trial.
+                earlier.append({key: trial[key] for key in ("error", "seconds", "usage", "judge_usage", "web_searches")})  # type: ignore[misc]
+            trial["earlier_attempts"] = earlier
             append_trial(run_id, trial)
             finished += 1
             errors_in_a_row = errors_in_a_row + 1 if trial["status"] == "error" else 0
@@ -220,4 +257,4 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
     return run_id
 
 
-__all__ = [*_service, "run_suite"]
+__all__ = [*_service, "run_suite", "stamp"]

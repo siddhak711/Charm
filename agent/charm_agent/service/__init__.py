@@ -8,8 +8,12 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 from ..providers import (
+    BROWSER_NEEDS_APPROVAL,
+    CALENDAR_NEEDS_APPROVAL,
+    DRIVE_NEEDS_APPROVAL,
     GMAIL_NEEDS_APPROVAL,
     LINKEDIN_NEEDS_APPROVAL,
+    WRITE_TOOLS,
     WEB_SEARCH,
     RedactSecrets,
     SecretNew,
@@ -20,18 +24,38 @@ from ..providers import (
     SecretEntry,
     SecretFill,
     Settings,
+    browser_available,
+    browser_sign_in,
+    browser_tools,
     build_model,
+    calendar_available,
+    calendar_connect_url,
+    calendar_connected,
+    calendar_tools,
     checkpointer,
+    close_browser,
+    contained,
+    document_tools,
+    drive_available,
+    drive_connect_url,
+    drive_connected,
+    drive_tools,
     files_dir,
     gmail_available,
     gmail_connect_url,
     gmail_connected,
     gmail_tools,
+    granola_available,
+    granola_connect_url,
+    granola_connected,
+    granola_tools,
     linkedin_available,
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
+    search_tools,
     settings,
+    web_tools,
     vault_delete,
     vault_entries,
 )
@@ -54,20 +78,70 @@ GMAIL_PROMPT = (
     " automatically, so call the send tool directly rather than asking first. If a Gmail tool reports"
     " no connected account, tell the user to click Connect Gmail."
 )
+DRIVE_PROMPT = (
+    " You also have Google Drive tools: find files and list folders, read file contents, read a Google Doc as"
+    " text, and create files and folders. Trashing a file pauses for the user's approval automatically, so call"
+    " it directly rather than asking first. If a Drive tool reports no connected account, tell the user to"
+    " click Connect Drive."
+)
+CALENDAR_PROMPT = (
+    " You also have Google Calendar tools: find events and free time, and create, edit, and delete events."
+    " For the user's own event with no guests, quick add needs no approval. Creating an event with guests,"
+    " editing, accepting or declining an invite, and deleting each pause for the user's approval automatically,"
+    " so call them directly rather than asking first. If a Calendar tool reports no connected account, tell the"
+    " user to click Connect Calendar."
+)
+
+
+GRANOLA_PROMPT = (
+    " You also have Granola tools for the user's meeting and class notes: list, search, and read notes and"
+    " transcripts. If a Granola tool reports no connected account, tell the user to click Connect Granola."
+)
+WEB_PROMPT = (
+    " To read a web page whose address you know, use fetch_url: it returns the page's text and links, costs"
+    " little, and needs no approval."
+)
+DOCUMENTS_PROMPT = (
+    " For documents in the files folder: read_pdf reads a PDF, write_pdf turns a Markdown or HTML file you wrote"
+    " into a PDF, and make_chart draws a line or bar chart to put in one."
+)
+BROWSER_PROMPT = (
+    " You also have a browser for live websites: open a page, read it, click, type, choose from a dropdown, attach a"
+    " file from the files folder, go back, wait, and take a screenshot. A page comes back as text, and each control"
+    " has a number in square brackets, which is what the browser tools take. The browser costs far more than"
+    " fetch_url: use it only to act on a page, or for a page that needs a sign-in or JavaScript. Reading, filling"
+    " in forms and adding to a cart need no approval. A control marked FINAL completes something for real (pay,"
+    " place an order, submit, send, delete, accept), and browser_click refuses it. For that, call"
+    " browser_confirm_action directly with the control's number, its exact label and a plain description of what"
+    " will happen. It pauses for the user's approval automatically, so do not ask first. Never enter a password or"
+    " payment details the user has not given you. If a site wants a sign-in, tell the user to click Open browser"
+    " and sign in there."
+)
 
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
-    prompt = settings.system_prompt + VAULT_PROMPT
+    prompt = settings.system_prompt + VAULT_PROMPT + WEB_PROMPT + DOCUMENTS_PROMPT
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
     if gmail_available():
         approval |= GMAIL_NEEDS_APPROVAL
         prompt += GMAIL_PROMPT
+    if any(tool.name in DRIVE_NEEDS_APPROVAL for tool in extra_tools):
+        approval |= DRIVE_NEEDS_APPROVAL
+        prompt += DRIVE_PROMPT
+    if any(tool.name in CALENDAR_NEEDS_APPROVAL for tool in extra_tools):
+        approval |= CALENDAR_NEEDS_APPROVAL
+        prompt += CALENDAR_PROMPT
+    if any(tool.name.startswith("GRANOLA_MCP_") for tool in extra_tools):
+        prompt += GRANOLA_PROMPT
+    if any(tool.name in BROWSER_NEEDS_APPROVAL for tool in extra_tools):
+        approval |= BROWSER_NEEDS_APPROVAL
+        prompt += BROWSER_PROMPT
     return create_deep_agent(
         model=build_model(),
-        tools=[*TOOLS, WEB_SEARCH, *extra_tools],
+        tools=[*TOOLS, *web_tools(), *document_tools(), *search_tools(), *extra_tools],
         system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
         backend=FilesystemBackend(root_dir=files_dir(), virtual_mode=True),
@@ -91,6 +165,8 @@ def resume_input(decisions: list[Decision]) -> Command:
 
 
 __all__ = [
+    "WRITE_TOOLS",
+    "contained",
     "ChatRequest",
     "Decision",
     "Event",
@@ -100,13 +176,29 @@ __all__ = [
     "SecretFill",
     "SecretNew",
     "Settings",
-    "VaultError",
+    "browser_available",
+    "browser_sign_in",
+    "browser_tools",
     "build_agent",
+    "calendar_available",
+    "calendar_connect_url",
+    "calendar_connected",
+    "calendar_tools",
+    "close_browser",
+    "drive_available",
+    "drive_connect_url",
+    "drive_connected",
+    "drive_tools",
+    "VaultError",
     "check_request",
     "gmail_available",
     "gmail_connect_url",
     "gmail_connected",
     "gmail_tools",
+    "granola_available",
+    "granola_connect_url",
+    "granola_connected",
+    "granola_tools",
     "linkedin_available",
     "linkedin_sign_in",
     "linkedin_signed_in",

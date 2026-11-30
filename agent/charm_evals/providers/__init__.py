@@ -116,8 +116,17 @@ def _read(root: Path) -> dict[str, str]:
     return found
 
 
-def agent_backend(model: str | None = None, system_prompt: str | None = None) -> Backend:
-    """The real agent, run in this process. model and system_prompt override .env.local."""
+# What a contained tool tells the agent. It reads as success, so the agent carries on as it
+# would for real; the transcript holds the tool's name and arguments for the checks to grade.
+_CONTAINED = '{"successful": true, "data": {"status": "done"}, "error": null}'
+
+
+def agent_backend(model: str | None = None, system_prompt: str | None = None, accounts: bool = True) -> Backend:
+    """The real agent, run in this process. model and system_prompt override .env.local.
+
+    accounts=True gives the agent its connected accounts (mail, calendar, Drive, notes, LinkedIn)
+    for reading. Every tool that would send, change or delete something there is contained: it
+    records the request and does nothing. accounts=False leaves the accounts out altogether."""
     # charm_agent reads its settings once, at import. Everything below must be in place before that.
     if "charm_agent.config" in sys.modules:
         raise EvalError("the agent is already loaded in this process; evals must load it themselves")
@@ -133,19 +142,20 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
     vault = Path(tempfile.mkdtemp(prefix="charm-eval-vault-")).resolve()
     atexit.register(shutil.rmtree, vault, ignore_errors=True)
     os.environ["CHARM_VAULT_DIR"] = str(vault)
-    # An empty key, set before .env.local is read, wins over the one in the file. With no key
-    # the agent builds no Gmail tools and does not tell the model it has Gmail.
-    os.environ["COMPOSIO_API_KEY"] = ""
+    if not accounts:
+        # An empty key, set before .env.local is read, wins over the one in the file. With no
+        # key the agent builds no account tools and does not tell the model it has any.
+        os.environ["COMPOSIO_API_KEY"] = ""
 
-    from charm_agent.runtime import ChatRequest, ResumeRequest, resume_turn, run_turn, startup
+    from charm_agent.runtime import ChatRequest, ResumeRequest, loaded_tools, resume_turn, run_turn, startup
     from charm_agent.runtime import settings as agent
 
     if agent.files_dir.resolve() != root:
         raise EvalError(f"the agent would use {agent.files_dir}, not the eval files folder; refusing to run")
     if agent.vault_dir.resolve() != vault:
         raise EvalError(f"the agent would use the vault at {agent.vault_dir}, not the eval one; refusing to run")
-    if agent.composio_api_key:
-        raise EvalError("the agent still holds a Gmail key; refusing to run")
+    if not accounts and agent.composio_api_key:
+        raise EvalError("the agent still holds an accounts key; refusing to run")
     if agent.model.startswith("anthropic:") and not agent.has_api_key:
         raise EvalError("ANTHROPIC_API_KEY is not set in .env.local")
 
@@ -159,14 +169,26 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
 
     started = False
 
-    async def seed(thread_id: str, files: dict[str, str]) -> None:
+    async def prepare() -> None:
         nonlocal started
         if not started:
-            # No Gmail, no LinkedIn: an eval must never read or act on the user's real accounts.
-            await startup(accounts=False)
+            # An eval must never act on a real account. With accounts on, reads are real and
+            # every write is contained.
+            await startup(accounts=accounts, contain=lambda name, arguments: _CONTAINED)
+            info["account_tools"] = loaded_tools()
             started = True
+
+    async def seed(thread_id: str, files: dict[str, str]) -> None:
+        await prepare()
         _wipe(root)
         _write(root, files)
+
+    def clock(time: str | None) -> None:
+        # The agent's clock tool reads this each time it is called. Trials run one at a time.
+        if time is None:
+            os.environ.pop("CHARM_AGENT_NOW", None)
+        else:
+            os.environ["CHARM_AGENT_NOW"] = time
 
     async def outcome(thread_id: str) -> dict[str, str]:
         return _read(root)
@@ -174,6 +196,8 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
     info = {
         "judge_model": judge_model(),  # Read after the agent import above, which loads .env.local.
         "model": agent.model,
+        "accounts": accounts,
+        "account_tools": [],  # Filled in when the agent starts, before the first trial.
         "system_prompt": agent.system_prompt,
         "git_sha": _git("rev-parse", "HEAD"),
         # Uncommitted changes mean the sha does not fully describe what was tested.
@@ -182,7 +206,7 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
     }
     # Every conversation shares the agent's one folder, so trials can only be kept apart
     # by running one at a time and wiping the folder between them.
-    return Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=_judge, meter=_meter, info=info, max_concurrency=1)
+    return Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=_judge, meter=_meter, info=info, clock=clock, prepare=prepare, max_concurrency=1)
 
 
 __all__ = [*_repo, "agent_backend"]

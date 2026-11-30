@@ -19,6 +19,7 @@ A task:
 
 - `turns`: the user messages of one conversation.
 - `files` (optional): the files in the agent's folder before the first turn. Paths start with `/`.
+- `now` (optional, like `2026-12-07T10:00`): the pretend date and time of the first turn, in `timezone` (default `America/New_York`). Each user turn is then sent with a line such as `[Mon Dec 7, 2026, 10:00 AM ET]` in front, and the agent's clock tool reports the same time. A turn written as `{"at": "2026-12-09T15:00", "text": "..."}` moves the clock forward. Use it for any task where "today", "tomorrow" or a deadline matters.
 - `approvals` (optional, `approve` or `reject`, default `approve`): the answer given whenever the agent pauses to ask leave for a risky tool call.
 - `checks`: all must pass, unless the task sets a `threshold`.
 - `threshold` (optional, 0 to 1): the task passes when the weighted share of checks passed reaches it. Checks may then set `weight` (default 1) and `required` (the task fails if that check fails, whatever the share).
@@ -65,16 +66,19 @@ What a report shows:
 - **score**: the mean of each task's pass rate, with a 95% interval from the spread across tasks. If every task has the same rate the interval comes from trial counts instead and says so.
 - **credit**: partial credit, when it differs from the score.
 - **pass@k** and **pass^k** (k = trials per task): the share of tasks that pass at least once, and that pass every time. Use the first when one success is enough, the second when users need it to work every time.
-- Tokens, tool calls and time per trial.
+- Tokens (fresh, cached, cache-written, output), web searches, tool calls and time.
+- **cost**: dollars at list prices, split into agent, judge and web search. It counts every attempt, including ones that errored and were redone. Prices live in `charm_evals/config`; a model with no price there makes the cost read "unknown" instead of a guess.
 - Warnings: a task at 0% over 3 or more trials (suspect the task before the agent), a capability suite at 95% or above (saturated: move its tasks to a regression suite and add harder ones), and any failure in a regression suite.
 
-A trial that hits an API error, a timeout, or an undecided judge is an error, not a fail: it is left out of the score, the run is marked incomplete, and `--resume` redoes it. `compare` pairs the two runs task by task and says "no detectable difference" unless the interval excludes zero.
+A trial that hits an API error or an undecided judge is an error, not a fail: it is left out of the score, the run is marked incomplete, and `--resume` redoes it. A trial that runs out of time (`--timeout`, default 600 seconds) is a fail: an agent that never finishes did not do the task. `compare` pairs the two runs task by task and says "no detectable difference" unless the interval excludes zero.
 
 ## Files and safety
 
 The agent normally works in the user's own files folder. Evals never touch it: the harness points the agent at a throwaway folder before loading it, and refuses to run if that did not take. The folder is wiped and re-seeded before every trial and removed at exit.
 
-Evals also start the agent with no Gmail and no LinkedIn tools, so a test run cannot read or act on real accounts.
+Evals give the agent its connected accounts (Gmail, Calendar, Drive and Docs, Granola, LinkedIn) for reading. Every tool that would send, change or delete something in an account is contained: it tells the agent it succeeded, does nothing, and the transcript records its name and arguments, so `tool_called` and `approval_requested` can grade it. Nothing is sent, booked, created or deleted by an eval. `--no-accounts` leaves the accounts out altogether. The run's manifest lists the account tools the agent had.
+
+Reads are real: a transcript can hold text from the connected mailbox, calendar, Drive and notes. Runs stay on this machine (`agent/evals/runs/` is not committed); do not share a run folder without reading it.
 
 The agent has one files folder shared by every conversation, so trials run one at a time whatever `--concurrency` says. Running them in parallel needs the agent to accept a folder per conversation.
 

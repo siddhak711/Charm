@@ -72,7 +72,15 @@ export interface Config {
   agentUrl: string;
 }
 
+// Accounts linked by a sign-in link that opens in a new tab.
+export type LinkedAccount = "gmail" | "drive" | "calendar" | "granola";
+
 export interface Connections {
   gmail: { available: boolean; connected: boolean };
+  drive: { available: boolean; connected: boolean };
+  calendar: { available: boolean; connected: boolean };
+  granola: { available: boolean; connected: boolean };
+  // The agent's own browser. "connecting" while its window is open for the person to sign in to sites.
+  browser: { available: boolean; connecting: boolean; error: string | null };
   linkedin: { available: boolean; connected: boolean; connecting: boolean; error: string | null };
 }

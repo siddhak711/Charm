@@ -18,7 +18,10 @@ TREES = {
         "types": {"pydantic"},
         "config": {"dotenv"},
         "repo": {"langgraph", "cryptography"},
-        "providers": {"langchain", "langchain_core", "langgraph", "langchain_mcp_adapters", "composio", "composio_langchain"},
+        "providers": {
+            "langchain", "langchain_core", "langgraph", "langchain_mcp_adapters", "composio", "composio_langchain",
+            "playwright", "pypdf", "markdown", "matplotlib", "latex2mathml",
+        },  # fmt: skip
         "service": {"deepagents", "langgraph"},
         "runtime": {"langchain_core"},
         "interface": {"fastapi", "uvicorn"},

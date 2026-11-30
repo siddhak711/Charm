@@ -12,6 +12,7 @@ from ..runtime import (
     Manifest,
     RunOptions,
     Summary,
+    Tokens,
     Trial,
     agent_backend,
     compare,
@@ -37,6 +38,10 @@ def _range(ci: tuple[float, float] | None, signed: bool = False, note: str = "")
         return "95% interval: n/a"
     sign = "+" if signed else ""
     return f"95% interval {100 * ci[0]:{sign}.1f} to {100 * ci[1]:{sign}.1f}{note}"
+
+
+def _tokens(tokens: Tokens) -> str:
+    return f"{tokens['input']} in, {tokens['cache_read']} cached, {tokens['cache_write']} cache-written, {tokens['output']} out"
 
 
 def _hints(manifest: Manifest, summary: Summary) -> list[str]:
@@ -79,8 +84,19 @@ def render_report(manifest: Manifest, trials: list[Trial], summary: Summary) -> 
         lines.append(f"pass^{k}  {_pct(summary['pass_all_k'])} of tasks pass all {k} trials")
     lines += [
         f"trials  {summary['passed']} pass, {summary['failed']} fail, {summary['errors']} error, {summary['missing']} not run",
-        f"tokens  {summary['input_tokens']} in, {summary['output_tokens']} out",
+        f"tokens  {_tokens(summary['agent_tokens'])}",
     ]
+    if any(summary["judge_tokens"].values()):
+        lines.append(f"judge   {_tokens(summary['judge_tokens'])}")
+    if summary["web_searches"]:
+        lines.append(f"search  {summary['web_searches']} web searches")
+    if summary["cost_usd"] is None:
+        lines.append(f"cost    unknown: no price on file for {', '.join(summary['unpriced_models'])}")
+    else:
+        parts = [f"agent ${summary['agent_cost_usd']:.2f}", f"judge ${summary['judge_cost_usd']:.2f}", f"search ${summary['search_cost_usd']:.2f}"]
+        lines.append(f"cost    ${summary['cost_usd']:.2f} at list prices  ({', '.join(parts)})")
+    if summary["retried_attempts"]:
+        lines.append(f"retries {summary['retried_attempts']} attempt(s) errored and were redone; their cost is included")
     if summary["mean_tool_calls"] is not None:
         lines.append(f"tools   {summary['mean_tool_calls']:.1f} calls mean per trial")
     if summary["mean_seconds"] is not None:
@@ -143,10 +159,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("suite", nargs="?", help="suite name, or a path to a .jsonl file")
     run.add_argument("--trials", type=int, default=1, help="times to run each task (default 1)")
     run.add_argument("--concurrency", type=int, default=4, help="trials running at once (default 4)")
-    run.add_argument("--timeout", type=float, default=300, help="seconds allowed per trial (default 300)")
+    run.add_argument("--timeout", type=float, default=600, help="seconds allowed per trial (default 600); a trial that runs out is a fail")
     run.add_argument("--retries", type=int, default=1, help="extra attempts for a trial that errors (default 1)")
     run.add_argument("--model", help="agent model, e.g. anthropic:claude-opus-5-5 (default: .env.local)")
     run.add_argument("--system-prompt-file", type=Path, help="file holding the agent's system prompt")
+    run.add_argument("--no-accounts", action="store_true", help="leave out mail, calendar, Drive, notes and LinkedIn (default: readable, with every send, change and delete contained)")
     run.add_argument("--label", default="", help="short name added to the run id")
     run.add_argument("--task", action="append", default=[], help="run only this task id (repeatable)")
     run.add_argument("--tag", action="append", default=[], help="run only tasks with this tag (repeatable)")
@@ -173,7 +190,7 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
         raise EvalError("give a suite, or --resume RUN, not both")
     if backend is None:
         prompt = args.system_prompt_file.read_text() if args.system_prompt_file else None
-        backend = agent_backend(args.model, prompt)
+        backend = agent_backend(args.model, prompt, accounts=not args.no_accounts)
     if backend.max_concurrency and args.concurrency > backend.max_concurrency and not args.resume:
         print(f"note: running {backend.max_concurrency} trial(s) at a time, not {args.concurrency}: the agent has one files folder, shared by every conversation", file=sys.stderr)
     options = RunOptions(

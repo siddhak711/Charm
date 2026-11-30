@@ -6,8 +6,10 @@ trial, appended as they finish so a crashed run can resume), and summary.json.
 
 import hashlib
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..config import *  # noqa: F403
 from ..config import Check, EvalError, Manifest, Reference, Suite, Summary, Task, Trial, settings
@@ -38,17 +40,47 @@ def _reference(raw: Any, where: str) -> Reference:
     )
 
 
+def _times(raw: dict[str, Any], turns: list[Any], where: str) -> tuple[str, ...]:
+    """The pretend time of each turn. "now" is the time of the first turn; a turn written as
+    {"at": ..., "text": ...} moves the clock; any other turn happens at the time of the one before."""
+    stated = [raw.get("now"), *[turn.get("at") for turn in turns if isinstance(turn, dict)]]
+    if not any(stated):
+        return ()
+    try:
+        zone = ZoneInfo(raw.get("timezone", "America/New_York"))
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
+        raise EvalError(f'{where}: unknown "timezone" {raw.get("timezone")!r}') from None
+    times: list[str] = []
+    current = raw.get("now")
+    for turn in turns:
+        current = (turn.get("at") if isinstance(turn, dict) else None) or current
+        if not isinstance(current, str):
+            raise EvalError(f'{where}: the first turn needs a time: set "now", or give the turn an "at"')
+        try:
+            moment = datetime.fromisoformat(current)
+        except ValueError:
+            raise EvalError(f'{where}: {current!r} is not a date and time like 2026-12-07T10:00') from None
+        moment = moment if moment.tzinfo else moment.replace(tzinfo=zone)
+        if times and moment < datetime.fromisoformat(times[-1]):
+            raise EvalError(f"{where}: turn times must not go backwards ({current!r})")
+        times.append(moment.astimezone(zone).isoformat(timespec="minutes"))
+    return tuple(times)
+
+
 def _task(raw: Any, where: str) -> Task:
     if not isinstance(raw, dict):
         raise EvalError(f"{where}: a task must be a JSON object")
-    unknown = set(raw) - {"id", "turns", "checks", "tags", "files", "threshold", "reference", "approvals"}
+    unknown = set(raw) - {"id", "turns", "checks", "tags", "files", "threshold", "reference", "approvals", "now", "timezone"}
     if unknown:
         raise EvalError(f"{where}: unknown field(s) {sorted(unknown)}")
     task_id, turns, checks, tags = raw.get("id"), raw.get("turns"), raw.get("checks"), raw.get("tags", [])
     if not isinstance(task_id, str) or not task_id:
         raise EvalError(f'{where}: "id" must be a non-empty string')
-    if not isinstance(turns, list) or not turns or not all(isinstance(t, str) and t for t in turns):
-        raise EvalError(f'{where}: "turns" must be a non-empty list of user messages')
+    timed = lambda t: isinstance(t, dict) and set(t) == {"at", "text"} and isinstance(t["text"], str) and t["text"]  # noqa: E731
+    if not isinstance(turns, list) or not turns or not all((isinstance(t, str) and t) or timed(t) for t in turns):
+        raise EvalError(f'{where}: "turns" must be a non-empty list of user messages, each a string or {{"at": time, "text": message}}')
+    times = _times(raw, turns, where)
+    turns = [t["text"] if isinstance(t, dict) else t for t in turns]
     if not isinstance(checks, list) or not checks:
         raise EvalError(f'{where}: "checks" must be a non-empty list')
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
@@ -80,6 +112,8 @@ def _task(raw: Any, where: str) -> Task:
         files=_texts(raw.get("files", {}), where, "files"),
         threshold=threshold,
         approvals=approvals,
+        times=times,
+        timezone=raw.get("timezone", "America/New_York"),
         reference=_reference(raw["reference"], where) if "reference" in raw else None,
     )
 

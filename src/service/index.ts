@@ -2,19 +2,20 @@
 import { clearMessages, getProvider, loadMessages, saveMessages, spent } from "../providers";
 
 export {
+  accountConnectUrl,
   addSecret,
   connectionsEnabled,
   connectLinkedin,
   deleteSecret,
   fetchConnections,
   fetchSecrets,
-  gmailConnectUrl,
+  openBrowser,
   providerLabel,
   saveSecret,
 } from "../providers";
 import type { Chunk, Decision, Message, ToolCall } from "../providers";
 
-export type { Connections, Decision, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
+export type { Connections, Decision, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
 
 export function loadHistory(): Message[] {
   return loadMessages();

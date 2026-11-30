@@ -167,6 +167,21 @@ class Runs(unittest.TestCase):
         self.assertEqual({t["status"] for t in read_trials(run_id)}, {"pass"})
         self.assertNotIn("INCOMPLETE", out)
 
+    def test_resume_survives_a_line_cut_off_by_a_crash(self):
+        state = {"down": True}
+
+        def script(message, n):
+            return [{"type": "error", "message": "down"}] if state["down"] else GOOD
+
+        made, _ = backend(script)
+        run_id = run_id_of(cli(["run", suite_file(self.folder.name, [TIME_TASK]), "--retries", "0"], made)[1])
+        with (Path(_TMP.name) / run_id / "trials.jsonl").open("a") as file:
+            file.write('{"task_id": "time", "trial": 1, "status": "pa')  # Killed mid-write: no newline.
+        state["down"] = False
+        code, out, _ = cli(["run", "--resume", run_id], made)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([t["status"] for t in read_trials(run_id)], ["pass"])
+
     def test_resume_refuses_a_changed_suite_or_model(self):
         path = suite_file(self.folder.name, [TIME_TASK])
         made, _ = backend(lambda m, n: GOOD)

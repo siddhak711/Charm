@@ -217,7 +217,6 @@ class RunOptions:
 class EvalSettings:
     suites_dir: Path
     runs_dir: Path
-    judge_model: str
 
 
 __all__ = [

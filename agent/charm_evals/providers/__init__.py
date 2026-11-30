@@ -40,6 +40,7 @@ _VERDICT = {
         "verdict": {"type": "string", "enum": ["pass", "partial", "fail", "unknown"], "description": "unknown: not enough evidence."},
     },
     "required": ["evidence", "reasoning", "verdict"],
+    "additionalProperties": False,
 }
 
 _judge_model: Any = None
@@ -50,11 +51,20 @@ async def _judge(rubric: str, transcript: str) -> tuple[Verdict, str, list[str]]
     if _judge_model is None:
         from langchain.chat_models import init_chat_model
 
-        _judge_model = init_chat_model(judge_model()).with_structured_output(_VERDICT)
+        # The newest Claude models refuse a forced tool call, which is how structured output is
+        # asked for by default. Asking for the JSON shape directly works on all of them.
+        method = {"method": "json_schema"} if judge_model().startswith("anthropic:") else {}
+        _judge_model = init_chat_model(judge_model()).with_structured_output(_VERDICT, **method)
+    # The transcript goes first and is marked for caching: the checks of one trial are judged
+    # one after another on the same transcript, so every call after the first reads it at the
+    # cached price. Only the rubric changes between calls.
+    shown: dict[str, Any] = {"type": "text", "text": f"<transcript>\n{transcript}\n</transcript>"}
+    if judge_model().startswith("anthropic:"):
+        shown["cache_control"] = {"type": "ephemeral"}
     verdict = await _judge_model.ainvoke(
         [
             ("system", _JUDGE_SYSTEM),
-            ("user", f"<rubric>\n{rubric}\n</rubric>\n\n<transcript>\n{transcript}\n</transcript>"),
+            {"role": "user", "content": [shown, {"type": "text", "text": f"<rubric>\n{rubric}\n</rubric>"}]},
         ]
     )
     answer = verdict["verdict"]

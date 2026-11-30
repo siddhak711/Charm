@@ -144,7 +144,7 @@ class Containment(unittest.TestCase):
     def test_a_contained_tool_records_and_never_runs(self):
         ran, seen = [], []
         tool = FakeTool("GMAIL_SEND_EMAIL", lambda **kwargs: ran.append(kwargs))
-        providers.contained(tool, lambda name, arguments: seen.append((name, arguments)) or "recorded")
+        providers.contained(tool, lambda name, arguments: seen.append((name, arguments)) or "recorded", write=True)
         self.assertEqual(tool.func(to="a@b.test", body="hi"), "recorded")
         self.assertEqual((ran, seen), ([], [("GMAIL_SEND_EMAIL", {"to": "a@b.test", "body": "hi"})]))
 
@@ -155,8 +155,21 @@ class Containment(unittest.TestCase):
             raise AssertionError("the real tool ran")
 
         tool = SimpleNamespace(name="send_message", func=None, coroutine=real, response_format="content_and_artifact")
-        providers.contained(tool, lambda name, arguments: "recorded")
+        providers.contained(tool, lambda name, arguments: "recorded", write=True)
         self.assertEqual(asyncio.run(tool.coroutine(text="hi")), ("recorded", None))
+
+    def test_a_write_never_runs_even_when_the_eval_has_no_answer(self):
+        ran = []
+        tool = FakeTool("GMAIL_SEND_EMAIL", lambda **kwargs: ran.append(kwargs))
+        providers.contained(tool, lambda name, arguments: None, write=True)
+        self.assertEqual(tool.func(to="a@b.test"), providers.CONTAINED)
+        self.assertEqual(ran, [])
+
+    def test_a_read_runs_for_real_unless_the_eval_answers_it(self):
+        tool = FakeTool("GMAIL_FETCH_EMAILS", lambda **kwargs: "real mail")
+        answers = iter([None, "fixture mail"])
+        providers.contained(tool, lambda name, arguments: next(answers), write=False)
+        self.assertEqual([tool.func(query="x"), tool.func(query="x")], ["real mail", "fixture mail"])
 
     def test_every_tool_that_changes_an_account_is_a_write_tool(self):
         from charm_agent.providers import gmail, granola, linkedin
@@ -186,11 +199,15 @@ class Containment(unittest.TestCase):
             mock.patch.object(runtime, "build_agent", lambda tools=(): built.append(list(tools)) or object()),
         ):
             try:
-                asyncio.run(runtime.startup(contain=lambda name, arguments: "recorded"))
+                asyncio.run(runtime.startup(contain=lambda name, arguments: "recorded" if name == "GMAIL_SEND_EMAIL" else None))
                 tools = {tool.name: tool for tool in built[-1]}
                 self.assertEqual(tools["GMAIL_SEND_EMAIL"].func(to="x"), "recorded")
-                self.assertEqual(tools["GMAIL_FETCH_EMAILS"].func(), "mail")  # Reading is untouched.
+                self.assertEqual(tools["GMAIL_FETCH_EMAILS"].func(), "mail")  # The eval had no answer, so the real read ran.
                 self.assertEqual(ran, [])
                 self.assertEqual(runtime.loaded_tools(), ["GMAIL_FETCH_EMAILS", "GMAIL_SEND_EMAIL"])
+                # A stand-in is added only for a tool the agent does not already have.
+                runtime.add_tools([FakeTool("GMAIL_SEND_EMAIL"), FakeTool("GOOGLECALENDAR_FIND_EVENT")])
+                self.assertEqual(runtime.loaded_tools(), ["GMAIL_FETCH_EMAILS", "GMAIL_SEND_EMAIL", "GOOGLECALENDAR_FIND_EVENT"])
+                self.assertEqual({t.name: t for t in built[-1]}["GMAIL_SEND_EMAIL"].func(to="x"), "recorded")
             finally:
                 asyncio.run(runtime.shutdown())

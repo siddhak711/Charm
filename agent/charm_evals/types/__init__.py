@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
@@ -41,6 +41,10 @@ class Task:
     checks: tuple[Check, ...]
     tags: tuple[str, ...] = ()
     files: tuple[tuple[str, str], ...] = ()  # The agent's files folder before the first turn.
+    # A pretend mailbox and calendar for this task. With either set, the agent's mail and
+    # calendar tools answer from them, not from an account, and every trial starts the same.
+    mail: tuple[dict[str, Any], ...] = ()
+    calendar: tuple[dict[str, Any], ...] = ()
     approvals: Literal["approve", "reject"] = "approve"  # The answer when the agent asks leave to act.
     turn_approvals: tuple[str, ...] = ()  # The answer during each turn, when turns differ. Empty: approvals for all.
     title: str = ""
@@ -74,6 +78,8 @@ class Evidence:
 
     turns: list["Turn"]
     files: dict[str, str]
+    # What the agent did to the task's pretend mailbox and calendar. Empty when the task has none.
+    world: dict[str, Any] = field(default_factory=dict)
 
 
 class Step(TypedDict, total=False):
@@ -143,6 +149,7 @@ class Trial(TypedDict):
     checks: list[CheckResult]
     turns: list[Turn]
     files: dict[str, str]
+    world: dict[str, Any]
     error: str | None
     seconds: float
     seconds_to_first_text: float | None
@@ -275,6 +282,10 @@ class Backend:
     meter: Meter
     info: dict[str, Any]
     clock: Clock | None = None  # None: the backend has no clock to set.
+    # Give the trial its pretend mailbox and calendar ({"mail", "calendar", "now", "timezone"}),
+    # or None to take them away. And read back what the agent did to them.
+    environment: Callable[[dict[str, Any] | None], None] | None = None
+    snapshot: Callable[[], dict[str, Any]] | None = None
     prepare: Callable[[], Awaitable[None]] | None = None  # Run once before the first trial; may fill in info.
     max_concurrency: int | None = None  # Most trials the backend can keep apart at once. None: no limit.
 

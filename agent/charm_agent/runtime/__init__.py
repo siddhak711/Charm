@@ -49,16 +49,31 @@ _gmail: list[Any] = []
 _drive: list[Any] = []
 _calendar: list[Any] = []
 _granola: list[Any] = []
-# Set by evals: write tools report here instead of acting. None in normal use.
-_contain: Callable[[str, dict[str, Any]], str] | None = None
+# Set by evals: every account tool call is offered here first. None in normal use.
+_contain: Callable[[str, dict[str, Any]], str | None] | None = None
+_wrapped: set[int] = set()  # Tools already put under containment, so none is wrapped twice.
+_extra: list[Any] = []  # Tools an eval adds to stand in for accounts that are not connected.
 
 
 def _tools() -> list[Any]:
-    """Every account tool now loaded. Under containment, the ones that change anything only record."""
+    """Every account tool now loaded. Under containment each one asks the eval first, and one
+    that changes anything never runs for real."""
     tools = [*_gmail, *_drive, *_calendar, *_granola, *_linkedin]
     if _contain:
-        tools = [contained(tool, _contain) if tool.name in WRITE_TOOLS else tool for tool in tools]
-    return tools
+        for tool in tools:
+            if id(tool) not in _wrapped:
+                contained(tool, _contain, write=tool.name in WRITE_TOOLS)
+                _wrapped.add(id(tool))
+    have = {tool.name for tool in tools}
+    return [*tools, *[tool for tool in _extra if tool.name not in have]]
+
+
+def add_tools(tools: list[Any]) -> None:
+    """Give the agent more tools and rebuild it. Evals use this for stand-in account tools; a
+    tool the agent already has under the same name is kept and the stand-in is left out."""
+    global _agent
+    _extra.extend(tools)
+    _agent = build_agent(_tools())
 _linkedin: list[Any] = []
 _linkedin_state = "disconnected"  # disconnected | connecting | connected
 _linkedin_error: str | None = None
@@ -84,18 +99,19 @@ async def _open_linkedin_tools() -> None:
         await previous.aclose()
 
 
-async def startup(accounts: bool = True, contain: Callable[[str, dict[str, Any]], str] | None = None) -> None:
+async def startup(accounts: bool = True, contain: Callable[[str, dict[str, Any]], str | None] | None = None) -> None:
     """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown().
 
     accounts=False builds the agent with no account tools at all.
 
-    contain is for evals: every tool that would send, change or delete something in an account
-    calls contain(name, arguments) instead and returns what it answers. Reading still works.
+    contain is for evals: every account tool call is offered to contain(name, arguments) first.
+    Text back is the tool's result. None back lets a tool that only reads run as normal; a tool
+    that would send, change or delete something never runs, whatever comes back.
     """
     global _agent, _gmail, _drive, _calendar, _granola, _linkedin_state, _contain
     _contain = contain
     if not accounts:
-        _agent = build_agent([])
+        _agent = build_agent(_tools())
         return
     if linkedin_available() and await asyncio.to_thread(linkedin_signed_in):
         try:
@@ -170,6 +186,8 @@ async def shutdown() -> None:
         await _stack.aclose()
     _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin = None, None, [], [], [], [], []
     _contain = None
+    _wrapped.clear()
+    _extra.clear()
     _linkedin_state, _linkedin_error = "disconnected", None
 
 
@@ -275,6 +293,7 @@ __all__ = [
     "Event",
     "ResumeRequest",
     "Settings",
+    "add_tools",
     "connect_linkedin",
     "calendar_connect_url",
     "connections",

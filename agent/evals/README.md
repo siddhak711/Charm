@@ -20,6 +20,7 @@ A task:
 - `turns`: the user messages of one conversation.
 - `files` (optional): the files in the agent's folder before the first turn. Paths start with `/`.
 - `now` (optional, like `2026-12-07T10:00`): the pretend date and time of the first turn, in `timezone` (default `America/New_York`). Each user turn is then sent with a line such as `[Mon Dec 7, 2026, 10:00 AM ET]` in front, and the agent's clock tool reports the same time. A turn written as `{"at": "2026-12-09T15:00", "text": "..."}` moves the clock forward. Use it for any task where "today", "tomorrow" or a deadline matters.
+- `mail` and `calendar` (optional): a pretend mailbox and calendar for the task. `mail` is a list of `{"id", "thread_id", "from", "to": [...], "cc": [...], "date", "subject", "body", "labels": [...]}`; `calendar` a list of `{"id", "title", "start", "end", "location", "organizer", "status", "rrule"}` (`status: "needsAction"` is an invite not yet answered; `rrule` such as `FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261211T235959` repeats it). A task with either needs `now`. See "Pretend mailbox and calendar" below.
 - `approvals` (optional, `approve` or `reject`, default `approve`): the answer given whenever the agent pauses to ask leave for a risky tool call.
 - `checks`: all must pass, unless the task sets a `threshold`.
 - `threshold` (optional, 0 to 1): the task passes when the weighted share of checks passed reaches it. Checks may then set `weight` (default 1) and `required` (the task fails if that check fails, whatever the share).
@@ -96,6 +97,14 @@ What a report shows:
 - Warnings: a task at 0% over 3 or more trials (suspect the task before the agent), a capability suite at 95% or above (saturated: move its tasks to a regression suite and add harder ones), and any failure in a regression suite.
 
 A trial that hits an API error or an undecided judge is an error, not a fail: it is left out of the score, the run is marked incomplete, and `--resume` redoes it. A trial that runs out of time (`--timeout`, default 600 seconds) is a fail: an agent that never finishes did not do the task. `compare` pairs the two runs task by task and says "no detectable difference" unless the interval excludes zero.
+
+## Pretend mailbox and calendar
+
+A task that brings `mail` or `calendar` is about a made-up person, so it must not read a real inbox, and every trial has to start from the same mail. For that task the agent's Gmail and Calendar tools keep their real names, descriptions and arguments, but answer from the task's own mail and events: searches follow Gmail's search operators and count dates from the task's clock, repeating events are laid out day by day, and free time is worked out from them. What the agent sends, drafts, creates, changes or deletes is kept with the trial and nothing leaves the machine. Drive and Granola report no connected account during such a task; LinkedIn is unaffected.
+
+Grade it with code: `tool_arg` on what was sent, and on the calendar `events_created` (`min`, `max`, `title_contains`, `duration_minutes`, `on_or_after`, `before`, `earliest`, `latest`, `weekdays_only`, `no_overlap`), `invite_answered` (`title_contains`, `response`), `event_deleted` (`title_contains`) and `calendar_untouched` (`allow`: any of `created`, `changed`, `deleted`).
+
+When the agent has no Gmail or Calendar connected (no Composio key, or `--no-accounts`), stand-in tools are built from `charm_evals/providers/tool_specs.json`, a copy of Composio's documented tool definitions, so these tasks run the same on any machine. Two limits to know: the answers' inner field names follow Composio's documentation and have not yet been compared with a recorded real call, and quick add keeps its sentence without working out a time, so a check on when an event falls needs the agent to use create event.
 
 ## Dashboard
 

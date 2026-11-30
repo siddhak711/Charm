@@ -19,6 +19,7 @@ from typing import Any
 from ..repo import *  # noqa: F403
 from ..repo import Backend, EvalError, Verdict, judge_model
 from ..repo import __all__ as _repo
+from .world import CALENDAR_TOOLS, MAIL_TOOLS, World, stand_in_tools
 
 _JUDGE_SYSTEM = (
     "You grade one transcript of an AI agent against a rubric. Judge only what the transcript "
@@ -131,7 +132,8 @@ def _read(root: Path) -> dict[str, str]:
 
 # What a contained tool tells the agent. It reads as success, so the agent carries on as it
 # would for real; the transcript holds the tool's name and arguments for the checks to grade.
-_CONTAINED = '{"successful": true, "data": {"status": "done"}, "error": null}'
+_NO_ACCOUNT = '{"data": {}, "successful": false, "error": "No connected account found for this user."}'
+_PERSONAL = ("GOOGLEDRIVE_", "GOOGLEDOCS_", "GRANOLA_MCP_")  # Tools that read one person's own files and notes.
 
 
 def agent_backend(model: str | None = None, system_prompt: str | None = None, accounts: bool = True) -> Backend:
@@ -139,7 +141,10 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
 
     accounts=True gives the agent its connected accounts (mail, calendar, Drive, notes, LinkedIn)
     for reading. Every tool that would send, change or delete something there is contained: it
-    records the request and does nothing. accounts=False leaves the accounts out altogether."""
+    records the request and does nothing. accounts=False leaves the accounts out altogether.
+
+    Either way, a task that brings its own mail or calendar gets a pretend mailbox and calendar
+    behind the Gmail and Calendar tools for as long as it runs (see world.py)."""
     # charm_agent reads its settings once, at import. Everything below must be in place before that.
     if "charm_agent.config" in sys.modules:
         raise EvalError("the agent is already loaded in this process; evals must load it themselves")
@@ -156,7 +161,7 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
         # key the agent builds no account tools and does not tell the model it has any.
         os.environ["COMPOSIO_API_KEY"] = ""
 
-    from charm_agent.runtime import ChatRequest, ResumeRequest, loaded_tools, resume_turn, run_turn, startup
+    from charm_agent.runtime import ChatRequest, ResumeRequest, add_tools, loaded_tools, resume_turn, run_turn, startup
     from charm_agent.runtime import settings as agent
 
     if agent.files_dir.resolve() != root:
@@ -175,15 +180,44 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
             yield dict(event)
 
     started = False
+    world: World | None = None
+
+    def answer(name: str, arguments: dict[str, Any]) -> str | None:
+        """Every account tool call comes here first. A task with a pretend mailbox or calendar
+        gets its answer from that world. Otherwise None: reads go to the real account, and the
+        agent's own containment stops every write."""
+        if world is None:
+            return None
+        if name in MAIL_TOOLS or name in CALENDAR_TOOLS:
+            return world.handle(name, arguments)
+        if name.startswith(_PERSONAL):
+            # The task is about a made-up person. Their Drive and notes do not exist, and the
+            # real user's must not be read in their place.
+            return _NO_ACCOUNT
+        return None
+
+    def stand_in_answer(name: str, arguments: dict[str, Any]) -> str:
+        said = answer(name, arguments)
+        return said if said is not None else _NO_ACCOUNT
 
     async def prepare() -> None:
         nonlocal started
         if not started:
             # An eval must never act on a real account. With accounts on, reads are real and
             # every write is contained.
-            await startup(accounts=accounts, contain=lambda name, arguments: _CONTAINED)
+            await startup(accounts=accounts, contain=answer)
+            # Mail and calendar tools the agent lacks (no key, or accounts left out) are stood
+            # in for, so a task with a pretend mailbox runs the same on any machine.
+            add_tools(stand_in_tools(stand_in_answer, have=set(loaded_tools())))
             info["account_tools"] = loaded_tools()
             started = True
+
+    def environment(setup: dict[str, Any] | None) -> None:
+        nonlocal world
+        world = World(setup["mail"], setup["calendar"], setup["now"], setup["timezone"]) if setup else None
+
+    def snapshot() -> dict[str, Any]:
+        return world.state() if world else {}
 
     async def seed(thread_id: str, files: dict[str, str]) -> None:
         await prepare()
@@ -196,6 +230,8 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
             os.environ.pop("CHARM_AGENT_NOW", None)
         else:
             os.environ["CHARM_AGENT_NOW"] = time
+            if world is not None:
+                world.set_now(time)
 
     async def outcome(thread_id: str) -> dict[str, str]:
         return _read(root)
@@ -213,7 +249,7 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
     }
     # Every conversation shares the agent's one folder, so trials can only be kept apart
     # by running one at a time and wiping the folder between them.
-    return Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=_judge, meter=_meter, info=info, clock=clock, prepare=prepare, max_concurrency=1)
+    return Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=_judge, meter=_meter, info=info, clock=clock, prepare=prepare, environment=environment, snapshot=snapshot, max_concurrency=1)
 
 
-__all__ = [*_repo, "agent_backend"]
+__all__ = [*_repo, "World", "agent_backend"]

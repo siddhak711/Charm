@@ -76,6 +76,8 @@ _MAX_PAUSES = 20  # Approval pauses allowed in one turn before the trial is call
 async def _attempt(task: Task, number: int, backend: Backend, timeout: float) -> Trial:
     turns: list[Turn] = []
     files: dict[str, str] = {}
+    world: dict[str, Any] = {}
+    pretend = bool(task.mail or task.calendar)
     usage: Usage = {}
     judge_usage: Usage = {}
     timed_out = False
@@ -89,6 +91,11 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
             try:
                 async with asyncio.timeout(timeout):
                     await backend.seed(thread_id, dict(task.files))
+                    if backend.environment:
+                        # Always set, also to nothing: the last trial's mailbox must not linger.
+                        backend.environment({"mail": list(task.mail), "calendar": list(task.calendar), "now": task.times[0], "timezone": task.timezone} if pretend else None)
+                    elif pretend:
+                        raise _AgentError("this task has a pretend mailbox or calendar, but the backend cannot provide one")
                     for index, message in enumerate(task.turns):
                         if task.times:
                             # The agent reads the time off the message, and its clock tool agrees.
@@ -122,6 +129,10 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
                     files = await backend.outcome(thread_id)
             finally:
                 usage = read_usage()
+                if pretend and backend.snapshot:
+                    world = backend.snapshot()  # Kept even when the trial timed out or broke.
+                if backend.environment:
+                    backend.environment(None)
                 if task.times and backend.clock:
                     backend.clock(None)
     except TimeoutError:
@@ -140,7 +151,7 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
     elif error is None:
         with backend.meter() as read_judge_usage:
             try:
-                checks = await grade(task, Evidence(turns=turns, files=files), backend.judge)
+                checks = await grade(task, Evidence(turns=turns, files=files, world=world), backend.judge)
                 credit, passed = score(task, checks)
             except Exception as failure:  # Boundary: a judge failure or "unknown" also leaves the trial unscored.
                 error = f"grading failed: {type(failure).__name__}: {failure}"
@@ -155,6 +166,7 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
         "checks": checks,
         "turns": turns,
         "files": files,
+        "world": world,
         "error": f"timed out after {timeout:g}s" if timed_out else error,
         "seconds": seconds,
         "seconds_to_first_text": first_text,

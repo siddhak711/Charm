@@ -70,7 +70,7 @@ def _times(raw: dict[str, Any], turns: list[Any], where: str) -> tuple[str, ...]
 def _task(raw: Any, where: str) -> Task:
     if not isinstance(raw, dict):
         raise EvalError(f"{where}: a task must be a JSON object")
-    unknown = set(raw) - {"id", "title", "turns", "checks", "tags", "files", "threshold", "reference", "approvals", "now", "timezone"}
+    unknown = set(raw) - {"id", "title", "turns", "checks", "tags", "files", "mail", "calendar", "threshold", "reference", "approvals", "now", "timezone"}
     if unknown:
         raise EvalError(f"{where}: unknown field(s) {sorted(unknown)}")
     task_id, turns, checks, tags = raw.get("id"), raw.get("turns"), raw.get("checks"), raw.get("tags", [])
@@ -91,6 +91,21 @@ def _task(raw: Any, where: str) -> Task:
     turns = [t["text"] if isinstance(t, dict) else t for t in turns]
     if not isinstance(raw.get("title", ""), str):
         raise EvalError(f'{where}: "title" must be a string')
+    mail, calendar = raw.get("mail", []), raw.get("calendar", [])
+    for name, rows, needed in (("mail", mail, ("id", "from", "date", "subject", "body")), ("calendar", calendar, ("id", "title", "start", "end"))):
+        if not isinstance(rows, list) or not all(isinstance(row, dict) and all(isinstance(row.get(key), str) and row[key] != "" or key in ("body", "subject") and isinstance(row.get(key), str) for key in needed) for row in rows):
+            raise EvalError(f'{where}: "{name}" must be a list of objects, each with {", ".join(needed)}')
+        if len({row["id"] for row in rows}) != len(rows):
+            raise EvalError(f'{where}: "{name}" ids must be unique')
+        for row in rows:
+            for key in ("date", "start", "end"):
+                if key in row:
+                    try:
+                        datetime.fromisoformat(row[key])
+                    except ValueError:
+                        raise EvalError(f'{where}: "{name}" {row["id"]!r}: {row[key]!r} is not a date and time') from None
+    if (mail or calendar) and not times:
+        raise EvalError(f'{where}: a task with "mail" or "calendar" needs "now": mail searches and free time depend on today\'s date')
     if not isinstance(checks, list) or not checks:
         raise EvalError(f'{where}: "checks" must be a non-empty list')
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
@@ -135,6 +150,8 @@ def _task(raw: Any, where: str) -> Task:
         checks=tuple(parsed),
         tags=tuple(tags),
         files=_texts(raw.get("files", {}), where, "files"),
+        mail=tuple(mail),
+        calendar=tuple(calendar),
         threshold=threshold,
         approvals=approvals,
         turn_approvals=tuple(a or approvals for a in answers) if any(answers) else (),

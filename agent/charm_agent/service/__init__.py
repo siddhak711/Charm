@@ -12,6 +12,7 @@ from ..providers import (
     DRIVE_NEEDS_APPROVAL,
     GMAIL_NEEDS_APPROVAL,
     LINKEDIN_NEEDS_APPROVAL,
+    CONTAINED,
     WEB_SEARCH,
     WRITE_TOOLS,
     ChatRequest,
@@ -85,7 +86,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
-    if gmail_available():
+    if any(tool.name in GMAIL_NEEDS_APPROVAL for tool in extra_tools):
         approval |= GMAIL_NEEDS_APPROVAL
         prompt += GMAIL_PROMPT
     if any(tool.name in DRIVE_NEEDS_APPROVAL for tool in extra_tools):
@@ -120,6 +121,7 @@ def resume_input(decisions: list[Decision]) -> Command:
 
 
 __all__ = [
+    "CONTAINED",
     "WRITE_TOOLS",
     "contained",
     "ChatRequest",

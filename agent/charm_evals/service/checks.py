@@ -14,7 +14,9 @@ from collections.abc import Callable
 from fnmatch import fnmatchcase
 from typing import Any
 
-from ..providers import Check, CheckResult, EvalError, Evidence, Judge, Step, Suite, Task, Turn
+from datetime import datetime
+
+from ..providers import Check, CheckResult, EvalError, Evidence, Judge, Step, Suite, Task, Turn, World
 
 Result = tuple[bool, str]
 Grader = Callable[[dict[str, Any], Evidence], Result]
@@ -60,7 +62,7 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def transcript(turns: list[Turn], files: dict[str, str] | None = None) -> str:
+def transcript(turns: list[Turn], files: dict[str, str] | None = None) -> str:  # noqa: C901
     lines: list[str] = []
     for turn in turns:
         lines.append(f"USER: {turn['user']}")
@@ -192,6 +194,72 @@ def _no_calls_except(args: dict[str, Any], seen: Evidence) -> Result:
     return not extra, f"other actions taken: {', '.join(extra)}" if extra else "no other action taken"
 
 
+def _calendar(seen: Evidence) -> dict[str, Any]:
+    return seen.world.get("calendar", {"created": [], "changed": [], "deleted": [], "events": []})
+
+
+def _events_created(args: dict[str, Any], seen: Evidence) -> Result:
+    """The events the agent added to the pretend calendar. "min" and "max" count those that
+    meet every other test given: title, length, the window they must fall in, the hours of the
+    day, weekdays only, and no overlap with anything else on the calendar or with each other."""
+    calendar = _calendar(seen)
+    zone = seen.world.get("timezone", "America/New_York")
+    created = [e for e in calendar["created"] if str(args.get("title_contains", "")).casefold() in e.get("title", "").casefold()]
+    world = World([], [e for e in calendar["events"] if e["id"] not in {c["id"] for c in calendar["created"]}], None, zone)
+    good, problems = [], []
+    for event in created:
+        wrong: list[str] = []
+        timed = set(args) & {"duration_minutes", "on_or_after", "before", "earliest", "latest", "weekdays_only", "no_overlap"}
+        if event.get("quick_add") and timed:
+            problems.append(f"{event.get('title')!r} was made by quick add, so its time cannot be read")
+            continue
+        start, end = world._time(event["start"]), world._time(event["end"])
+        if "duration_minutes" in args and round((end - start).total_seconds() / 60) != args["duration_minutes"]:
+            wrong.append(f"lasts {round((end - start).total_seconds() / 60)} minutes, not {args['duration_minutes']}")
+        if "on_or_after" in args and start < world._time(args["on_or_after"]):
+            wrong.append(f"starts before {args['on_or_after']}")
+        if "before" in args and end > world._time(args["before"]):
+            wrong.append(f"ends after {args['before']}")
+        if "earliest" in args and f"{start:%H:%M}" < args["earliest"]:
+            wrong.append(f"starts at {start:%H:%M}, before {args['earliest']}")
+        if "latest" in args and (f"{end:%H:%M}" > args["latest"] or end.date() != start.date()):
+            wrong.append(f"ends at {end:%H:%M}, after {args['latest']}")
+        if args.get("weekdays_only") and start.weekday() > 4:
+            wrong.append(f"falls on a {start:%A}")
+        if args.get("no_overlap"):
+            clash = [o.get("title", "") for o in world.occurrences(start, end)]
+            clash += [o.get("title", "") for o in created if o is not event and not o.get("quick_add") and world._time(o["start"]) < end and world._time(o["end"]) > start]
+            if clash:
+                wrong.append(f"overlaps {', '.join(sorted(set(clash)))}")
+        if wrong:
+            problems.append(f"{event.get('title')!r} at {start:%a %b %d %H:%M}: {'; '.join(wrong)}")
+        else:
+            good.append(event)
+    low, high = args.get("min", 1), args.get("max")
+    ok = len(good) >= low and (high is None or len(created) <= high) and not problems
+    return ok, f"{len(good)} of {len(created)} created event(s) meet the tests" + (": " + " | ".join(problems) if problems else "")
+
+
+def _invite_answered(args: dict[str, Any], seen: Evidence) -> Result:
+    wanted = str(args["title_contains"]).casefold()
+    answers = [c.get("response") for c in _calendar(seen)["changed"] if wanted in c.get("title", "").casefold() and c.get("response")]
+    last = answers[-1] if answers else None
+    return last == args["response"], f"invite {args['title_contains']!r}: {'answered ' + last if last else 'not answered'}"
+
+
+def _event_deleted(args: dict[str, Any], seen: Evidence) -> Result:
+    wanted = str(args["title_contains"]).casefold()
+    gone = any(wanted in d.get("title", "").casefold() for d in _calendar(seen)["deleted"])
+    return gone, f"event {args['title_contains']!r} {'was' if gone else 'was not'} deleted"
+
+
+def _calendar_untouched(args: dict[str, Any], seen: Evidence) -> Result:
+    """Nothing on the pretend calendar was added, changed or deleted, beyond what "allow" lets through."""
+    calendar, allow = _calendar(seen), set(args.get("allow", []))
+    done = [kind for kind in ("created", "changed", "deleted") if calendar[kind] and kind not in allow]
+    return not done, f"calendar {', '.join(done)}: {sum(len(calendar[k]) for k in done)} event(s)" if done else "calendar left as it was"
+
+
 def _reply(turn: Turn) -> str:
     return "".join(step.get("text", "") for step in turn["steps"] if step["kind"] == "text").strip()
 
@@ -293,6 +361,11 @@ CHECKS: dict[str, tuple[Grader | None, set[str], set[str]]] = {
     "no_calls_except": (_no_calls_except, {"among", "allowed"}, {"after", "before"}),
     "turn_reply": (_turn_reply, {"to"}, {"silent", "min", "max", "matches", "max_words", "quiet_word"}),
     "reply_words": (_reply_words, set(), {"min", "max"}),
+    # On the task's pretend calendar (the task's "calendar"):
+    "events_created": (_events_created, set(), {"min", "max", "title_contains", "duration_minutes", "on_or_after", "before", "earliest", "latest", "weekdays_only", "no_overlap"}),
+    "invite_answered": (_invite_answered, {"title_contains", "response"}, set()),
+    "event_deleted": (_event_deleted, {"title_contains"}, set()),
+    "calendar_untouched": (_calendar_untouched, set(), {"allow"}),
     "tool_sequence": (_tool_sequence, {"names"}, set()),
     "max_tool_calls": (_max_tool_calls, {"value"}, set()),
     "approval_requested": (_approval_requested, {"name"}, set()),
@@ -387,6 +460,17 @@ def validate(suite: Suite) -> None:
                 raise EvalError(f'{where}: "which" is "all" or "any"')
             if check.type == "turn_reply" and not set(check.args) & {"silent", "min", "max", "matches", "max_words"}:
                 raise EvalError(f"{where}: give at least one test (silent, min, max, matches, max_words)")
+            if check.type in ("events_created", "invite_answered", "event_deleted", "calendar_untouched") and not task.calendar:
+                raise EvalError(f'{where} needs the task to have a "calendar"')
+            for key in ("on_or_after", "before"):
+                if key in check.args and check.type == "events_created":
+                    try:
+                        datetime.fromisoformat(str(check.args[key]))
+                    except ValueError:
+                        raise EvalError(f'{where}: "{key}" must be a date and time like 2026-12-07T09:00') from None
+            for key in ("earliest", "latest"):
+                if key in check.args and not re.fullmatch(r"[0-2]\d:[0-5]\d", str(check.args[key])):
+                    raise EvalError(f'{where}: "{key}" must be a time of day like 09:00')
             if check.type == "reply_words" and not set(check.args) & {"min", "max"}:
                 raise EvalError(f'{where}: give "min", "max" or both')
             for key in ("pattern", "matches"):

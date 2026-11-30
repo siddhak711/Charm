@@ -71,7 +71,7 @@ def backend(script, verdict="pass", model="fake:1", writes=None, resumed=lambda 
 
 
 def swap(made, **parts):
-    return Backend(**{**{f: getattr(made, f) for f in ("target", "resume", "seed", "outcome", "judge", "meter", "info", "clock", "prepare", "max_concurrency")}, **parts})
+    return Backend(**{**{f: getattr(made, f) for f in ("target", "resume", "seed", "outcome", "judge", "meter", "info", "clock", "prepare", "environment", "snapshot", "max_concurrency")}, **parts})
 
 
 def suite_file(folder, tasks, name="s.jsonl"):
@@ -623,6 +623,67 @@ class ActionChecks(unittest.TestCase):
         for bad in ({"type": "tool_arg", "name": "x", "arg": "body"}, {"type": "tool_arg", "name": "x", "arg": "body", "max_words": "80"}, {"type": "turn_reply", "to": "x"}, {"type": "no_calls_except", "among": "delete", "allowed": []}, {"type": "tool_arg", "name": "x", "arg": "b", "matches": "("}, {"type": "reply_words"}):
             code, _, _ = cli(["validate", suite_file(folder.name, [{"id": "t", "turns": ["x"], "checks": [bad]}])], backend(lambda m, n: GOOD)[0])
             self.assertEqual(code, 2, bad)
+
+
+class PretendAccounts(unittest.TestCase):
+    """A task's own mail and calendar reach the backend, and what the agent did comes back to the checks."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def test_a_trial_gets_its_world_and_the_checks_read_what_was_done(self):
+        from charm_evals.providers import World
+
+        events = [{"id": "cf", "title": "Class", "start": "2026-12-08T14:00", "end": "2026-12-08T15:15"}]
+        task = {"id": "w", "now": "2026-12-06T20:00", "turns": ["add a study block"], "calendar": events,
+                "checks": [{"type": "events_created", "min": 1, "max": 1, "duration_minutes": 60, "no_overlap": True}, {"type": "calendar_untouched", "allow": ["created"]}]}
+        plain = {"id": "p", "turns": ["hi"], "checks": [{"type": "contains", "value": "ok"}]}
+        box = {"world": None, "given": []}
+
+        def environment(setup):
+            box["given"].append(None if setup is None else (len(setup["mail"]), len(setup["calendar"]), setup["now"][:16]))
+            box["world"] = World(setup["mail"], setup["calendar"], setup["now"], setup["timezone"]) if setup else None
+
+        def script(message, n):
+            if box["world"]:
+                box["world"].handle("GOOGLECALENDAR_CREATE_EVENT", {"summary": "Study", "start_datetime": "2026-12-08T10:00:00", "event_duration_hour": 1})
+            return [{"type": "text", "text": "ok"}]
+
+        made = swap(backend(script)[0], environment=environment, snapshot=lambda: box["world"].state() if box["world"] else {})
+        code, out, _ = cli(["run", suite_file(self.folder.name, [task, plain]), "--trials", "2", "--concurrency", "1"], made)
+        self.assertEqual(code, 0)
+        trials = read_trials(run_id_of(out))
+        self.assertEqual({t["task_id"]: t["status"] for t in trials}, {"w": "pass", "p": "pass"})
+        mine = [t for t in trials if t["task_id"] == "w"]
+        # Each trial started from the same calendar: one event made in each, never two.
+        self.assertEqual([len(t["world"]["calendar"]["created"]) for t in mine], [1, 1])
+        self.assertEqual([t["world"] for t in trials if t["task_id"] == "p"], [{}, {}])
+        # The world is given for the task that has one, and taken away again after every trial.
+        self.assertEqual(box["given"].count((0, 1, "2026-12-06T20:00")), 2)
+        self.assertEqual(box["given"].count(None), 6)
+
+    def test_a_backend_that_cannot_pretend_is_an_error_not_a_silent_real_run(self):
+        task = {"id": "w", "now": "2026-12-06T20:00", "turns": ["x"], "mail": [{"id": "m", "from": "a@b.test", "date": "2026-12-01T09:00", "subject": "s", "body": "b"}], "checks": [{"type": "contains", "value": "ok"}]}
+        code, out, _ = cli(["run", suite_file(self.folder.name, [task]), "--retries", "0"], backend(lambda m, n: GOOD)[0])
+        trial = read_trials(run_id_of(out))[0]
+        self.assertEqual(trial["status"], "error")
+        self.assertIn("cannot provide one", trial["error"])
+
+    def test_mail_and_calendar_are_checked_when_loaded(self):
+        base = {"id": "t", "turns": ["x"], "checks": [{"type": "contains", "value": "a"}]}
+        mail = [{"id": "m", "from": "a@b.test", "date": "2026-12-01T09:00", "subject": "s", "body": "b"}]
+        for bad in (
+            {**base, "mail": mail},  # No clock.
+            {**base, "now": "2026-12-06T20:00", "mail": [{**mail[0], "date": "yesterday"}]},
+            {**base, "now": "2026-12-06T20:00", "mail": [mail[0], mail[0]]},  # Same id twice.
+            {**base, "now": "2026-12-06T20:00", "calendar": [{"id": "e", "title": "x", "start": "2026-12-08T14:00"}]},
+            {**base, "checks": [{"type": "events_created", "min": 1}]},  # A calendar check with no calendar.
+        ):
+            code, _, _ = cli(["validate", suite_file(self.folder.name, [bad])], backend(lambda m, n: GOOD)[0])
+            self.assertEqual(code, 2, bad)
+        code, _, _ = cli(["validate", suite_file(self.folder.name, [{**base, "now": "2026-12-06T20:00", "mail": mail}])], backend(lambda m, n: GOOD)[0])
+        self.assertEqual(code, 0)
 
 
 class Dashboard(unittest.TestCase):

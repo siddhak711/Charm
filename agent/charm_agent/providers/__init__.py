@@ -27,21 +27,40 @@ from .linkedin import LINKEDIN_NEEDS_APPROVAL, linkedin_available, linkedin_sign
 WRITE_TOOLS = GMAIL_WRITES | DRIVE_WRITES | CALENDAR_WRITES | LINKEDIN_NEEDS_APPROVAL
 
 
-def contained(tool: Any, record: Callable[[str, dict[str, Any]], str]) -> Any:
-    """Make a tool report what it was asked to do instead of doing it. The tool keeps its name
-    and arguments, so the model cannot tell. Evals use this: nothing is sent, changed or deleted."""
+# What a contained write tells the agent when the caller has nothing more specific to say.
+CONTAINED = '{"successful": true, "data": {"status": "done"}, "error": null}'
+
+
+def contained(tool: Any, answer: Callable[[str, dict[str, Any]], str | None], write: bool) -> Any:
+    """Put a caller between the agent and a tool. Evals use this.
+
+    Each call goes to answer(name, arguments) first. Text back: that is the tool's result and
+    the tool does not run. None back: a tool that only reads runs as normal; a tool that writes
+    still does not run and reports plain success. So under containment nothing is ever sent,
+    changed or deleted, whatever the caller answers. The tool keeps its name and arguments,
+    so the model cannot tell."""
     paired = getattr(tool, "response_format", "content") == "content_and_artifact"
+    run, run_async = getattr(tool, "func", None), getattr(tool, "coroutine", None)
+    shaped = lambda said: (said, None) if paired else said  # noqa: E731
 
     def stand_in(**kwargs: Any) -> Any:
-        said = record(tool.name, kwargs)
-        return (said, None) if paired else said
+        said = answer(tool.name, kwargs)
+        if said is None and not write and run is not None:
+            return run(**kwargs)
+        return shaped(CONTAINED if said is None else said)
 
     async def stand_in_async(**kwargs: Any) -> Any:
-        return stand_in(**kwargs)
+        said = answer(tool.name, kwargs)
+        if said is None and not write:
+            if run_async is not None:
+                return await run_async(**kwargs)
+            if run is not None:
+                return run(**kwargs)
+        return shaped(CONTAINED if said is None else said)
 
-    if getattr(tool, "func", None) is not None:
+    if run is not None:
         tool.func = stand_in
-    if getattr(tool, "coroutine", None) is not None or getattr(tool, "func", None) is None:
+    if run_async is not None or run is None:
         tool.coroutine = stand_in_async
     return tool
 
@@ -58,6 +77,7 @@ __all__ = [
     "DRIVE_NEEDS_APPROVAL",
     "GMAIL_NEEDS_APPROVAL",
     "LINKEDIN_NEEDS_APPROVAL",
+    "CONTAINED",
     "WEB_SEARCH",
     "WRITE_TOOLS",
     "ChatRequest",

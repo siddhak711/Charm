@@ -12,6 +12,12 @@ dependencies = [
   "composio>=0.35.0",
   "composio-langchain>=0.35.0",
   "langchain-mcp-adapters>=0.3.2",
+  "playwright>=1.63",
+  "pypdf>=7.2.0",
+  "markdown>=3.11.4",
+  "matplotlib>=3.11.2",
+  "latex2mathml>=3.81.1",
+  "langchain-openrouter>=0.3.0",
 ]
 
 [tool.uv]

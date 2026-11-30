@@ -18,13 +18,23 @@ DEFAULT_PROMPT = (
     "Keep replies short unless asked for detail."
 )
 
+_MODEL = os.environ.get("CHARM_AGENT_MODEL", "anthropic:claude-sonnet-5-5")
+# Each model service reads its own key: openrouter:<vendor>/<model> needs OpenRouter's, everything else Anthropic's.
+_KEY_NAME = "OPENROUTER_API_KEY" if _MODEL.startswith("openrouter:") else "ANTHROPIC_API_KEY"
+
 settings = Settings(
-    model=os.environ.get("CHARM_AGENT_MODEL", "anthropic:claude-sonnet-5-5"),
+    model=_MODEL,
     system_prompt=os.environ.get("CHARM_AGENT_SYSTEM_PROMPT", DEFAULT_PROMPT),
     files_dir=Path(os.environ.get("CHARM_AGENT_FILES_DIR", "~/Charm Files")).expanduser(),
     host=os.environ.get("CHARM_AGENT_HOST", "127.0.0.1"),
     port=int(os.environ.get("CHARM_AGENT_PORT", "8123")),
-    has_api_key=bool(os.environ.get("ANTHROPIC_API_KEY")),
+    has_api_key=bool(os.environ.get(_KEY_NAME)),
+    api_key_name=_KEY_NAME,
+    openrouter_api_key=os.environ.get("OPENROUTER_API_KEY", ""),
+    search_model=os.environ.get("CHARM_AGENT_SEARCH_MODEL", "openai/gpt-5-nano"),
+    browser_profile=Path(os.environ.get("CHARM_AGENT_BROWSER_PROFILE", "~/.charm/browser-profile")).expanduser(),
+    browser=os.environ.get("CHARM_AGENT_BROWSER", ""),
+    browser_visible=os.environ.get("CHARM_AGENT_BROWSER_VISIBLE", "") not in ("", "0", "false"),
     # One Composio connected account per user id. A fixed value until there is sign-in.
     user_id=os.environ.get("CHARM_USER_ID", "default"),
     composio_api_key=os.environ.get("COMPOSIO_API_KEY", ""),

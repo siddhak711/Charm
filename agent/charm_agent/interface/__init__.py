@@ -4,10 +4,22 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 
-from ..runtime import ChatRequest, Event, ResumeRequest, linkedin_ready, resume_turn, run_turn, settings, shutdown, startup
+from ..runtime import (
+    ChatRequest,
+    Event,
+    ResumeRequest,
+    connections,
+    gmail_connect_url,
+    linkedin_ready,
+    resume_turn,
+    run_turn,
+    settings,
+    shutdown,
+    startup,
+)
 
 
 @asynccontextmanager
@@ -46,6 +58,24 @@ async def chat(request: ChatRequest) -> StreamingResponse:
 @app.post("/resume")
 async def resume(request: ResumeRequest) -> StreamingResponse:
     return _respond(resume_turn(request))
+
+
+@app.get("/connections")
+def get_connections() -> dict[str, dict[str, bool]]:
+    try:
+        return connections()
+    except Exception as error:  # Boundary: Composio is an outside service.
+        raise HTTPException(status_code=502, detail=f"Could not reach Composio: {error}") from error
+
+
+@app.post("/connections/gmail")
+def connect_gmail() -> dict[str, str]:
+    if not connections()["gmail"]["available"]:
+        raise HTTPException(status_code=400, detail="COMPOSIO_API_KEY is not set in .env.local")
+    try:
+        return {"url": gmail_connect_url()}
+    except Exception as error:  # Boundary: Composio is an outside service.
+        raise HTTPException(status_code=502, detail=f"Could not start the Gmail sign-in: {error}") from error
 
 
 def main() -> None:

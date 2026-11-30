@@ -8,6 +8,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 from ..providers import (
+    GMAIL_NEEDS_APPROVAL,
     LINKEDIN_NEEDS_APPROVAL,
     WEB_SEARCH,
     ChatRequest,
@@ -18,6 +19,10 @@ from ..providers import (
     build_model,
     checkpointer,
     files_dir,
+    gmail_available,
+    gmail_connect_url,
+    gmail_connected,
+    gmail_tools,
     open_linkedin,
     settings,
 )
@@ -29,6 +34,11 @@ BUILT_IN_NEEDS_APPROVAL = {"delete"}
 
 
 LINKEDIN_PROMPT = " You also have LinkedIn tools."
+GMAIL_PROMPT = (
+    " You also have Gmail tools: search, read, draft, and send. Sending pauses for the user's approval"
+    " automatically, so call the send tool directly rather than asking first. If a Gmail tool reports"
+    " no connected account, tell the user to click Connect Gmail."
+)
 
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
@@ -37,6 +47,9 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     if settings.linkedin:
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
+    if gmail_available():
+        approval |= GMAIL_NEEDS_APPROVAL
+        prompt += GMAIL_PROMPT
     return create_deep_agent(
         model=build_model(),
         tools=[*TOOLS, WEB_SEARCH, *extra_tools],
@@ -67,6 +80,10 @@ __all__ = [
     "ResumeRequest",
     "Settings",
     "build_agent",
+    "gmail_available",
+    "gmail_connect_url",
+    "gmail_connected",
+    "gmail_tools",
     "open_linkedin",
     "resume_input",
     "settings",

@@ -6,6 +6,7 @@ from langchain.chat_models import init_chat_model
 from langchain.chat_models.base import BaseChatModel
 
 from ..repo import ChatRequest, Decision, Event, ResumeRequest, Settings, checkpointer, files_dir, settings
+from .gmail import GMAIL_NEEDS_APPROVAL, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
 from .linkedin import LINKEDIN_NEEDS_APPROVAL, open_linkedin
 
 # Runs on Anthropic's servers. No extra key. The basic variant on purpose: the
@@ -19,6 +20,7 @@ def build_model() -> BaseChatModel:
 
 
 __all__ = [
+    "GMAIL_NEEDS_APPROVAL",
     "LINKEDIN_NEEDS_APPROVAL",
     "WEB_SEARCH",
     "ChatRequest",
@@ -29,6 +31,10 @@ __all__ = [
     "build_model",
     "checkpointer",
     "files_dir",
+    "gmail_available",
+    "gmail_connect_url",
+    "gmail_connected",
+    "gmail_tools",
     "open_linkedin",
     "settings",
 ]

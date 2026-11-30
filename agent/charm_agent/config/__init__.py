@@ -26,6 +26,9 @@ settings = Settings(
     port=int(os.environ.get("CHARM_AGENT_PORT", "8123")),
     has_api_key=bool(os.environ.get("ANTHROPIC_API_KEY")),
     linkedin=os.environ.get("CHARM_LINKEDIN") == "1",
+    # One Composio connected account per user id. A fixed value until there is sign-in.
+    user_id=os.environ.get("CHARM_USER_ID", "default"),
+    composio_api_key=os.environ.get("COMPOSIO_API_KEY", ""),
 )
 
 __all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "Settings", "settings"]

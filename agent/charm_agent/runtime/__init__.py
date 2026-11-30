@@ -8,7 +8,22 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
-from ..service import ChatRequest, Event, ResumeRequest, Settings, build_agent, open_linkedin, resume_input, settings
+from ..service import (
+    ChatRequest,
+    Event,
+    ResumeRequest,
+    Settings,
+    build_agent,
+    gmail_available,
+    gmail_connect_url,
+    gmail_connected,
+    gmail_tools,
+    open_linkedin,
+    resume_input,
+    settings,
+)
+
+_log = logging.getLogger("uvicorn.error")
 
 _agent = None
 _stack: AsyncExitStack | None = None
@@ -31,9 +46,20 @@ async def startup() -> None:
         except Exception as error:  # Boundary: a broken LinkedIn server must not stop the agent.
             await stack.aclose()
             stack = AsyncExitStack()
-            logging.getLogger("uvicorn.error").error("LinkedIn tools unavailable, starting without them: %s: %s", type(error).__name__, error)
+            _log.error("LinkedIn tools unavailable, starting without them: %s: %s", type(error).__name__, error)
+    if gmail_available():
+        try:
+            tools += gmail_tools()
+        except Exception as error:  # Boundary: a Composio outage must not stop the agent.
+            _log.error("Gmail tools unavailable, starting without them: %s: %s", type(error).__name__, error)
     _stack = stack
     _agent = build_agent(tools)
+
+
+def connections() -> dict[str, dict[str, bool]]:
+    """Which outside accounts can be linked, and which already are."""
+    available = gmail_available()
+    return {"gmail": {"available": available, "connected": available and gmail_connected()}}
 
 
 async def shutdown() -> None:
@@ -140,4 +166,17 @@ def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
     return _stream(resume_input(request.decisions), request.thread_id)
 
 
-__all__ = ["ChatRequest", "Event", "ResumeRequest", "Settings", "linkedin_ready", "resume_turn", "run_turn", "settings", "shutdown", "startup"]
+__all__ = [
+    "ChatRequest",
+    "Event",
+    "ResumeRequest",
+    "Settings",
+    "connections",
+    "gmail_connect_url",
+    "linkedin_ready",
+    "resume_turn",
+    "run_turn",
+    "settings",
+    "shutdown",
+    "startup",
+]

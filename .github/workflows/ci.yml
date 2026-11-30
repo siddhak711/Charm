@@ -17,6 +17,15 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - name: Agent rules stay under 250 words
+        run: |
+          for file in AGENTS.md CLAUDE.md; do
+            words=$(wc -w < "$file")
+            if [ "$words" -ge 250 ]; then
+              echo "::error::$file has $words words; it must stay under 250. Move detail to docs/rules.md."
+              exit 1
+            fi
+          done
       - run: npm run layers
       - run: npm run test:evals
       - run: npm run build

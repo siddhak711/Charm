@@ -74,6 +74,8 @@ A trial that hits an API error, a timeout, or an undecided judge is an error, no
 
 The agent normally works in the user's own files folder. Evals never touch it: the harness points the agent at a throwaway folder before loading it, and refuses to run if that did not take. The folder is wiped and re-seeded before every trial and removed at exit.
 
+Evals also start the agent with no Gmail and no LinkedIn tools, so a test run cannot read or act on real accounts.
+
 The agent has one files folder shared by every conversation, so trials run one at a time whatever `--concurrency` says. Running them in parallel needs the agent to accept a folder per conversation.
 
 ## Runs

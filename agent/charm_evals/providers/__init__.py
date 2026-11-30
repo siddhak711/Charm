@@ -130,7 +130,7 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     os.environ["CHARM_AGENT_FILES_DIR"] = str(root)
 
-    from charm_agent.runtime import ChatRequest, ResumeRequest, resume_turn, run_turn
+    from charm_agent.runtime import ChatRequest, ResumeRequest, resume_turn, run_turn, startup
     from charm_agent.runtime import settings as agent
 
     if agent.files_dir.resolve() != root:
@@ -146,7 +146,14 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
         async for event in resume_turn(ResumeRequest(thread_id=thread_id, decisions=decisions)):
             yield dict(event)
 
+    started = False
+
     async def seed(thread_id: str, files: dict[str, str]) -> None:
+        nonlocal started
+        if not started:
+            # No Gmail, no LinkedIn: an eval must never read or act on the user's real accounts.
+            await startup(accounts=False)
+            started = True
         _wipe(root)
         _write(root, files)
 

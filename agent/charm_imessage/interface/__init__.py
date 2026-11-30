@@ -42,7 +42,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"accepted": bool(inbound and accept(inbound))})
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        print(f"imessage: {format % args}", flush=True)
+        # The webhook URL carries the secret in its query string. Keep it out of the output.
+        print(f"imessage: {(format % args).replace(self.path, self.path.partition('?')[0])}", flush=True)
 
 
 def main() -> None:

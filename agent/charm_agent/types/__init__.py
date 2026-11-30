@@ -60,6 +60,7 @@ class Settings:
     host: str
     port: int
     has_api_key: bool
+    linkedin: bool
 
 
 __all__ = [

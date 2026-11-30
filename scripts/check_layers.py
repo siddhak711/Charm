@@ -16,7 +16,7 @@ PACKAGES = {
     "types": {"pydantic"},
     "config": {"dotenv"},
     "repo": {"langgraph"},
-    "providers": {"langchain"},
+    "providers": {"langchain", "langchain_mcp_adapters"},
     "service": {"deepagents", "langgraph"},
     "runtime": {"langchain_core"},
     "interface": {"fastapi", "uvicorn"},

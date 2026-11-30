@@ -6,6 +6,7 @@ from langchain.chat_models import init_chat_model
 from langchain.chat_models.base import BaseChatModel
 
 from ..repo import ChatRequest, Decision, Event, ResumeRequest, Settings, checkpointer, files_dir, settings
+from .linkedin import LINKEDIN_NEEDS_APPROVAL, open_linkedin
 
 # Runs on Anthropic's servers. No extra key. The basic variant on purpose: the
 # 20260209 variant brings hosted code execution with it, which lets the agent
@@ -18,6 +19,7 @@ def build_model() -> BaseChatModel:
 
 
 __all__ = [
+    "LINKEDIN_NEEDS_APPROVAL",
     "WEB_SEARCH",
     "ChatRequest",
     "Decision",
@@ -27,5 +29,6 @@ __all__ = [
     "build_model",
     "checkpointer",
     "files_dir",
+    "open_linkedin",
     "settings",
 ]

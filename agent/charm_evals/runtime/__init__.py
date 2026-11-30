@@ -5,6 +5,7 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from ..service import *  # noqa: F403
@@ -60,6 +61,15 @@ def _record(turn: Turn, event: dict[str, Any]) -> None:
         raise _AgentError(event["message"])
 
 
+def stamp(time: str, zone_name: str = "America/New_York") -> str:
+    """The line put in front of a user turn on a task with a pretend clock, so the agent can
+    read today's date off the message: [Mon Dec 7, 2026, 10:00 AM ET]."""
+    moment = datetime.fromisoformat(time).astimezone(ZoneInfo(zone_name))
+    name = {"EST": "ET", "EDT": "ET", "CST": "CT", "CDT": "CT", "MST": "MT", "MDT": "MT", "PST": "PT", "PDT": "PT"}
+    zone = moment.tzname() or ""
+    return f"[{moment:%a %b} {moment.day}, {moment.year}, {moment.hour % 12 or 12}:{moment:%M %p} {name.get(zone, zone)}]".replace(" ]", "]")
+
+
 _MAX_PAUSES = 20  # Approval pauses allowed in one turn before the trial is called stuck.
 
 
@@ -79,7 +89,12 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
             try:
                 async with asyncio.timeout(timeout):
                     await backend.seed(thread_id, dict(task.files))
-                    for message in task.turns:
+                    for index, message in enumerate(task.turns):
+                        if task.times:
+                            # The agent reads the time off the message, and its clock tool agrees.
+                            message = f"{stamp(task.times[index], task.timezone)}\n{message}"
+                            if backend.clock:
+                                backend.clock(task.times[index])
                         turn: Turn = {"user": message, "steps": []}
                         turns.append(turn)
                         events = backend.target(thread_id, message)
@@ -100,6 +115,8 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
                     files = await backend.outcome(thread_id)
             finally:
                 usage = read_usage()
+                if task.times and backend.clock:
+                    backend.clock(None)
     except TimeoutError:
         timed_out = True
     except Exception as failure:  # Boundary: any failure of the agent is an unscored trial, not a crash.
@@ -238,4 +255,4 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
     return run_id
 
 
-__all__ = [*_service, "run_suite"]
+__all__ = [*_service, "run_suite", "stamp"]

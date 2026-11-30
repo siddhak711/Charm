@@ -71,7 +71,7 @@ def backend(script, verdict="pass", model="fake:1", writes=None, resumed=lambda 
 
 
 def swap(made, **parts):
-    return Backend(**{**{f: getattr(made, f) for f in ("target", "resume", "seed", "outcome", "judge", "meter", "info", "max_concurrency")}, **parts})
+    return Backend(**{**{f: getattr(made, f) for f in ("target", "resume", "seed", "outcome", "judge", "meter", "info", "clock", "max_concurrency")}, **parts})
 
 
 def suite_file(folder, tasks, name="s.jsonl"):
@@ -223,6 +223,35 @@ class Runs(unittest.TestCase):
         self.assertEqual(trial["earlier_attempts"], [])  # An agent that hangs is not given another go.
         self.assertEqual(code, 0)  # Scored, so the run is complete.
         self.assertIn("0 pass, 1 fail, 0 error", out)
+
+    def test_turns_carry_the_pretend_time_and_the_clock_follows(self):
+        task = {"id": "t", "now": "2026-12-07T10:00", "turns": ["first", {"at": "2026-12-09T15:30", "text": "second"}, "third"], "checks": [{"type": "contains", "value": "ok"}]}
+        heard, clock = [], []
+        made = swap(backend(lambda message, n: heard.append(message) or [{"type": "text", "text": "ok"}])[0], clock=clock.append)
+        code, out, _ = cli(["run", suite_file(self.folder.name, [task])], made)
+        self.assertEqual(code, 0)
+        self.assertEqual(heard, ["[Mon Dec 7, 2026, 10:00 AM ET]\nfirst", "[Wed Dec 9, 2026, 3:30 PM ET]\nsecond", "[Wed Dec 9, 2026, 3:30 PM ET]\nthird"])
+        # The clock is set before each turn and handed back at the end.
+        self.assertEqual(clock, ["2026-12-07T10:00-05:00", "2026-12-09T15:30-05:00", "2026-12-09T15:30-05:00", None])
+        self.assertEqual(read_trials(run_id_of(out))[0]["turns"][0]["user"], heard[0])  # The transcript shows what the agent saw.
+
+    def test_a_task_without_a_time_is_sent_as_written(self):
+        heard, clock = [], []
+        made = swap(backend(lambda message, n: heard.append(message) or GOOD)[0], clock=clock.append)
+        cli(["run", suite_file(self.folder.name, [TIME_TASK])], made)
+        self.assertEqual((heard, clock), ([TIME_TASK["turns"][0]], []))
+
+    def test_bad_turn_times_are_refused_before_any_run(self):
+        base = {"id": "t", "checks": [{"type": "contains", "value": "ok"}]}
+        for bad in (
+            {**base, "turns": ["a", {"at": "2026-12-07T10:00", "text": "b"}]},  # No time for the first turn.
+            {**base, "now": "2026-12-07T10:00", "turns": ["a", {"at": "2026-12-06T10:00", "text": "b"}]},  # Backwards.
+            {**base, "now": "next tuesday", "turns": ["a"]},
+            {**base, "now": "2026-12-07T10:00", "timezone": "Mars/Olympus", "turns": ["a"]},
+        ):
+            code, _, err = cli(["validate", suite_file(self.folder.name, [bad])], backend(lambda m, n: GOOD)[0])
+            self.assertEqual(code, 2, bad)
+            self.assertIn("error:", err)
 
     def test_a_redone_attempt_keeps_its_cost(self):
         made, _ = backend(lambda m, n: [{"type": "error", "message": "overloaded"}] if n == 1 else GOOD)

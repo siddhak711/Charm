@@ -162,6 +162,13 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
         _wipe(root)
         _write(root, files)
 
+    def clock(time: str | None) -> None:
+        # The agent's clock tool reads this each time it is called. Trials run one at a time.
+        if time is None:
+            os.environ.pop("CHARM_AGENT_NOW", None)
+        else:
+            os.environ["CHARM_AGENT_NOW"] = time
+
     async def outcome(thread_id: str) -> dict[str, str]:
         return _read(root)
 
@@ -176,7 +183,7 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
     }
     # Every conversation shares the agent's one folder, so trials can only be kept apart
     # by running one at a time and wiping the folder between them.
-    return Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=_judge, meter=_meter, info=info, max_concurrency=1)
+    return Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=_judge, meter=_meter, info=info, clock=clock, max_concurrency=1)
 
 
 __all__ = [*_repo, "agent_backend"]

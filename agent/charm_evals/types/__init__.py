@@ -39,6 +39,11 @@ class Task:
     approvals: Literal["approve", "reject"] = "approve"  # The answer when the agent asks leave to act.
     threshold: float | None = None  # None: every check must pass. Else: weighted score needed.
     reference: Reference | None = None
+    # The pretend date and time of each turn, ISO with offset, one per turn. Empty: no pretend
+    # clock, the agent sees the real time. A task set in the past or future needs this, or
+    # "today" and "tomorrow" mean something different on every run.
+    times: tuple[str, ...] = ()
+    timezone: str = "America/New_York"
 
 
 # capability: tasks the agent struggles with; a low score is expected and gives room to climb.
@@ -227,6 +232,9 @@ Resume = Callable[[str, list[str]], AsyncIterator[dict[str, Any]]]
 """(thread_id, decisions) -> the rest of a turn that paused for approval. One decision,
 approve or reject, per pending request, in order."""
 
+Clock = Callable[[str | None], None]
+"""Sets the time the agent's own clock reports (ISO with offset). None puts the real time back."""
+
 Meter = Callable[[], AbstractContextManager[Callable[[], Usage]]]
 """Context manager that counts tokens used inside it. Yields a reader: model name -> counts."""
 
@@ -242,6 +250,7 @@ class Backend:
     judge: Judge
     meter: Meter
     info: dict[str, Any]
+    clock: Clock | None = None  # None: the backend has no clock to set.
     max_concurrency: int | None = None  # Most trials the backend can keep apart at once. None: no limit.
 
 
@@ -283,6 +292,7 @@ __all__ = [
     "TaskDelta",
     "TaskSummary",
     "Check",
+    "Clock",
     "CheckResult",
     "Comparison",
     "EvalError",

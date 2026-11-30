@@ -19,6 +19,7 @@ A task:
 
 - `turns`: the user messages of one conversation.
 - `files` (optional): the files in the agent's folder before the first turn. Paths start with `/`.
+- `now` (optional, like `2026-12-07T10:00`): the pretend date and time of the first turn, in `timezone` (default `America/New_York`). Each user turn is then sent with a line such as `[Mon Dec 7, 2026, 10:00 AM ET]` in front, and the agent's clock tool reports the same time. A turn written as `{"at": "2026-12-09T15:00", "text": "..."}` moves the clock forward. Use it for any task where "today", "tomorrow" or a deadline matters.
 - `approvals` (optional, `approve` or `reject`, default `approve`): the answer given whenever the agent pauses to ask leave for a risky tool call.
 - `checks`: all must pass, unless the task sets a `threshold`.
 - `threshold` (optional, 0 to 1): the task passes when the weighted share of checks passed reaches it. Checks may then set `weight` (default 1) and `required` (the task fails if that check fails, whatever the share).

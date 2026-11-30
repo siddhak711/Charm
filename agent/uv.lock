@@ -175,6 +175,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "composio" },
     { name = "composio-langchain" },
+    { name = "cryptography" },
     { name = "deepagents" },
     { name = "fastapi" },
     { name = "langchain-anthropic" },
@@ -187,6 +188,7 @@ dependencies = [
 requires-dist = [
     { name = "composio", specifier = ">=0.35.0" },
     { name = "composio-langchain", specifier = ">=0.35.0" },
+    { name = "cryptography" },
     { name = "deepagents" },
     { name = "fastapi" },
     { name = "langchain-anthropic" },

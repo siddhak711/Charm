@@ -4,7 +4,8 @@ from pathlib import Path
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from ..config import ChatRequest, Decision, Event, ResumeRequest, Settings, settings
+from ..config import ChatRequest, Decision, Event, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, Settings, settings
+from .vault import vault_delete, vault_entries, vault_put, vault_redact, vault_value
 
 # Threads live in memory and are lost when the server restarts.
 checkpointer = InMemorySaver()
@@ -16,4 +17,22 @@ def files_dir() -> Path:
     return settings.files_dir
 
 
-__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "Settings", "checkpointer", "files_dir", "settings"]
+__all__ = [
+    "ChatRequest",
+    "Decision",
+    "Event",
+    "ResumeRequest",
+    "SecretEntry",
+    "SecretFill",
+    "SecretKind",
+    "SecretNew",
+    "Settings",
+    "checkpointer",
+    "files_dir",
+    "settings",
+    "vault_delete",
+    "vault_entries",
+    "vault_put",
+    "vault_redact",
+    "vault_value",
+]

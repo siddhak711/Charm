@@ -158,8 +158,16 @@ function consent(el, label) {
     const marks = (node.id || '') + ' ' + (typeof node.className === 'string' ? node.className : '') + ' ' + (node.getAttribute('aria-label') || '');
     if (consentRe.test(marks)) return true;
   }
-  const box = el.closest('[role=dialog],[role=alertdialog],dialog,[aria-modal=true],[class*=banner],[id*=banner]');
-  return !!box && /cookie/i.test((box.innerText || '').slice(0, 3000));
+  // A banner's own buttons and wrappers often carry "banner" in their names too, so the box that
+  // holds the cookie text may be a few boxes up. The page itself is never such a box.
+  const boxes = '[role=dialog],[role=alertdialog],dialog,[aria-modal=true],[class*=banner],[id*=banner]';
+  const page = el.ownerDocument;
+  let box = el.closest(boxes);
+  for (let depth = 0; box && depth < 5 && box !== page.body && box !== page.documentElement; depth += 1) {
+    if (/cookie/i.test((box.innerText || '').slice(0, 3000))) return true;
+    box = box.parentElement && box.parentElement.closest(boxes);
+  }
+  return false;
 }
 
 // Why pressing this control would complete an action, or null.
@@ -267,7 +275,8 @@ function walk(node) {
   const style = getComputedStyle(el);
   const k = kind(el, style);
   // A file input is usually hidden behind a styled button. It is still where the file goes.
-  if (k !== 'file' && el.checkVisibility && !el.checkVisibility({ visibilityProperty: true })) return;
+  // display: contents draws no box of its own, so checkVisibility calls it hidden, yet what is inside it shows.
+  if (k !== 'file' && style.display !== 'contents' && el.checkVisibility && !el.checkVisibility({ visibilityProperty: true })) return;
   const before = zone;
   const r = role(el);
   if (zone === 'main' && (tag === 'NAV' || tag === 'FOOTER' || tag === 'ASIDE' || (tag === 'HEADER' && !el.closest('main, article, [role=main]'))

@@ -215,6 +215,13 @@ SITE = {
 <input name="user" placeholder="User"><input type="password" name="pw" placeholder="Password"><button>Sign in</button></form>""",
     "/long": "<!doctype html><title>Long</title><main>" + "".join(f"<p>Paragraph {n} of the long page.</p>" for n in range(400)) + "</main>",
     "/invite/7/accept": "<!doctype html><title>Accepted</title><p>INVITE ACCEPTED</p>",
+    # A hosted store checkout: the banner's own buttons carry "banner" in their ids, and the form has no box of its own.
+    "/store": """<!doctype html><title>Store</title>
+<section id="pc__banner" class="pc__banner__dialog" role="alertdialog" aria-modal="true"><h2>Cookie consent</h2><p>We use cookies.</p>
+<div class="pc__banner__btns"><button id="pc__banner__btn-accept">Accept</button><button id="pc__banner__btn-decline">Decline</button></div></section>
+<main><form action="/pay" method="post" style="display:contents">
+<input name="email" placeholder="Email"><button type="submit">Pay now $12.00</button></form>
+<div class="invite-banner">Sam invited you to the team. <button>Accept</button></div></main>""",
 }
 
 
@@ -305,6 +312,18 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
         self.assertNotRegex(home, r'"Accept all"[^\]]*FINAL')  # A cookie banner is not an action.
         self.assertNotIn("Holds 350 ml", home)  # Hidden text stays hidden.
         self.assertLess(home.index("# Blue mug"), home.index("About us"))  # Content first, site navigation last.
+
+    async def test_a_store_checkout_reads_whole_and_its_cookie_banner_is_not_an_action(self):
+        said = await self.browser.run("open", self.base + "/store")
+        # A form with display: contents draws nothing itself, yet everything inside it shows.
+        self.assertRegex(said, r'\[\d+ textbox "Email"')
+        self.assertRegex(said, r'\[\d+ button "Pay now \$12\.00" FINAL\]')
+        # The cookie text sits two boxes above the banner's buttons. Agreeing to cookies is not an action.
+        self.assertRegex(said, r'\[\d+ button "Decline"\]')
+        # The banner comes first on the page. An invitation's Accept, further down, still is an action.
+        self.assertRegex(said, r'\[\d+ button "Accept"\][\s\S]*\[\d+ button "Accept" FINAL\]')
+        said = await self.browser.run("click", _ref(said, 'button "Decline"'))
+        self.assertIn('Clicked "Decline"', said)
 
     async def test_click_type_select_and_back(self):
         said = await self.browser.run("click", _ref(self.home, "Show details"))

@@ -2,6 +2,7 @@
 export type Role = "user" | "assistant";
 
 // A request to type a secret into the vault. The token lets this page, and nothing else, fill it.
+// It is blanked once the request is answered, so no working token is ever kept.
 export interface SecretRequest {
   token: string;
   label: string;
@@ -16,6 +17,15 @@ export interface SecretEntry {
   kind: string;
   domain: string;
   username: string;
+}
+
+// A secret added by hand from the vault list.
+export interface NewSecret {
+  label: string;
+  kind: string;
+  domain: string;
+  username: string;
+  value: string;
 }
 
 export interface ToolCall {

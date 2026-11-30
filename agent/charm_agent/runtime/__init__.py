@@ -18,6 +18,7 @@ from ..service import (
     SECRET_TOOL,
     SecretEntry,
     SecretFill,
+    SecretNew,
     Settings,
     VaultError,
     build_agent,
@@ -129,13 +130,20 @@ async def shutdown() -> None:
     _linkedin_state, _linkedin_error = "disconnected", None
 
 
-# Open vault forms: token -> (label, kind, site, expiry). The token reaches the page with the
-# request and never reaches the model, so only the person looking at the form can fill it.
-_secret_requests: dict[str, tuple[str, str, str, float]] = {}
+# Open vault forms: token -> (label, kind, site, expiry, thread). The token reaches the page with
+# the request and never reaches the model, so only the person looking at the form can fill it.
+_secret_requests: dict[str, tuple[str, str, str, float, str]] = {}
 _SECRET_REQUEST_SECONDS = 15 * 60
 
 
-def _open_secret_request(args: Any) -> dict[str, str] | None:
+def _close_secret_requests(thread_id: str) -> None:
+    """A conversation that moves on, by a save or a decline, leaves no form behind that still works."""
+    now = time.monotonic()
+    for token in [t for t, r in _secret_requests.items() if r[4] == thread_id or r[3] < now]:
+        del _secret_requests[token]
+
+
+def _open_secret_request(args: Any, thread_id: str) -> dict[str, str] | None:
     """Start a vault form for one request_secret call. None if the request is not a valid one."""
     try:
         label, kind, site = check_request(
@@ -143,11 +151,8 @@ def _open_secret_request(args: Any) -> dict[str, str] | None:
         )
     except VaultError:
         return None
-    now = time.monotonic()
-    for token in [t for t, request in _secret_requests.items() if request[3] < now]:
-        del _secret_requests[token]
     token = secrets.token_urlsafe(32)
-    _secret_requests[token] = (label, kind, site, now + _SECRET_REQUEST_SECONDS)
+    _secret_requests[token] = (label, kind, site, time.monotonic() + _SECRET_REQUEST_SECONDS, thread_id)
     return {"token": token, "label": label, "kind": kind, "domain": site}
 
 
@@ -156,10 +161,15 @@ def fill_secret(fill: SecretFill) -> SecretEntry:
     request = _secret_requests.get(fill.token)
     if request is None or request[3] < time.monotonic():
         raise VaultError("This form has expired. Ask the agent again.")
-    label, kind, site, _ = request
+    label, kind, site, _, _ = request
     entry = save_secret(label, kind, site, fill.username, fill.value)
-    del _secret_requests[fill.token]
+    _secret_requests.pop(fill.token, None)
     return entry
+
+
+def add_secret(new: SecretNew) -> SecretEntry:
+    """Save a secret the user typed into the vault list."""
+    return save_secret(new.label, new.kind, new.domain, new.username, new.value)
 
 
 def secrets_saved() -> list[SecretEntry]:
@@ -215,6 +225,7 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
     config = {"configurable": {"thread_id": thread_id}}
     searches: set[str] = set()
     calls: list[tuple[str, str]] = []  # (id, name) of every tool call this turn, for matching approvals
+    _close_secret_requests(thread_id)
     try:
         async for mode, data in _agent.astream(graph_input, config=config, stream_mode=["messages", "updates"]):
             if mode == "messages":
@@ -240,7 +251,7 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
                                 "name": request["name"],
                                 "input": _as_text(request.get("args")),
                             }
-                            form = _open_secret_request(request.get("args")) if request["name"] == SECRET_TOOL else None
+                            form = _open_secret_request(request.get("args"), thread_id) if request["name"] == SECRET_TOOL else None
                             # An invalid secret request falls back to a plain approval; the tool then explains why.
                             yield {"type": "secret_request", **pause, **form} if form else {"type": "approval", **pause}
                     continue
@@ -275,8 +286,10 @@ __all__ = [
     "ResumeRequest",
     "SecretEntry",
     "SecretFill",
+    "SecretNew",
     "Settings",
     "VaultError",
+    "add_secret",
     "connect_linkedin",
     "connections",
     "fill_secret",

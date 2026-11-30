@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from ..types import ChatRequest, Decision, Event, ResumeRequest, SecretEntry, SecretFill, SecretKind, Settings
+from ..types import ChatRequest, Decision, Event, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, Settings
 
 # The key lives in the repo-root .env.local, shared with the web app.
 _ROOT = Path(__file__).resolve().parents[3]
@@ -32,4 +32,4 @@ settings = Settings(
     composio_api_key=os.environ.get("COMPOSIO_API_KEY", ""),
 )
 
-__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "SecretEntry", "SecretFill", "SecretKind", "Settings", "settings"]
+__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "Settings", "settings"]

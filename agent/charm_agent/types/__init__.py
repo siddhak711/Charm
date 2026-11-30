@@ -75,6 +75,16 @@ class SecretFill(BaseModel):
     value: str = Field(min_length=1, max_length=10_000)
 
 
+class SecretNew(BaseModel):
+    """A secret the user adds from the vault list, without the agent asking."""
+
+    label: str = Field(min_length=1, max_length=100)
+    kind: str = Field(min_length=1, max_length=20)
+    domain: str = Field(min_length=1, max_length=300)
+    username: str = Field(default="", max_length=500)
+    value: str = Field(min_length=1, max_length=10_000)
+
+
 Event = TextEvent | ToolEvent | ToolResultEvent | ApprovalEvent | SecretRequestEvent | ErrorEvent
 
 Decision = Literal["approve", "reject"]
@@ -108,6 +118,7 @@ __all__ = [
     "SecretEntry",
     "SecretFill",
     "SecretKind",
+    "SecretNew",
     "SecretRequestEvent",
     "Settings",
     "TextEvent",

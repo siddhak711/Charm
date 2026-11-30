@@ -1,7 +1,7 @@
 // The vault: secrets go straight from the form to the agent server. They are never kept in
 // the conversation, in page state beyond the form, or in browser storage.
 import { config } from "../repo";
-import type { SecretEntry } from "../repo";
+import type { NewSecret, SecretEntry } from "../repo";
 
 const NOT_RUNNING = "Agent server is not running. Start everything with: npm run dev";
 
@@ -22,6 +22,14 @@ export async function saveSecret(token: string, username: string, value: string)
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ token, username, value }),
+  });
+}
+
+export async function addSecret(secret: NewSecret): Promise<void> {
+  await call("/vault", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(secret),
   });
 }
 

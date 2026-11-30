@@ -14,7 +14,9 @@ from ..runtime import (
     ResumeRequest,
     SecretEntry,
     SecretFill,
+    SecretNew,
     VaultError,
+    add_secret,
     connect_linkedin,
     connections,
     fill_secret,
@@ -90,6 +92,14 @@ def connect_gmail() -> dict[str, str]:
 @app.get("/vault")
 def get_vault() -> list[SecretEntry]:
     return secrets_saved()
+
+
+@app.post("/vault")
+def add_to_vault(new: SecretNew) -> SecretEntry:
+    try:
+        return add_secret(new)
+    except VaultError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @app.post("/vault/fill")

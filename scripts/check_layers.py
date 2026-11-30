@@ -18,7 +18,7 @@ TREES = {
         "types": {"pydantic"},
         "config": {"dotenv"},
         "repo": {"langgraph", "cryptography"},
-        "providers": {"langchain", "langchain_mcp_adapters", "composio", "composio_langchain"},
+        "providers": {"langchain", "langchain_core", "langgraph", "langchain_mcp_adapters", "composio", "composio_langchain"},
         "service": {"deepagents", "langgraph"},
         "runtime": {"langchain_core"},
         "interface": {"fastapi", "uvicorn"},

@@ -11,6 +11,8 @@ from ..providers import (
     GMAIL_NEEDS_APPROVAL,
     LINKEDIN_NEEDS_APPROVAL,
     WEB_SEARCH,
+    RedactSecrets,
+    SecretNew,
     ChatRequest,
     Decision,
     Event,
@@ -70,6 +72,8 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
         backend=FilesystemBackend(root_dir=files_dir(), virtual_mode=True),
         interrupt_on={name: True for name in approval},
+        # Whatever a tool returns, a saved secret is blanked out before the model reads it.
+        middleware=[RedactSecrets()],
         checkpointer=checkpointer,
     )
 
@@ -94,6 +98,7 @@ __all__ = [
     "SECRET_TOOL",
     "SecretEntry",
     "SecretFill",
+    "SecretNew",
     "Settings",
     "VaultError",
     "build_agent",

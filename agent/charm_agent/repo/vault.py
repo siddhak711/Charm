@@ -6,17 +6,24 @@ so no file tool can reach it. The key is on the same disk, so this protects a co
 synced entries file, not a machine someone else can already sign in to.
 """
 
+import base64
 import json
 import os
 import secrets
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 from cryptography.fernet import Fernet
 
 from ..config import SecretEntry, SecretKind, settings
 
 _PUBLIC = ("id", "label", "kind", "domain", "username", "created_at")
+# Every change reads the whole file and writes it back. One at a time, or a save could undo another.
+_lock = threading.Lock()
+# Shorter values are not hidden by vault_redact: they would blank out ordinary words.
+_REDACT_MIN = 4
 
 
 def _dir() -> Path:
@@ -63,18 +70,19 @@ def vault_entries() -> list[SecretEntry]:
 
 def vault_put(label: str, kind: SecretKind, domain: str, username: str, value: str) -> SecretEntry:
     """Save a secret. One entry per label and domain: saving again replaces the value and keeps the id."""
-    rows = _load()
-    old = next((row for row in rows if row["label"] == label and row["domain"] == domain), None)
-    row = {
-        "id": old["id"] if old else "sec_" + secrets.token_hex(6),
-        "label": label,
-        "kind": kind,
-        "domain": domain,
-        "username": username,
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "secret": _cipher().encrypt(value.encode()).decode(),
-    }
-    _save([*(r for r in rows if r is not old), row])
+    with _lock:
+        rows = _load()
+        old = next((row for row in rows if row["label"] == label and row["domain"] == domain), None)
+        row = {
+            "id": old["id"] if old else "sec_" + secrets.token_hex(6),
+            "label": label,
+            "kind": kind,
+            "domain": domain,
+            "username": username,
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "secret": _cipher().encrypt(value.encode()).decode(),
+        }
+        _save([*(r for r in rows if r is not old), row])
     return _public(row)
 
 
@@ -87,9 +95,30 @@ def vault_value(entry_id: str) -> tuple[SecretEntry, str] | None:
 
 
 def vault_delete(entry_id: str) -> bool:
-    rows = _load()
-    kept = [row for row in rows if row["id"] != entry_id]
-    if len(kept) == len(rows):
-        return False
-    _save(kept)
+    with _lock:
+        rows = _load()
+        kept = [row for row in rows if row["id"] != entry_id]
+        if len(kept) == len(rows):
+            return False
+        _save(kept)
     return True
+
+
+def vault_redact(text: str) -> str:
+    """The text with every saved value blanked out, also where it is URL-encoded or base64-encoded.
+
+    The last line of defence: whatever a tool hands back, a saved value does not reach the model.
+    It cannot see into pictures, so a tool must never return a screenshot of a filled-in field.
+    """
+    rows = _load()
+    if not rows:
+        return text
+    cipher = _cipher()
+    for row in rows:
+        value = cipher.decrypt(row["secret"].encode()).decode()
+        if len(value) < _REDACT_MIN:
+            continue
+        hidden = f"[vault secret: {row['label']}]"
+        for shape in {value, quote(value, safe=""), quote_plus(value), base64.b64encode(value.encode()).decode()}:
+            text = text.replace(shape, hidden)
+    return text

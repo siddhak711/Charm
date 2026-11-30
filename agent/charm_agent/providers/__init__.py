@@ -13,6 +13,7 @@ from ..repo import (
     SecretEntry,
     SecretFill,
     SecretKind,
+    SecretNew,
     Settings,
     checkpointer,
     files_dir,
@@ -20,9 +21,11 @@ from ..repo import (
     vault_delete,
     vault_entries,
     vault_put,
+    vault_redact,
     vault_value,
 )
 from .gmail import GMAIL_NEEDS_APPROVAL, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
+from .redact import RedactSecrets
 from .linkedin import LINKEDIN_NEEDS_APPROVAL, linkedin_available, linkedin_sign_in, linkedin_signed_in, open_linkedin
 
 # Runs on Anthropic's servers. No extra key. The basic variant on purpose: the
@@ -38,6 +41,7 @@ def build_model() -> BaseChatModel:
 __all__ = [
     "GMAIL_NEEDS_APPROVAL",
     "LINKEDIN_NEEDS_APPROVAL",
+    "RedactSecrets",
     "WEB_SEARCH",
     "ChatRequest",
     "Decision",
@@ -46,6 +50,7 @@ __all__ = [
     "SecretEntry",
     "SecretFill",
     "SecretKind",
+    "SecretNew",
     "Settings",
     "build_model",
     "checkpointer",

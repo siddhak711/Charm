@@ -18,9 +18,20 @@ That starts both the web app and the agent server. Needs [uv](https://docs.astra
 
 ## The vault
 
-When a task needs a password or API key, the agent opens a form in the chat instead of asking for it in a message. What you type goes straight to the agent server, is saved encrypted in `~/.charm/vault`, and is never shown to the model, kept in the conversation, or sent back to the page. Each secret is tied to the one site you saved it for and cannot be used anywhere else. Card numbers are refused. The Vault button lists what is saved and removes entries.
+When a task needs a password or API key, the agent opens a form in the chat instead of asking for it in a message. What you type goes straight to the agent server, is saved encrypted in `~/.charm/vault`, and is never shown to the model, kept in the conversation, or sent back to the page. Each secret is tied to the one site you saved it for and cannot be used anywhere else. Card numbers are refused. The Vault button lists what is saved, adds entries by hand, and removes them.
 
-The key sits on the same disk as the data, so the encryption protects a copied or synced vault file, not a computer someone else can already sign in to. Nothing uses a saved secret yet: `secret_for_site` in `agent/charm_agent/service/vault.py` is the single way a value leaves the vault, for the browser tool to call when it fills a sign-in page.
+As a backstop, every tool result is scrubbed before the model reads it: a saved value, plain, URL-encoded, or base64-encoded, is replaced with `[vault secret: name]`. Values under 4 characters are not scrubbed.
+
+The key sits on the same disk as the data, so the encryption protects a copied or synced vault file, not a computer someone else can already sign in to.
+
+### Using a secret from a tool
+
+Nothing uses a saved secret yet. A tool that fills a sign-in page must follow these rules:
+
+- Get the value only from `secret_for_site(entry_id, page_address)` in `agent/charm_agent/service/vault.py`. It refuses any site but the one the secret was saved for. Pass the address the page is really on, not one the model supplied.
+- Type the value straight into the page. Never return it, log it, or put it in an event.
+- Scrubbing cannot see into pictures. Return no screenshot while a filled-in value is on the page: submit the form first, or blank the field.
+- Keep the agent's browser away from this computer's own addresses (`localhost`, `127.0.0.1`). The vault's own routes live there.
 
 ## Connect Claude
 

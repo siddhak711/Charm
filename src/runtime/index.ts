@@ -3,12 +3,12 @@ import { useCallback, useRef, useState } from "react";
 import { loadHistory, recordDecision, resetHistory, resumeTurn, runTurn } from "../service";
 import type { Decision, Message } from "../service";
 
-export { providerLabel, saveSecret } from "../service";
-export { useVault } from "./vault";
+export { providerLabel } from "../service";
+export { saveSecret, useVault } from "./vault";
 export type { VaultState } from "./vault";
 export { useConnections } from "./connections";
 export type { ConnectionsState } from "./connections";
-export type { Decision, Message, Role, SecretEntry, SecretRequest, ToolCall } from "../service";
+export type { Decision, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../service";
 
 export interface Chat {
   messages: Message[];

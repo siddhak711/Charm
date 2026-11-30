@@ -1,7 +1,8 @@
 // Layer 5: service. The rules of one conversation turn. Imports: providers.
-import { clearMessages, getProvider, loadMessages, saveMessages } from "../providers";
+import { clearMessages, getProvider, loadMessages, saveMessages, spent } from "../providers";
 
 export {
+  addSecret,
   connectionsEnabled,
   connectLinkedin,
   deleteSecret,
@@ -13,7 +14,7 @@ export {
 } from "../providers";
 import type { Chunk, Decision, Message, ToolCall } from "../providers";
 
-export type { Connections, Decision, Message, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
+export type { Connections, Decision, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
 
 export function loadHistory(): Message[] {
   return loadMessages();
@@ -48,7 +49,7 @@ export function recordDecision(messages: Message[], toolId: string, decision: De
   const status = decision === "approve" ? "approved" : "rejected";
   return messages.map((m, i) =>
     i === messages.length - 1
-      ? { ...m, tools: m.tools.map((t) => (t.id === toolId ? { ...t, status } : t)) }
+      ? { ...m, tools: m.tools.map((t) => (t.id === toolId ? spent({ ...t, status }) : t)) }
       : m,
   );
 }

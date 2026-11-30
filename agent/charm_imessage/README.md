@@ -42,6 +42,16 @@ A small server that sits between [Sendblue](https://sendblue.com) (which owns th
 
 6. Text the Sendblue number from your phone.
 
+## Run it in the background (macOS)
+
+Steps 3 to 5 by hand stop working when the terminal closes or the tunnel address changes. This installs three services that start at login and restart when they stop: the agent (on port 8125, so `npm run dev` keeps 8123), the bridge, and the tunnel. Each time the tunnel starts, it registers its new address with Sendblue.
+
+```bash
+npm run imessage:services -- install
+```
+
+`status` and `uninstall` work the same way. Logs are in `~/Library/Logs/charm/`. The services run the code in this checkout, so after changing it, run `install` again. Nothing answers while the Mac is asleep.
+
 ## While texting
 
 - An action that needs approval arrives as a question. Reply `yes` or `no`.

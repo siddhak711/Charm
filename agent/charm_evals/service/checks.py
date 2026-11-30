@@ -77,6 +77,8 @@ def _regex(args: dict[str, Any], seen: Evidence) -> Result:
 
 def _input_matches(step: Step, wanted: dict[str, Any]) -> bool:
     """Every wanted argument is present. Strings may use * and ? wildcards; the rest must be equal."""
+    if not wanted:
+        return True  # Name-only check. Some tools record plain text, not JSON (web_search records its query).
     try:
         given = json.loads(step.get("input") or "{}")
     except json.JSONDecodeError:

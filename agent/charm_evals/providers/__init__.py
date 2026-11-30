@@ -129,12 +129,17 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None) ->
     root = Path(tempfile.mkdtemp(prefix="charm-eval-files-")).resolve()
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     os.environ["CHARM_AGENT_FILES_DIR"] = str(root)
+    # An empty key, set before .env.local is read, wins over the one in the file. With no key
+    # the agent builds no Gmail tools and does not tell the model it has Gmail.
+    os.environ["COMPOSIO_API_KEY"] = ""
 
     from charm_agent.runtime import ChatRequest, ResumeRequest, resume_turn, run_turn, startup
     from charm_agent.runtime import settings as agent
 
     if agent.files_dir.resolve() != root:
         raise EvalError(f"the agent would use {agent.files_dir}, not the eval files folder; refusing to run")
+    if agent.composio_api_key:
+        raise EvalError("the agent still holds a Gmail key; refusing to run")
     if agent.model.startswith("anthropic:") and not agent.has_api_key:
         raise EvalError("ANTHROPIC_API_KEY is not set in .env.local")
 

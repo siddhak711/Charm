@@ -350,6 +350,10 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(run({"input": {"file_path": "/src/a.py", "content": "x"}}), "pass")
         self.assertEqual(run({"input": {"file_path": "/docs/*"}}), "fail")
         self.assertEqual(run({"input": {"mode": "w"}}), "fail")
+        # A name-only check must also count tools whose input is plain text, not JSON.
+        call[0] = {"type": "tool", "id": "1", "name": "write_file", "input": "weather in Paris"}
+        self.assertEqual(run({}), "pass")
+        self.assertEqual(run({"input": {"file_path": "/src/*"}}), "fail")
 
     def test_partial_credit_threshold_and_required_checks(self):
         def task(**extra):

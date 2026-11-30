@@ -16,6 +16,18 @@ That starts both the web app and the agent server. Needs [uv](https://docs.astra
 
 `agent/` is a Python agent built on LangChain [deepagents](https://docs.langchain.com/oss/python/deepagents/overview). It searches the web, and reads and writes files only inside one folder (`~/Charm Files` by default). Actions listed in `NEEDS_APPROVAL` in `agent/charm_agent/service/tools.py`, and file deletion, wait for an Approve click. Gmail works through Composio once `COMPOSIO_API_KEY` is set and you use the Connect Gmail button. Google Drive (with Docs) and Google Calendar load the same way; the web app has no Connect buttons for them yet (`POST /connections/drive` and `/connections/calendar` return the sign-in link). LinkedIn works through the Connect LinkedIn button, which opens a browser window on this machine for you to sign in. It uses automated access that LinkedIn's rules prohibit, so it can get your account restricted, and it works for one local user only. Conversations are kept in memory and reset when the server restarts.
 
+### Browser
+
+The agent has its own browser for live websites: it opens pages, reads them as text, clicks, types, picks from dropdowns, attaches files from the files folder and takes screenshots. Install the browser once:
+
+```bash
+uv run --directory agent playwright install chromium
+```
+
+- **Sign-ins.** The browser keeps its profile in `~/.charm/browser-profile` (`CHARM_AGENT_BROWSER_PROFILE`). `POST /connections/browser` opens that profile in a visible window on this machine; sign in to what the agent should reach, then close the window. `?url=` picks the page it starts on.
+- **Approval.** Reading, filling in forms and adding to a cart need no approval. A control that pays, places an order, submits, sends, deletes or accepts is marked `FINAL`: `browser_click` refuses it, and only `browser_confirm_action` presses it, after an Approve click. While no approved action is under way, requests that would complete one are also refused on the wire. The rules are word lists in `agent/charm_agent/providers/_page.py`; they lean toward asking, and they are heuristics, not a proof.
+- **Limits.** Only public `http` and `https` addresses: no files, nothing on this machine or its network. Many shops and booking sites turn automated browsers away; `CHARM_AGENT_BROWSER=chrome` (your installed Chrome) and `CHARM_AGENT_BROWSER_VISIBLE=1` get further than the default.
+
 ## Connect Claude
 
 Copy `.env.example` to `.env.local`, paste your Anthropic API key after `ANTHROPIC_API_KEY=`, and restart `npm run dev`. The key stays in the local dev server and is never sent to the browser or committed. With a key the app talks to the agent. Without one it uses a fake model. `VITE_PROVIDER` in `.env.local` picks between `agent`, `anthropic` (the bare model), and `mock`.

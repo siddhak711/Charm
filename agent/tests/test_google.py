@@ -183,6 +183,7 @@ class Containment(unittest.TestCase):
             mock.patch.object(runtime, "drive_available", lambda: False),
             mock.patch.object(runtime, "calendar_available", lambda: False),
             mock.patch.object(runtime, "granola_available", lambda: False),
+            mock.patch.object(runtime, "browser_available", lambda: False),
             mock.patch.object(runtime, "build_agent", lambda tools=(): built.append(list(tools)) or object()),
         ):
             try:

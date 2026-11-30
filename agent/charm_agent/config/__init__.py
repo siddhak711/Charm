@@ -25,6 +25,9 @@ settings = Settings(
     host=os.environ.get("CHARM_AGENT_HOST", "127.0.0.1"),
     port=int(os.environ.get("CHARM_AGENT_PORT", "8123")),
     has_api_key=bool(os.environ.get("ANTHROPIC_API_KEY")),
+    browser_profile=Path(os.environ.get("CHARM_AGENT_BROWSER_PROFILE", "~/.charm/browser-profile")).expanduser(),
+    browser=os.environ.get("CHARM_AGENT_BROWSER", ""),
+    browser_visible=os.environ.get("CHARM_AGENT_BROWSER_VISIBLE", "") not in ("", "0", "false"),
     # One Composio connected account per user id. A fixed value until there is sign-in.
     user_id=os.environ.get("CHARM_USER_ID", "default"),
     composio_api_key=os.environ.get("COMPOSIO_API_KEY", ""),

@@ -7,6 +7,14 @@ from langchain.chat_models import init_chat_model
 from langchain.chat_models.base import BaseChatModel
 
 from ..repo import ChatRequest, Decision, Event, ResumeRequest, Settings, checkpointer, files_dir, settings
+from .browser import (
+    BROWSER_NEEDS_APPROVAL,
+    BROWSER_WRITES,
+    browser_available,
+    browser_sign_in,
+    browser_tools,
+    close_browser,
+)
 from .calendar import (
     CALENDAR_NEEDS_APPROVAL,
     CALENDAR_WRITES,
@@ -20,11 +28,8 @@ from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, gmail_available, gmail_co
 from .granola import granola_available, granola_connect_url, granola_connected, granola_tools
 from .linkedin import LINKEDIN_NEEDS_APPROVAL, linkedin_available, linkedin_sign_in, linkedin_signed_in, open_linkedin
 
-# Runs on Anthropic's servers. No extra key. The basic variant on purpose: the
-# 20260209 variant brings hosted code execution with it, which lets the agent
-# run arbitrary commands in Anthropic's sandbox.
-# Every tool that changes something in one of the user's accounts.
-WRITE_TOOLS = GMAIL_WRITES | DRIVE_WRITES | CALENDAR_WRITES | LINKEDIN_NEEDS_APPROVAL
+# Every tool that changes something in one of the user's accounts, or on a website.
+WRITE_TOOLS = GMAIL_WRITES | DRIVE_WRITES | CALENDAR_WRITES | LINKEDIN_NEEDS_APPROVAL | BROWSER_WRITES
 
 
 def contained(tool: Any, record: Callable[[str, dict[str, Any]], str]) -> Any:
@@ -46,6 +51,9 @@ def contained(tool: Any, record: Callable[[str, dict[str, Any]], str]) -> Any:
     return tool
 
 
+# Runs on Anthropic's servers. No extra key. The basic variant on purpose: the
+# 20260209 variant brings hosted code execution with it, which lets the agent
+# run arbitrary commands in Anthropic's sandbox.
 WEB_SEARCH: dict[str, Any] = {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
 
 
@@ -54,6 +62,7 @@ def build_model() -> BaseChatModel:
 
 
 __all__ = [
+    "BROWSER_NEEDS_APPROVAL",
     "CALENDAR_NEEDS_APPROVAL",
     "DRIVE_NEEDS_APPROVAL",
     "GMAIL_NEEDS_APPROVAL",
@@ -65,8 +74,12 @@ __all__ = [
     "Event",
     "ResumeRequest",
     "Settings",
+    "browser_available",
+    "browser_sign_in",
+    "browser_tools",
     "build_model",
     "checkpointer",
+    "close_browser",
     "contained",
     "calendar_available",
     "calendar_connect_url",

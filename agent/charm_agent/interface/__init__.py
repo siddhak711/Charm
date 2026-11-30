@@ -13,6 +13,7 @@ from ..runtime import (
     Event,
     ResumeRequest,
     calendar_connect_url,
+    connect_browser,
     connect_linkedin,
     connections,
     drive_connect_url,
@@ -110,6 +111,17 @@ async def start_linkedin() -> dict[str, str]:
     if not connections()["linkedin"]["available"]:
         raise HTTPException(status_code=400, detail="LinkedIn needs uv installed (the uvx command was not found)")
     task = asyncio.get_running_loop().create_task(connect_linkedin())
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return {"status": "connecting"}
+
+
+@app.post("/connections/browser")
+async def open_browser(url: str = "") -> dict[str, str]:
+    """Show the agent's browser in a window on this machine, for signing in to sites. Optional url: the page to start on."""
+    if not connections()["browser"]["available"]:
+        raise HTTPException(status_code=400, detail="The browser needs Playwright installed (uv sync in agent/)")
+    task = asyncio.get_running_loop().create_task(connect_browser(url))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
     return {"status": "connecting"}

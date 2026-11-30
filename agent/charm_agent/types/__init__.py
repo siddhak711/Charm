@@ -62,6 +62,11 @@ class Settings:
     has_api_key: bool
     user_id: str
     composio_api_key: str = field(default="", repr=False)
+    # Where the agent's browser keeps its sign-ins.
+    browser_profile: Path = Path("~/.charm/browser-profile")
+    # "" for Playwright's own Chromium, a channel name such as "chrome", or the path of a browser binary.
+    browser: str = ""
+    browser_visible: bool = False
 
 
 __all__ = [

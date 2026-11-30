@@ -8,6 +8,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 from ..providers import (
+    BROWSER_NEEDS_APPROVAL,
     CALENDAR_NEEDS_APPROVAL,
     DRIVE_NEEDS_APPROVAL,
     GMAIL_NEEDS_APPROVAL,
@@ -19,12 +20,16 @@ from ..providers import (
     Event,
     ResumeRequest,
     Settings,
+    browser_available,
+    browser_sign_in,
+    browser_tools,
     build_model,
     calendar_available,
     calendar_connect_url,
     calendar_connected,
     calendar_tools,
     checkpointer,
+    close_browser,
     contained,
     drive_available,
     drive_connect_url,
@@ -77,6 +82,16 @@ GRANOLA_PROMPT = (
     " You also have Granola tools for the user's meeting and class notes: list, search, and read notes and"
     " transcripts. If a Granola tool reports no connected account, tell the user to click Connect Granola."
 )
+BROWSER_PROMPT = (
+    " You also have a browser for live websites: open a page, read it, click, type, choose from a dropdown, attach a"
+    " file from the files folder, go back, wait, and take a screenshot. A page comes back as text, and each control"
+    " has a number in square brackets, which is what the browser tools take. Reading, filling in forms and adding"
+    " to a cart need no approval. A control marked FINAL completes something for real (pay, place an order, submit,"
+    " send, delete, accept), and browser_click refuses it. For that, call browser_confirm_action directly with the"
+    " control's number, its exact label and a plain description of what will happen. It pauses for the user's"
+    " approval automatically, so do not ask first. Never enter a password or payment details the user has not"
+    " given you. If a site wants a sign-in, tell the user to click Open browser and sign in there."
+)
 
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
@@ -96,6 +111,9 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         prompt += CALENDAR_PROMPT
     if any(tool.name.startswith("GRANOLA_MCP_") for tool in extra_tools):
         prompt += GRANOLA_PROMPT
+    if any(tool.name in BROWSER_NEEDS_APPROVAL for tool in extra_tools):
+        approval |= BROWSER_NEEDS_APPROVAL
+        prompt += BROWSER_PROMPT
     return create_deep_agent(
         model=build_model(),
         tools=[*TOOLS, WEB_SEARCH, *extra_tools],
@@ -127,11 +145,15 @@ __all__ = [
     "Event",
     "ResumeRequest",
     "Settings",
+    "browser_available",
+    "browser_sign_in",
+    "browser_tools",
     "build_agent",
     "calendar_available",
     "calendar_connect_url",
     "calendar_connected",
     "calendar_tools",
+    "close_browser",
     "drive_available",
     "drive_connect_url",
     "drive_connected",

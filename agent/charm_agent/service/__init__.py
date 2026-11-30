@@ -13,6 +13,7 @@ from ..providers import (
     GMAIL_NEEDS_APPROVAL,
     LINKEDIN_NEEDS_APPROVAL,
     WEB_SEARCH,
+    WRITE_TOOLS,
     ChatRequest,
     Decision,
     Event,
@@ -24,6 +25,7 @@ from ..providers import (
     calendar_connected,
     calendar_tools,
     checkpointer,
+    contained,
     drive_available,
     drive_connect_url,
     drive_connected,
@@ -33,6 +35,10 @@ from ..providers import (
     gmail_connect_url,
     gmail_connected,
     gmail_tools,
+    granola_available,
+    granola_connect_url,
+    granola_connected,
+    granola_tools,
     linkedin_available,
     linkedin_sign_in,
     linkedin_signed_in,
@@ -67,6 +73,12 @@ CALENDAR_PROMPT = (
 )
 
 
+GRANOLA_PROMPT = (
+    " You also have Granola tools for the user's meeting and class notes: list, search, and read notes and"
+    " transcripts. If a Granola tool reports no connected account, tell the user to click Connect Granola."
+)
+
+
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
     prompt = settings.system_prompt
@@ -82,6 +94,8 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     if any(tool.name in CALENDAR_NEEDS_APPROVAL for tool in extra_tools):
         approval |= CALENDAR_NEEDS_APPROVAL
         prompt += CALENDAR_PROMPT
+    if any(tool.name.startswith("GRANOLA_MCP_") for tool in extra_tools):
+        prompt += GRANOLA_PROMPT
     return create_deep_agent(
         model=build_model(),
         tools=[*TOOLS, WEB_SEARCH, *extra_tools],
@@ -106,6 +120,8 @@ def resume_input(decisions: list[Decision]) -> Command:
 
 
 __all__ = [
+    "WRITE_TOOLS",
+    "contained",
     "ChatRequest",
     "Decision",
     "Event",
@@ -124,6 +140,10 @@ __all__ = [
     "gmail_connect_url",
     "gmail_connected",
     "gmail_tools",
+    "granola_available",
+    "granola_connect_url",
+    "granola_connected",
+    "granola_tools",
     "linkedin_available",
     "linkedin_sign_in",
     "linkedin_signed_in",

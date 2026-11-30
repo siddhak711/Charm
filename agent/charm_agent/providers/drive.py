@@ -16,6 +16,8 @@ DRIVE_TOOLS = [
     "GOOGLEDRIVE_TRASH_FILE",
 ]
 DRIVE_NEEDS_APPROVAL = {"GOOGLEDRIVE_TRASH_FILE"}
+# Everything that changes Drive. Evals record these instead of running them.
+DRIVE_WRITES = {"GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", "GOOGLEDRIVE_CREATE_FOLDER", "GOOGLEDRIVE_EDIT_FILE", "GOOGLEDRIVE_TRASH_FILE"}
 
 
 def drive_tools() -> list[Any]:

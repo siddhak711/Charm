@@ -76,7 +76,9 @@ A trial that hits an API error or an undecided judge is an error, not a fail: it
 
 The agent normally works in the user's own files folder. Evals never touch it: the harness points the agent at a throwaway folder before loading it, and refuses to run if that did not take. The folder is wiped and re-seeded before every trial and removed at exit.
 
-Evals also start the agent with no Gmail and no LinkedIn tools, so a test run cannot read or act on real accounts.
+Evals give the agent its connected accounts (Gmail, Calendar, Drive and Docs, Granola, LinkedIn) for reading. Every tool that would send, change or delete something in an account is contained: it tells the agent it succeeded, does nothing, and the transcript records its name and arguments, so `tool_called` and `approval_requested` can grade it. Nothing is sent, booked, created or deleted by an eval. `--no-accounts` leaves the accounts out altogether. The run's manifest lists the account tools the agent had.
+
+Reads are real: a transcript can hold text from the connected mailbox, calendar, Drive and notes. Runs stay on this machine (`agent/evals/runs/` is not committed); do not share a run folder without reading it.
 
 The agent has one files folder shared by every conversation, so trials run one at a time whatever `--concurrency` says. Running them in parallel needs the agent to accept a folder per conversation.
 

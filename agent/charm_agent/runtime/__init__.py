@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -13,8 +13,10 @@ from ..service import (
     ChatRequest,
     Event,
     ResumeRequest,
+    WRITE_TOOLS,
     Settings,
     build_agent,
+    contained,
     calendar_available,
     calendar_connect_url,
     calendar_connected,
@@ -27,6 +29,10 @@ from ..service import (
     gmail_connect_url,
     gmail_connected,
     gmail_tools,
+    granola_available,
+    granola_connect_url,
+    granola_connected,
+    granola_tools,
     linkedin_available,
     linkedin_sign_in,
     linkedin_signed_in,
@@ -42,6 +48,17 @@ _stack: AsyncExitStack | None = None
 _gmail: list[Any] = []
 _drive: list[Any] = []
 _calendar: list[Any] = []
+_granola: list[Any] = []
+# Set by evals: write tools report here instead of acting. None in normal use.
+_contain: Callable[[str, dict[str, Any]], str] | None = None
+
+
+def _tools() -> list[Any]:
+    """Every account tool now loaded. Under containment, the ones that change anything only record."""
+    tools = [*_gmail, *_drive, *_calendar, *_granola, *_linkedin]
+    if _contain:
+        tools = [contained(tool, _contain) if tool.name in WRITE_TOOLS else tool for tool in tools]
+    return tools
 _linkedin: list[Any] = []
 _linkedin_state = "disconnected"  # disconnected | connecting | connected
 _linkedin_error: str | None = None
@@ -62,18 +79,21 @@ async def _open_linkedin_tools() -> None:
         raise
     previous, _stack, _linkedin = _stack, stack, tools
     # In-flight turns finish on the old agent. The checkpointer is shared, so conversations carry over.
-    _agent = build_agent([*_gmail, *_drive, *_calendar, *_linkedin])
+    _agent = build_agent(_tools())
     if previous:
         await previous.aclose()
 
 
-async def startup(accounts: bool = True) -> None:
+async def startup(accounts: bool = True, contain: Callable[[str, dict[str, Any]], str] | None = None) -> None:
     """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown().
 
-    accounts=False builds the agent with no Gmail, Drive, Calendar or LinkedIn tools at all. Evals use it,
-    so a test run can never read or act on the user's real accounts.
+    accounts=False builds the agent with no account tools at all.
+
+    contain is for evals: every tool that would send, change or delete something in an account
+    calls contain(name, arguments) instead and returns what it answers. Reading still works.
     """
-    global _agent, _gmail, _drive, _calendar, _linkedin_state
+    global _agent, _gmail, _drive, _calendar, _granola, _linkedin_state, _contain
+    _contain = contain
     if not accounts:
         _agent = build_agent([])
         return
@@ -98,7 +118,17 @@ async def startup(accounts: bool = True) -> None:
             _calendar = calendar_tools()
         except Exception as error:  # Boundary: a Composio outage must not stop the agent.
             _log.error("Calendar tools unavailable, starting without them: %s: %s", type(error).__name__, error)
-    _agent = build_agent([*_gmail, *_drive, *_calendar, *_linkedin])
+    if granola_available():
+        try:
+            _granola = granola_tools()
+        except Exception as error:  # Boundary: a Composio outage must not stop the agent.
+            _log.error("Granola tools unavailable, starting without them: %s: %s", type(error).__name__, error)
+    _agent = build_agent(_tools())
+
+
+def loaded_tools() -> list[str]:
+    """Names of the account tools the agent has right now."""
+    return sorted(tool.name for tool in _tools())
 
 
 async def connect_linkedin() -> None:
@@ -124,6 +154,7 @@ def connections() -> dict[str, dict[str, Any]]:
         "gmail": {"available": available, "connected": available and gmail_connected()},
         "drive": {"available": drive_available(), "connected": drive_available() and drive_connected()},
         "calendar": {"available": calendar_available(), "connected": calendar_available() and calendar_connected()},
+        "granola": {"available": granola_available(), "connected": granola_available() and granola_connected()},
         "linkedin": {
             "available": linkedin_available(),
             "connected": _linkedin_state == "connected",
@@ -134,10 +165,11 @@ def connections() -> dict[str, dict[str, Any]]:
 
 
 async def shutdown() -> None:
-    global _agent, _stack, _gmail, _drive, _calendar, _linkedin, _linkedin_state, _linkedin_error
+    global _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin, _linkedin_state, _linkedin_error, _contain
     if _stack:
         await _stack.aclose()
-    _agent, _stack, _gmail, _drive, _calendar, _linkedin = None, None, [], [], [], []
+    _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin = None, None, [], [], [], [], []
+    _contain = None
     _linkedin_state, _linkedin_error = "disconnected", None
 
 
@@ -248,7 +280,9 @@ __all__ = [
     "connections",
     "drive_connect_url",
     "gmail_connect_url",
+    "granola_connect_url",
     "linkedin_ready",
+    "loaded_tools",
     "resume_turn",
     "run_turn",
     "settings",

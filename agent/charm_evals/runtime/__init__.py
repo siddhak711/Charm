@@ -208,6 +208,8 @@ def _start(options: RunOptions, backend: Backend) -> tuple[Manifest, list[Task]]
 
 async def run_suite(options: RunOptions, backend: Backend, progress: Progress | None = None) -> str:
     """Run every pending trial, saving each as it finishes. Returns the run id."""
+    if backend.prepare:
+        await backend.prepare()  # Before the manifest is written, so it records what the agent had.
     manifest, tasks = _start(options, backend)
     run_id = manifest["run_id"]
     scored = {(t["task_id"], t["trial"]) for t in read_trials(run_id) if t["status"] != "error"}

@@ -251,6 +251,7 @@ class Backend:
     meter: Meter
     info: dict[str, Any]
     clock: Clock | None = None  # None: the backend has no clock to set.
+    prepare: Callable[[], Awaitable[None]] | None = None  # Run once before the first trial; may fill in info.
     max_concurrency: int | None = None  # Most trials the backend can keep apart at once. None: no limit.
 
 

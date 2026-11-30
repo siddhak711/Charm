@@ -136,3 +136,61 @@ class Connections(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Containment(unittest.TestCase):
+    """Evals swap every write tool for a recorder. Nothing real may run."""
+
+    def test_a_contained_tool_records_and_never_runs(self):
+        ran, seen = [], []
+        tool = FakeTool("GMAIL_SEND_EMAIL", lambda **kwargs: ran.append(kwargs))
+        providers.contained(tool, lambda name, arguments: seen.append((name, arguments)) or "recorded")
+        self.assertEqual(tool.func(to="a@b.test", body="hi"), "recorded")
+        self.assertEqual((ran, seen), ([], [("GMAIL_SEND_EMAIL", {"to": "a@b.test", "body": "hi"})]))
+
+    def test_an_async_tool_that_returns_a_pair_keeps_its_shape(self):
+        import asyncio
+
+        async def real(**kwargs):
+            raise AssertionError("the real tool ran")
+
+        tool = SimpleNamespace(name="send_message", func=None, coroutine=real, response_format="content_and_artifact")
+        providers.contained(tool, lambda name, arguments: "recorded")
+        self.assertEqual(asyncio.run(tool.coroutine(text="hi")), ("recorded", None))
+
+    def test_every_tool_that_changes_an_account_is_a_write_tool(self):
+        from charm_agent.providers import gmail, granola, linkedin
+
+        reads = {"FIND", "FETCH", "LIST", "GET", "DOWNLOAD", "SEARCH"}
+        named = [*gmail.GMAIL_TOOLS, *drive.DRIVE_TOOLS, *calendar.CALENDAR_TOOLS, *granola.GRANOLA_TOOLS]
+        writes = {slug for slug in named if not reads & set(slug.split("_"))}
+        self.assertEqual(writes - providers.WRITE_TOOLS, set())
+        self.assertEqual(set(granola.GRANOLA_TOOLS) & providers.WRITE_TOOLS, set())  # Granola is read only.
+        self.assertLessEqual(linkedin.LINKEDIN_NEEDS_APPROVAL, providers.WRITE_TOOLS)
+        for approval in (gmail.GMAIL_NEEDS_APPROVAL, drive.DRIVE_NEEDS_APPROVAL, calendar.CALENDAR_NEEDS_APPROVAL):
+            self.assertLessEqual(approval, providers.WRITE_TOOLS)  # Anything that asks leave is contained too.
+
+    def test_startup_under_containment_hands_the_agent_recorders(self):
+        import asyncio
+
+        ran = []
+        made = [FakeTool("GMAIL_SEND_EMAIL", lambda **k: ran.append(k)), FakeTool("GMAIL_FETCH_EMAILS", lambda **k: "mail")]
+        built = []
+        with (
+            mock.patch.object(runtime, "linkedin_available", lambda: False),
+            mock.patch.object(runtime, "gmail_available", lambda: True),
+            mock.patch.object(runtime, "gmail_tools", lambda: made),
+            mock.patch.object(runtime, "drive_available", lambda: False),
+            mock.patch.object(runtime, "calendar_available", lambda: False),
+            mock.patch.object(runtime, "granola_available", lambda: False),
+            mock.patch.object(runtime, "build_agent", lambda tools=(): built.append(list(tools)) or object()),
+        ):
+            try:
+                asyncio.run(runtime.startup(contain=lambda name, arguments: "recorded"))
+                tools = {tool.name: tool for tool in built[-1]}
+                self.assertEqual(tools["GMAIL_SEND_EMAIL"].func(to="x"), "recorded")
+                self.assertEqual(tools["GMAIL_FETCH_EMAILS"].func(), "mail")  # Reading is untouched.
+                self.assertEqual(ran, [])
+                self.assertEqual(runtime.loaded_tools(), ["GMAIL_FETCH_EMAILS", "GMAIL_SEND_EMAIL"])
+            finally:
+                asyncio.run(runtime.shutdown())

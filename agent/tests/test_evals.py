@@ -71,7 +71,7 @@ def backend(script, verdict="pass", model="fake:1", writes=None, resumed=lambda 
 
 
 def swap(made, **parts):
-    return Backend(**{**{f: getattr(made, f) for f in ("target", "resume", "seed", "outcome", "judge", "meter", "info", "clock", "max_concurrency")}, **parts})
+    return Backend(**{**{f: getattr(made, f) for f in ("target", "resume", "seed", "outcome", "judge", "meter", "info", "clock", "prepare", "max_concurrency")}, **parts})
 
 
 def suite_file(folder, tasks, name="s.jsonl"):

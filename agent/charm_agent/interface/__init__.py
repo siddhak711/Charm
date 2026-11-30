@@ -17,6 +17,7 @@ from ..runtime import (
     connections,
     drive_connect_url,
     gmail_connect_url,
+    granola_connect_url,
     linkedin_ready,
     resume_turn,
     run_turn,
@@ -97,6 +98,11 @@ def connect_calendar() -> dict[str, str]:
 
 
 _tasks: set[asyncio.Task[None]] = set()
+
+
+@app.post("/connections/granola")
+def connect_granola() -> dict[str, str]:
+    return _composio_sign_in("Granola", granola_connect_url)
 
 
 @app.post("/connections/linkedin")

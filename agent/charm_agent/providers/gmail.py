@@ -13,6 +13,8 @@ GMAIL_TOOLS = [
     "GMAIL_SEND_EMAIL",
 ]
 GMAIL_NEEDS_APPROVAL = {"GMAIL_SEND_EMAIL"}
+# Everything that changes the mailbox. Evals record these instead of running them.
+GMAIL_WRITES = {"GMAIL_SEND_EMAIL", "GMAIL_CREATE_EMAIL_DRAFT"}
 
 
 def gmail_tools() -> list[Any]:

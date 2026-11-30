@@ -325,6 +325,12 @@ _FINAL_WORDS = re.compile(
 _FINAL_ENDING = re.compile(r"\b(?:orders?|applications?|reservations?|bookings?|messages?|book|enroll|register|checkout complete)$")
 # Requests that only report page activity or record a cookie choice. Kept short: every word here is a way past the guard.
 _CONSENT_WORDS = re.compile(r"\b(?:cookie|cookies|consent|gdpr|analytics|telemetry|beacon)\b")
+# Services that take card payments. Anything sent to one, short of reading, is part of paying.
+_PAYMENT_HOSTS = re.compile(
+    r"(?:^|\.)(?:stripe\.com|stripe\.network|paypal\.com|braintree-api\.com|braintreegateway\.com|adyen\.com|adyenpayments\.com"
+    r"|checkout\.com|squareup\.com|squarecdn\.com|shop\.app|shopifypay\.com|pay\.google\.com|apple-pay-gateway\.apple\.com"
+    r"|klarna\.com|affirm\.com|afterpay\.com|authorize\.net|worldpay\.com|cybersource\.com)$"
+)
 # A plain link can act too: an emailed "accept the invite" or "unsubscribe" address.
 _FINAL_LINK = re.compile(r"\b(?:accept|decline|rsvp|unsubscribe|delete|deactivate)\b")
 
@@ -360,6 +366,8 @@ def final_request(method: str, url: str, body: str | None = None, navigation: bo
         return "it deletes something"
     if navigation:
         return "it submits a form"
+    if _PAYMENT_HOSTS.search((urlsplit(url).hostname or "").lower()):
+        return "it goes to a payment service"
     said = f"{path} {_tokens(_operation(url, body))}".strip()
     if _CONSENT_WORDS.search(said):
         return None

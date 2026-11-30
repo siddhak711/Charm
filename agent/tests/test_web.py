@@ -151,6 +151,12 @@ class Fetch(unittest.TestCase):
         for url in ["file:///etc/passwd", "ftp://example.com/x", "http://localhost:1/", "http://10.0.0.1/", "http://169.254.169.254/"]:
             self.assertTrue(web.read_page(url).startswith("Error"), url)
 
+    def test_a_link_that_acts_when_opened_is_not_read(self):
+        for path in ["/invite/9/accept", "/unsubscribe"]:
+            said = web.read_page(self.base + path)
+            self.assertTrue(said.startswith("Error") and "browser_confirm_action" in said, said)
+        self.assertEqual(_Site.seen, [])
+
     def test_a_redirect_to_this_machine_is_not_followed(self):
         said = web.read_page(self.base + "/to-private")
         self.assertTrue(said.startswith("Error"), said)

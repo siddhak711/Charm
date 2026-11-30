@@ -65,6 +65,8 @@ class FinalRequests(unittest.TestCase):
             ("POST", "https://food.test/graphql?operation=submitOrder", None, False),
             ("PUT", "https://shop.test/api/purchase", None, False),
             ("DELETE", "https://shop.test/api/cart/items/3", None, False),
+            ("POST", "https://api.stripe.com/v1/tokens", None, False),  # Anything sent to a payment service.
+            ("POST", "https://www.paypal.com/xoxo/opaque", None, False),
             ("POST", "https://form.test/thanks", "name=a", True),  # Any posted form.
             ("GET", "https://cal.test/invite/abc/accept", None, True),  # A link that acts when opened.
             ("GET", "https://news.test/unsubscribe?u=1", None, True),
@@ -86,6 +88,8 @@ class FinalRequests(unittest.TestCase):
             ("POST", "https://site.test/api/consent/accept-cookies", None, False),
             ("POST", "https://site.test/analytics/send", None, False),
             ("POST", "https://jobs.test/upload/resume", None, False),
+            ("GET", "https://js.stripe.com/v3/", None, False),  # Loading a payment form is not paying.
+            ("POST", "https://notstripe.com.evil.test/x", None, False),
         ]:
             self.assertIsNone(_page.final_request(method, url, body, navigation), f"{method} {url}")
 

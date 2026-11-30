@@ -16,6 +16,7 @@ from langchain.tools import tool
 
 from ..repo import settings
 from ._net import LOCAL, proxied, public_ip, refuse_url
+from ._page import final_request
 from .documents import pdf_text
 
 FETCH_CHARS = 8000  # Most text one call returns. About 2,000 tokens.
@@ -180,10 +181,16 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
     """A public page can redirect to this machine. Every hop is checked like the first."""
 
     def redirect_request(self, request: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
-        refused = refuse_url(newurl)
+        refused = refuse_url(newurl) or _acts(newurl)
         if refused:
             raise urllib.error.URLError(f"it redirects to {newurl[:200]}, and {refused}")
         return super().redirect_request(request, fp, code, msg, headers, newurl)
+
+
+def _acts(url: str) -> str | None:
+    """Some links do something just by being opened: accept an invite, unsubscribe. Reading must not do that."""
+    why = final_request("GET", url, None, True)
+    return f"{why}, which needs the user's approval. Use browser_confirm_action with this url" if why else None
 
 
 def _opener() -> urllib.request.OpenerDirector:
@@ -206,7 +213,7 @@ def _decode(raw: bytes, declared: str | None) -> str:
 
 def _download(url: str) -> tuple[str, str]:
     """The page's final address and its readable text. Raises on any failure."""
-    refused = refuse_url(url)
+    refused = refuse_url(url) or _acts(url)
     if refused:
         raise ValueError(refused)
     request = urllib.request.Request(url, headers={"User-Agent": _AGENT, "Accept": "text/html,text/plain,application/pdf;q=0.9,*/*;q=0.5"})

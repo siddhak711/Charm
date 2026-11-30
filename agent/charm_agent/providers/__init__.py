@@ -27,6 +27,7 @@ from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_co
 from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
 from .granola import granola_available, granola_connect_url, granola_connected, granola_tools
 from .linkedin import LINKEDIN_NEEDS_APPROVAL, linkedin_available, linkedin_sign_in, linkedin_signed_in, open_linkedin
+from .web import web_tools
 
 # Every tool that changes something in one of the user's accounts, or on a website.
 WRITE_TOOLS = GMAIL_WRITES | DRIVE_WRITES | CALENDAR_WRITES | LINKEDIN_NEEDS_APPROVAL | BROWSER_WRITES
@@ -103,4 +104,5 @@ __all__ = [
     "linkedin_signed_in",
     "open_linkedin",
     "settings",
+    "web_tools",
 ]

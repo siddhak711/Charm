@@ -49,6 +49,7 @@ from ..providers import (
     linkedin_signed_in,
     open_linkedin,
     settings,
+    web_tools,
 )
 from .tools import NEEDS_APPROVAL, TOOLS
 
@@ -82,21 +83,27 @@ GRANOLA_PROMPT = (
     " You also have Granola tools for the user's meeting and class notes: list, search, and read notes and"
     " transcripts. If a Granola tool reports no connected account, tell the user to click Connect Granola."
 )
+WEB_PROMPT = (
+    " To read a web page whose address you know, use fetch_url: it returns the page's text and links, costs"
+    " little, and needs no approval."
+)
 BROWSER_PROMPT = (
     " You also have a browser for live websites: open a page, read it, click, type, choose from a dropdown, attach a"
     " file from the files folder, go back, wait, and take a screenshot. A page comes back as text, and each control"
-    " has a number in square brackets, which is what the browser tools take. Reading, filling in forms and adding"
-    " to a cart need no approval. A control marked FINAL completes something for real (pay, place an order, submit,"
-    " send, delete, accept), and browser_click refuses it. For that, call browser_confirm_action directly with the"
-    " control's number, its exact label and a plain description of what will happen. It pauses for the user's"
-    " approval automatically, so do not ask first. Never enter a password or payment details the user has not"
-    " given you. If a site wants a sign-in, tell the user to click Open browser and sign in there."
+    " has a number in square brackets, which is what the browser tools take. The browser costs far more than"
+    " fetch_url: use it only to act on a page, or for a page that needs a sign-in or JavaScript. Reading, filling"
+    " in forms and adding to a cart need no approval. A control marked FINAL completes something for real (pay,"
+    " place an order, submit, send, delete, accept), and browser_click refuses it. For that, call"
+    " browser_confirm_action directly with the control's number, its exact label and a plain description of what"
+    " will happen. It pauses for the user's approval automatically, so do not ask first. Never enter a password or"
+    " payment details the user has not given you. If a site wants a sign-in, tell the user to click Open browser"
+    " and sign in there."
 )
 
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
-    prompt = settings.system_prompt
+    prompt = settings.system_prompt + WEB_PROMPT
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
@@ -116,7 +123,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         prompt += BROWSER_PROMPT
     return create_deep_agent(
         model=build_model(),
-        tools=[*TOOLS, WEB_SEARCH, *extra_tools],
+        tools=[*TOOLS, *web_tools(), WEB_SEARCH, *extra_tools],
         system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
         backend=FilesystemBackend(root_dir=files_dir(), virtual_mode=True),

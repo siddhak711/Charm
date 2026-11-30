@@ -16,6 +16,10 @@ That starts both the web app and the agent server. Needs [uv](https://docs.astra
 
 `agent/` is a Python agent built on LangChain [deepagents](https://docs.langchain.com/oss/python/deepagents/overview). It searches the web, and reads and writes files only inside one folder (`~/Charm Files` by default). Actions listed in `NEEDS_APPROVAL` in `agent/charm_agent/service/tools.py`, and file deletion, wait for an Approve click. Gmail works through Composio once `COMPOSIO_API_KEY` is set and you use the Connect Gmail button. Google Drive (with Docs) and Google Calendar load the same way; the web app has no Connect buttons for them yet (`POST /connections/drive` and `/connections/calendar` return the sign-in link). LinkedIn works through the Connect LinkedIn button, which opens a browser window on this machine for you to sign in. It uses automated access that LinkedIn's rules prohibit, so it can get your account restricted, and it works for one local user only. Conversations are kept in memory and reset when the server restarts.
 
+### Reading a web page
+
+`fetch_url` reads one public page by its address and returns its main text with links, capped at about 2,000 tokens a call and continued with `offset`. It runs no JavaScript and signs in nowhere, so it costs a fraction of the browser; the agent is told to prefer it whenever it only needs to read. Like the browser, it reaches public `http` and `https` addresses only.
+
 ### Browser
 
 The agent has its own browser for live websites: it opens pages, reads them as text, clicks, types, picks from dropdowns, attaches files from the files folder and takes screenshots. Install the browser once:

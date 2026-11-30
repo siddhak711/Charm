@@ -14,7 +14,7 @@ That starts both the web app and the agent server. Needs [uv](https://docs.astra
 
 ## The agent
 
-`agent/` is a Python agent built on LangChain [deepagents](https://docs.langchain.com/oss/python/deepagents/overview). It gets a virtual file system (in memory, never the real disk), subagents, and the custom tools in `agent/charm_agent/service/tools.py`. Conversations are kept in memory and reset when the server restarts.
+`agent/` is a Python agent built on LangChain [deepagents](https://docs.langchain.com/oss/python/deepagents/overview). It searches the web, and reads and writes files only inside one folder (`~/Charm Files` by default). Actions listed in `NEEDS_APPROVAL` in `agent/charm_agent/service/tools.py`, and file deletion, wait for an Approve click. Gmail works through Composio once `COMPOSIO_API_KEY` is set and you use the Connect Gmail button. Conversations are kept in memory and reset when the server restarts.
 
 ## Connect Claude
 

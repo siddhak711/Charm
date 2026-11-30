@@ -43,3 +43,7 @@ export interface Config {
   threadKey: string;
   agentUrl: string;
 }
+
+export interface Connections {
+  gmail: { available: boolean; connected: boolean };
+}

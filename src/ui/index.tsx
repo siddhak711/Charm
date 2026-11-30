@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { providerLabel, useChat } from "../runtime";
+import { providerLabel, useChat, useConnections } from "../runtime";
 import type { Decision, Message, ToolCall } from "../runtime";
 import "./styles.css";
 
@@ -90,6 +90,7 @@ function Bubble({ message, onDecide }: { message: Message; onDecide: (toolId: st
 
 export function App() {
   const chat = useChat();
+  const connections = useConnections();
   const [draft, setDraft] = useState("");
   const end = useRef<HTMLDivElement>(null);
 
@@ -117,10 +118,19 @@ export function App() {
         <h1>
           Charm <span className="label">{providerLabel()}</span>
         </h1>
-        <button type="button" className="ghost" onClick={chat.reset} disabled={chat.messages.length === 0}>
-          Clear
-        </button>
+        <div className="bar-actions">
+          {connections.gmail === "disconnected" && (
+            <button type="button" className="ghost" onClick={connections.connectGmail}>
+              Connect Gmail
+            </button>
+          )}
+          {connections.gmail === "connected" && <span className="note">Gmail connected</span>}
+          <button type="button" className="ghost" onClick={chat.reset} disabled={chat.messages.length === 0}>
+            Clear
+          </button>
+        </div>
       </header>
+      {connections.error && <p className="note error-note">{connections.error}</p>}
 
       <ul className="list">
         {chat.messages.length === 0 && <li className="empty">Send a message to start.</li>}

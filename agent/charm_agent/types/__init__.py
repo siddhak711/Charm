@@ -1,6 +1,7 @@
 """Layer 1: types. Data shapes only. No logic."""
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field
@@ -29,21 +30,47 @@ class ToolResultEvent(TypedDict):
     output: str
 
 
+class ApprovalEvent(TypedDict):
+    type: Literal["approval"]
+    id: str
+    name: str
+    input: str
+
+
 class ErrorEvent(TypedDict):
     type: Literal["error"]
     message: str
 
 
-Event = TextEvent | ToolEvent | ToolResultEvent | ErrorEvent
+Event = TextEvent | ToolEvent | ToolResultEvent | ApprovalEvent | ErrorEvent
+
+Decision = Literal["approve", "reject"]
+
+
+class ResumeRequest(BaseModel):
+    thread_id: str = Field(min_length=1, max_length=200)
+    decisions: list[Decision] = Field(min_length=1)
 
 
 @dataclass(frozen=True)
 class Settings:
     model: str
     system_prompt: str
+    files_dir: Path
     host: str
     port: int
     has_api_key: bool
 
 
-__all__ = ["ChatRequest", "ErrorEvent", "Event", "Settings", "TextEvent", "ToolEvent", "ToolResultEvent"]
+__all__ = [
+    "ApprovalEvent",
+    "ChatRequest",
+    "Decision",
+    "ErrorEvent",
+    "Event",
+    "ResumeRequest",
+    "Settings",
+    "TextEvent",
+    "ToolEvent",
+    "ToolResultEvent",
+]

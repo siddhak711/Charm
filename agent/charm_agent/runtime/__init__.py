@@ -6,7 +6,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
-from ..service import ChatRequest, ErrorEvent, Event, Settings, build_agent, settings
+from ..service import ChatRequest, Event, ResumeRequest, Settings, build_agent, resume_input, settings
 
 _agent = None
 
@@ -35,33 +35,76 @@ def _messages(update: Any) -> list[Any]:
     return messages if isinstance(messages, list) else [messages]
 
 
-async def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
-    """Stream one turn: text as it is written, each tool call, each tool result."""
-    config = {"configurable": {"thread_id": request.thread_id}}
-    payload = {"messages": [{"role": "user", "content": request.message}]}
+def _search_events(chunk: AIMessageChunk, seen: set[str]) -> list[Event]:
+    """Web search runs on the model provider's side, so it arrives as content blocks, not tool messages."""
+    if not isinstance(chunk.content, list):
+        return []
+    events: list[Event] = []
+    for block in chunk.content:
+        if not isinstance(block, dict):
+            continue
+        kind, call_id = block.get("type"), block.get("id") or block.get("tool_use_id") or ""
+        if kind == "server_tool_use" and block.get("name") == "web_search" and call_id not in seen:
+            seen.add(call_id)
+            events.append({"type": "tool", "id": call_id, "name": "web_search", "input": _as_text(block.get("input"))})
+        elif kind == "web_search_tool_result" and call_id in seen:
+            results = block.get("content")
+            sources = [f"{r.get('title')}\n{r.get('url')}" for r in results if isinstance(r, dict)] if isinstance(results, list) else []
+            events.append({"type": "tool_result", "id": call_id, "output": "\n\n".join(sources) or "no results"})
+    return events
+
+
+async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
+    config = {"configurable": {"thread_id": thread_id}}
+    searches: set[str] = set()
+    calls: list[tuple[str, str]] = []  # (id, name) of every tool call this turn, for matching approvals
     try:
-        async for mode, data in _get_agent().astream(payload, config=config, stream_mode=["messages", "updates"]):
+        async for mode, data in _get_agent().astream(graph_input, config=config, stream_mode=["messages", "updates"]):
             if mode == "messages":
                 chunk, meta = data
-                # Only the main agent's own words. Subagent text stays inside its tool result.
-                if isinstance(chunk, AIMessageChunk) and not meta.get("lc_agent_name") and chunk.text:
+                # Only the main agent's own output. Subagent output stays inside its tool result.
+                if not isinstance(chunk, AIMessageChunk) or meta.get("lc_agent_name"):
+                    continue
+                for event in _search_events(chunk, searches):
+                    yield event
+                if chunk.text:
                     yield {"type": "text", "text": str(chunk.text)}
-            elif mode == "updates":
-                for update in data.values():
-                    for message in _messages(update):
-                        if isinstance(message, AIMessage):
-                            for call in message.tool_calls:
-                                yield {
-                                    "type": "tool",
-                                    "id": call["id"] or "",
-                                    "name": call["name"],
-                                    "input": _as_text(call["args"]),
-                                }
-                        elif isinstance(message, ToolMessage):
-                            yield {"type": "tool_result", "id": message.tool_call_id, "output": _as_text(message.content)}
+                continue
+
+            for node, update in data.items():
+                if node == "__interrupt__":
+                    for interrupt in update:
+                        for request in interrupt.value.get("action_requests", []):
+                            match = next((c for c in calls if c[1] == request["name"]), None)
+                            if match:
+                                calls.remove(match)
+                            yield {
+                                "type": "approval",
+                                "id": match[0] if match else f"approval-{interrupt.id}",
+                                "name": request["name"],
+                                "input": _as_text(request.get("args")),
+                            }
+                    continue
+                for message in _messages(update):
+                    if isinstance(message, AIMessage):
+                        for call in message.tool_calls:
+                            call_id = call["id"] or ""
+                            calls.append((call_id, call["name"]))
+                            yield {"type": "tool", "id": call_id, "name": call["name"], "input": _as_text(call["args"])}
+                    elif isinstance(message, ToolMessage):
+                        yield {"type": "tool_result", "id": message.tool_call_id, "output": _as_text(message.content)}
     except Exception as error:  # Boundary: report every failure to the client as an event.
-        failure: ErrorEvent = {"type": "error", "message": f"{type(error).__name__}: {error}"}
-        yield failure
+        yield {"type": "error", "message": f"{type(error).__name__}: {error}"}
 
 
-__all__ = ["ChatRequest", "Event", "Settings", "run_turn", "settings"]
+def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
+    """Stream one turn: text as it is written, each tool call and result, and any approval requests."""
+    return _stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id)
+
+
+def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
+    """Continue a turn that paused for approval."""
+    return _stream(resume_input(request.decisions), request.thread_id)
+
+
+__all__ = ["ChatRequest", "Event", "ResumeRequest", "Settings", "resume_turn", "run_turn", "settings"]

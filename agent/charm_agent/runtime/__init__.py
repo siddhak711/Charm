@@ -1,5 +1,6 @@
 """Layer 6: runtime. Runs one live turn and turns it into a stream of events. Imports: service."""
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -18,6 +19,9 @@ from ..service import (
     gmail_connect_url,
     gmail_connected,
     gmail_tools,
+    linkedin_available,
+    linkedin_sign_in,
+    linkedin_signed_in,
     open_linkedin,
     resume_input,
     settings,
@@ -27,46 +31,85 @@ _log = logging.getLogger("uvicorn.error")
 
 _agent = None
 _stack: AsyncExitStack | None = None
-_linkedin_ready = False
+_gmail: list[Any] = []
+_linkedin: list[Any] = []
+_linkedin_state = "disconnected"  # disconnected | connecting | connected
+_linkedin_error: str | None = None
 
 
 def linkedin_ready() -> bool:
-    return _linkedin_ready
+    return bool(_linkedin)
+
+
+async def _open_linkedin_tools() -> None:
+    """Replace the LinkedIn session with a fresh one and rebuild the agent around its tools."""
+    global _agent, _stack, _linkedin
+    stack = AsyncExitStack()
+    try:
+        tools = await open_linkedin(stack)
+    except BaseException:
+        await stack.aclose()
+        raise
+    previous, _stack, _linkedin = _stack, stack, tools
+    # In-flight turns finish on the old agent. The checkpointer is shared, so conversations carry over.
+    _agent = build_agent([*_gmail, *_linkedin])
+    if previous:
+        await previous.aclose()
 
 
 async def startup() -> None:
-    """Build the agent once. With LinkedIn on, its server session stays open until shutdown()."""
-    global _agent, _stack, _linkedin_ready
-    stack = AsyncExitStack()
-    tools: list[Any] = []
-    if settings.linkedin:
+    """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown()."""
+    global _agent, _gmail, _linkedin_state
+    if linkedin_available() and await asyncio.to_thread(linkedin_signed_in):
         try:
-            tools = await open_linkedin(stack)
-            _linkedin_ready = True
+            await _open_linkedin_tools()
+            _linkedin_state = "connected"
         except Exception as error:  # Boundary: a broken LinkedIn server must not stop the agent.
-            await stack.aclose()
-            stack = AsyncExitStack()
             _log.error("LinkedIn tools unavailable, starting without them: %s: %s", type(error).__name__, error)
     if gmail_available():
         try:
-            tools += gmail_tools()
+            _gmail = gmail_tools()
         except Exception as error:  # Boundary: a Composio outage must not stop the agent.
             _log.error("Gmail tools unavailable, starting without them: %s: %s", type(error).__name__, error)
-    _stack = stack
-    _agent = build_agent(tools)
+    _agent = build_agent([*_gmail, *_linkedin])
 
 
-def connections() -> dict[str, dict[str, bool]]:
+async def connect_linkedin() -> None:
+    """Sign in through the server's browser window, then add the LinkedIn tools to the running agent."""
+    global _linkedin_state, _linkedin_error
+    if _linkedin_state == "connecting":
+        return
+    _linkedin_state, _linkedin_error = "connecting", None
+    try:
+        await linkedin_sign_in()
+        await _open_linkedin_tools()
+    except Exception as error:  # Boundary: report any failure to the page instead of crashing the task.
+        _linkedin_state, _linkedin_error = "disconnected", str(error) or type(error).__name__
+        _log.error("LinkedIn connect failed: %s: %s", type(error).__name__, error)
+    else:
+        _linkedin_state = "connected"
+
+
+def connections() -> dict[str, dict[str, Any]]:
     """Which outside accounts can be linked, and which already are."""
     available = gmail_available()
-    return {"gmail": {"available": available, "connected": available and gmail_connected()}}
+    return {
+        "gmail": {"available": available, "connected": available and gmail_connected()},
+        "linkedin": {
+            "available": linkedin_available(),
+            "connected": _linkedin_state == "connected",
+            "connecting": _linkedin_state == "connecting",
+            "error": _linkedin_error,
+        },
+    }
 
 
 async def shutdown() -> None:
-    global _agent, _stack, _linkedin_ready
+    global _agent, _stack, _gmail, _linkedin, _linkedin_state, _linkedin_error
     if _stack:
         await _stack.aclose()
-    _agent, _stack, _linkedin_ready = None, None, False
+    _agent, _stack, _gmail, _linkedin = None, None, [], []
+    _linkedin_state, _linkedin_error = "disconnected", None
 
 
 def _as_text(value: Any) -> str:
@@ -171,6 +214,7 @@ __all__ = [
     "Event",
     "ResumeRequest",
     "Settings",
+    "connect_linkedin",
     "connections",
     "gmail_connect_url",
     "linkedin_ready",

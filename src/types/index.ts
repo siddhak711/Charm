@@ -46,4 +46,5 @@ export interface Config {
 
 export interface Connections {
   gmail: { available: boolean; connected: boolean };
+  linkedin: { available: boolean; connected: boolean; connecting: boolean; error: string | null };
 }

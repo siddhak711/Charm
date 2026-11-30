@@ -23,6 +23,9 @@ from ..providers import (
     gmail_connect_url,
     gmail_connected,
     gmail_tools,
+    linkedin_available,
+    linkedin_sign_in,
+    linkedin_signed_in,
     open_linkedin,
     settings,
 )
@@ -44,7 +47,7 @@ GMAIL_PROMPT = (
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
     prompt = settings.system_prompt
-    if settings.linkedin:
+    if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
     if gmail_available():
@@ -84,6 +87,9 @@ __all__ = [
     "gmail_connect_url",
     "gmail_connected",
     "gmail_tools",
+    "linkedin_available",
+    "linkedin_sign_in",
+    "linkedin_signed_in",
     "open_linkedin",
     "resume_input",
     "settings",

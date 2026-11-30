@@ -1,5 +1,6 @@
 """Layer 7: interface. The HTTP entry point the web app talks to. Imports: runtime."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -11,6 +12,7 @@ from ..runtime import (
     ChatRequest,
     Event,
     ResumeRequest,
+    connect_linkedin,
     connections,
     gmail_connect_url,
     linkedin_ready,
@@ -61,7 +63,7 @@ async def resume(request: ResumeRequest) -> StreamingResponse:
 
 
 @app.get("/connections")
-def get_connections() -> dict[str, dict[str, bool]]:
+def get_connections() -> dict[str, dict[str, object]]:
     try:
         return connections()
     except Exception as error:  # Boundary: Composio is an outside service.
@@ -76,6 +78,19 @@ def connect_gmail() -> dict[str, str]:
         return {"url": gmail_connect_url()}
     except Exception as error:  # Boundary: Composio is an outside service.
         raise HTTPException(status_code=502, detail=f"Could not start the Gmail sign-in: {error}") from error
+
+
+_tasks: set[asyncio.Task[None]] = set()
+
+
+@app.post("/connections/linkedin")
+async def start_linkedin() -> dict[str, str]:
+    if not connections()["linkedin"]["available"]:
+        raise HTTPException(status_code=400, detail="LinkedIn needs uv installed (the uvx command was not found)")
+    task = asyncio.get_running_loop().create_task(connect_linkedin())
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return {"status": "connecting"}
 
 
 def main() -> None:

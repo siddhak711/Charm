@@ -60,7 +60,6 @@ class Settings:
     host: str
     port: int
     has_api_key: bool
-    linkedin: bool
     user_id: str
     composio_api_key: str = field(default="", repr=False)
 

@@ -1,7 +1,7 @@
 // Layer 5: service. The rules of one conversation turn. Imports: providers.
 import { clearMessages, getProvider, loadMessages, saveMessages } from "../providers";
 
-export { connectionsEnabled, fetchConnections, gmailConnectUrl, providerLabel } from "../providers";
+export { connectionsEnabled, connectLinkedin, fetchConnections, gmailConnectUrl, providerLabel } from "../providers";
 import type { Chunk, Decision, Message, ToolCall } from "../providers";
 
 export type { Connections, Decision, Message, Role, ToolCall } from "../providers";

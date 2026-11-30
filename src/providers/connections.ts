@@ -16,6 +16,18 @@ export async function fetchConnections(): Promise<Connections | null> {
   }
 }
 
+export async function connectLinkedin(): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`${config.agentUrl}/connections/linkedin`, { method: "POST" });
+  } catch {
+    throw new Error("Agent server is not running. Start everything with: npm run dev");
+  }
+  if (response.ok) return;
+  const body = (await response.json().catch(() => null)) as { detail?: string } | null;
+  throw new Error(body?.detail ?? `Agent server error ${response.status}`);
+}
+
 export async function gmailConnectUrl(): Promise<string> {
   let response: Response;
   try {

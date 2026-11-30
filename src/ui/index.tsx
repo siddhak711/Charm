@@ -125,6 +125,15 @@ export function App() {
             </button>
           )}
           {connections.gmail === "connected" && <span className="note">Gmail connected</span>}
+          {connections.linkedin === "disconnected" && (
+            <button type="button" className="ghost" onClick={connections.connectLinkedin}>
+              Connect LinkedIn
+            </button>
+          )}
+          {connections.linkedin === "connecting" && (
+            <span className="note">Signing in to LinkedIn: finish in the browser window that opened</span>
+          )}
+          {connections.linkedin === "connected" && <span className="note">LinkedIn connected</span>}
           <button type="button" className="ghost" onClick={chat.reset} disabled={chat.messages.length === 0}>
             Clear
           </button>

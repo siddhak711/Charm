@@ -1,11 +1,15 @@
 """Layer 5: service. What the agent is: its model, tools, files, and rules. Imports: providers."""
 
+from typing import Any
+
 from deepagents import create_deep_agent
 from deepagents.backends import FilesystemBackend
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 from ..providers import (
+    GMAIL_NEEDS_APPROVAL,
+    LINKEDIN_NEEDS_APPROVAL,
     WEB_SEARCH,
     ChatRequest,
     Decision,
@@ -15,6 +19,14 @@ from ..providers import (
     build_model,
     checkpointer,
     files_dir,
+    gmail_available,
+    gmail_connect_url,
+    gmail_connected,
+    gmail_tools,
+    linkedin_available,
+    linkedin_sign_in,
+    linkedin_signed_in,
+    open_linkedin,
     settings,
 )
 from .tools import NEEDS_APPROVAL, TOOLS
@@ -24,14 +36,30 @@ REJECTED = "The user rejected this action. Do not retry it unless asked."
 BUILT_IN_NEEDS_APPROVAL = {"delete"}
 
 
-def build_agent() -> CompiledStateGraph:
+LINKEDIN_PROMPT = " You also have LinkedIn tools."
+GMAIL_PROMPT = (
+    " You also have Gmail tools: search, read, draft, and send. Sending pauses for the user's approval"
+    " automatically, so call the send tool directly rather than asking first. If a Gmail tool reports"
+    " no connected account, tell the user to click Connect Gmail."
+)
+
+
+def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
+    approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
+    prompt = settings.system_prompt
+    if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
+        approval |= LINKEDIN_NEEDS_APPROVAL
+        prompt += LINKEDIN_PROMPT
+    if gmail_available():
+        approval |= GMAIL_NEEDS_APPROVAL
+        prompt += GMAIL_PROMPT
     return create_deep_agent(
         model=build_model(),
-        tools=[*TOOLS, WEB_SEARCH],
-        system_prompt=settings.system_prompt,
+        tools=[*TOOLS, WEB_SEARCH, *extra_tools],
+        system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
         backend=FilesystemBackend(root_dir=files_dir(), virtual_mode=True),
-        interrupt_on={name: True for name in NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL},
+        interrupt_on={name: True for name in approval},
         checkpointer=checkpointer,
     )
 
@@ -55,6 +83,14 @@ __all__ = [
     "ResumeRequest",
     "Settings",
     "build_agent",
+    "gmail_available",
+    "gmail_connect_url",
+    "gmail_connected",
+    "gmail_tools",
+    "linkedin_available",
+    "linkedin_sign_in",
+    "linkedin_signed_in",
+    "open_linkedin",
     "resume_input",
     "settings",
 ]

@@ -1,6 +1,6 @@
 """Layer 1: types. Data shapes only. No logic."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -60,6 +60,8 @@ class Settings:
     host: str
     port: int
     has_api_key: bool
+    user_id: str
+    composio_api_key: str = field(default="", repr=False)
 
 
 __all__ = [

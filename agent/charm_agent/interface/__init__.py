@@ -6,9 +6,20 @@ from collections.abc import AsyncIterator
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 
-from ..runtime import ChatRequest, run_turn, settings
+from ..runtime import ChatRequest, Event, ResumeRequest, resume_turn, run_turn, settings
 
 app = FastAPI(title="Charm agent")
+
+
+def _respond(events: AsyncIterator[Event]) -> StreamingResponse:
+    async def lines() -> AsyncIterator[str]:
+        if not settings.has_api_key:
+            yield json.dumps({"type": "error", "message": "ANTHROPIC_API_KEY is not set in .env.local"}) + "\n"
+            return
+        async for event in events:
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"cache-control": "no-store"})
 
 
 @app.get("/health")
@@ -18,14 +29,12 @@ def health() -> dict[str, object]:
 
 @app.post("/chat")
 async def chat(request: ChatRequest) -> StreamingResponse:
-    async def lines() -> AsyncIterator[str]:
-        if not settings.has_api_key:
-            yield json.dumps({"type": "error", "message": "ANTHROPIC_API_KEY is not set in .env.local"}) + "\n"
-            return
-        async for event in run_turn(request):
-            yield json.dumps(event, ensure_ascii=False) + "\n"
+    return _respond(run_turn(request))
 
-    return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"cache-control": "no-store"})
+
+@app.post("/resume")
+async def resume(request: ResumeRequest) -> StreamingResponse:
+    return _respond(resume_turn(request))
 
 
 def main() -> None:

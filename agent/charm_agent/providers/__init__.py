@@ -1,19 +1,16 @@
-"""Layer 4: providers. The outside world: the model backend. Imports: repo."""
+"""Layer 4: providers. The outside world: the model backend and hosted tools. Imports: repo."""
+
+from typing import Any
 
 from langchain.chat_models import init_chat_model
 from langchain.chat_models.base import BaseChatModel
 
-from ..repo import (
-    ChatRequest,
-    ErrorEvent,
-    Event,
-    Settings,
-    TextEvent,
-    ToolEvent,
-    ToolResultEvent,
-    checkpointer,
-    settings,
-)
+from ..repo import ChatRequest, Decision, Event, ResumeRequest, Settings, checkpointer, files_dir, settings
+
+# Runs on Anthropic's servers. No extra key. The basic variant on purpose: the
+# 20260209 variant brings hosted code execution with it, which lets the agent
+# run arbitrary commands in Anthropic's sandbox.
+WEB_SEARCH: dict[str, Any] = {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
 
 
 def build_model() -> BaseChatModel:
@@ -21,14 +18,14 @@ def build_model() -> BaseChatModel:
 
 
 __all__ = [
+    "WEB_SEARCH",
     "ChatRequest",
-    "ErrorEvent",
+    "Decision",
     "Event",
+    "ResumeRequest",
     "Settings",
-    "TextEvent",
-    "ToolEvent",
-    "ToolResultEvent",
     "build_model",
     "checkpointer",
+    "files_dir",
     "settings",
 ]

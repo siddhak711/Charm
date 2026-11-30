@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from ..types import ChatRequest, ErrorEvent, Event, Settings, TextEvent, ToolEvent, ToolResultEvent
+from ..types import ChatRequest, Decision, Event, ResumeRequest, Settings
 
 # The key lives in the repo-root .env.local, shared with the web app.
 _ROOT = Path(__file__).resolve().parents[3]
@@ -13,25 +13,18 @@ load_dotenv(_ROOT / ".env.local")
 load_dotenv(_ROOT / ".env")
 
 DEFAULT_PROMPT = (
-    "You are Charm, a general-purpose agent used to test an agent interface. "
-    "Use your tools when they help. Keep replies short unless asked for detail."
+    "You are Charm, a personal assistant. You can search the web and read, write, "
+    "and search files in the user's Charm folder. Use your tools when they help. "
+    "Keep replies short unless asked for detail."
 )
 
 settings = Settings(
-    model=os.environ.get("CHARM_AGENT_MODEL", "anthropic:claude-opus-5-5"),
+    model=os.environ.get("CHARM_AGENT_MODEL", "anthropic:claude-sonnet-5-5"),
     system_prompt=os.environ.get("CHARM_AGENT_SYSTEM_PROMPT", DEFAULT_PROMPT),
+    files_dir=Path(os.environ.get("CHARM_AGENT_FILES_DIR", "~/Charm Files")).expanduser(),
     host=os.environ.get("CHARM_AGENT_HOST", "127.0.0.1"),
     port=int(os.environ.get("CHARM_AGENT_PORT", "8123")),
     has_api_key=bool(os.environ.get("ANTHROPIC_API_KEY")),
 )
 
-__all__ = [
-    "ChatRequest",
-    "ErrorEvent",
-    "Event",
-    "Settings",
-    "TextEvent",
-    "ToolEvent",
-    "ToolResultEvent",
-    "settings",
-]
+__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "Settings", "settings"]

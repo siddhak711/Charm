@@ -4,6 +4,7 @@ import type { FormEvent, KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { providerLabel, useChat, useConnections } from "../runtime";
 import type { Decision, Message, ToolCall } from "../runtime";
+import { Markdown } from "./markdown";
 import "./styles.css";
 
 const enter = {
@@ -78,10 +79,14 @@ function Bubble({ message, onDecide }: { message: Message; onDecide: (toolId: st
           </span>
         )}
         {message.text && (
-          <p className="text">
-            {message.text}
-            {message.pending && <span className="caret" />}
-          </p>
+          message.role === "assistant" ? (
+            <div className={message.pending ? "md pending" : "md"}>
+              <Markdown text={message.text} />
+              {message.pending && <span className="caret" />}
+            </div>
+          ) : (
+            <p className="text">{message.text}</p>
+          )
         )}
       </div>
     </motion.li>

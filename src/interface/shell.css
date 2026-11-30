@@ -1,0 +1,11 @@
+.shell { display: flex; flex-direction: column; height: 100dvh; }
+.tabs { display: flex; gap: 4px; align-items: center; padding: 6px 16px 0; border-bottom: 1px solid var(--line); background: var(--bg); }
+.tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 8px 10px; font-size: 14px; }
+.tab:hover { color: var(--text); }
+.tab.selected { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.tab.refresh { margin-left: auto; font-size: 13px; }
+.panel { flex: 1; min-height: 0; }
+.panel[hidden] { display: none; }
+/* The chat was written to fill the window. Inside the frame it fills its panel. */
+.shell .app { height: 100%; }
+.dashboard { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }

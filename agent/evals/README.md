@@ -93,7 +93,7 @@ A trial that hits an API error or an undecided judge is an error, not a fail: it
 npm run eval -- dashboard
 ```
 
-Writes `agent/evals/runs/dashboard.html`, one page for every saved run, and every `run` rebuilds it. Open it in a browser. It shows the share of trials that passed every gate with two 95% intervals (one resampling whole tasks, one from trial counts; trust the first when they differ), tasks that passed all their trials, points, cost split by agent, judge and web search, time and tokens; the trend across runs of the same suite; each section; each task with one mark per trial, its checks, failure reasons and transcripts; the gates that fail most; the tools the agent called; ask and should-not-ask pairs; and a task-by-task comparison of any two runs.
+Writes `agent/evals/runs/dashboard.html`, one page for every saved run, and every `run` rebuilds it. Open it in a browser. The same page is the Evals tab of the web app (`npm run dev`, then the Evals tab, or `/#evals`); the tab rebuilds it from the saved runs each time it loads. It shows the share of trials that passed every gate with two 95% intervals (one resampling whole tasks, one from trial counts; trust the first when they differ), tasks that passed all their trials, points, cost split by agent, judge and web search, time and tokens; the trend across runs of the same suite; each section; each task with one mark per trial, its checks, failure reasons and transcripts; the gates that fail most; the tools the agent called; ask and should-not-ask pairs; and a task-by-task comparison of any two runs.
 
 Suites that hold private material live outside the repo: set `CHARM_EVAL_SUITES_DIR` in `.env.local`, or pass the path of a `.jsonl` file to `run`.
 

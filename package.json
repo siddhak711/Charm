@@ -8,10 +8,12 @@
     "build": "tsc --noEmit && vite build",
     "layers": "node scripts/check-layers.mjs && python3 scripts/check_layers.py",
     "claim": "node scripts/claim.mjs",
-    "check": "npm run layers && npm run build",
+    "check": "npm run layers && npm run test:evals && npm run build",
     "preview": "vite preview",
     "dev:web": "vite",
-    "agent": "uv run --directory agent python -m charm_agent"
+    "agent": "uv run --directory agent python -m charm_agent",
+    "eval": "uv run --directory agent python -m charm_evals",
+    "test:evals": "cd agent && python3 -m unittest discover -s tests -t ."
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

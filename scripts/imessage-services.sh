@@ -73,7 +73,7 @@ case "${1:-}" in
     ;;
   status)
     for name in "${NAMES[@]}"; do
-      state="$(launchctl print "$DOMAIN/com.charm.$name" 2>/dev/null | awk '/^\tstate =/ {print $3}')"
+      state="$(launchctl print "$DOMAIN/com.charm.$name" 2>/dev/null | awk '/^\tstate =/ {print $3}' || true)"
       echo "$name: ${state:-not installed}"
     done
     ;;

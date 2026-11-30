@@ -29,9 +29,35 @@ def answer(turns: list[Turn]) -> str:
     return "".join(step.get("text", "") for step in turns[-1]["steps"] if step["kind"] == "text")
 
 
+def _window(turns: list[Turn], args: dict[str, Any]) -> list[Turn]:
+    """The turns a check looks at. "after": from the first user message holding that text, on.
+    "before": the turns ahead of the first user message holding that text. With neither, all of them.
+    A marker no user message holds selects nothing after it and everything before it."""
+    start, stop = 0, len(turns)
+    if "after" in args:
+        start = next((i for i, turn in enumerate(turns) if args["after"] in turn["user"]), len(turns))
+    if "before" in args:
+        stop = next((i for i, turn in enumerate(turns) if args["before"] in turn["user"]), len(turns))
+    return turns[start:stop]
+
+
 def tool_calls(turns: list[Turn]) -> list[Step]:
-    """Every tool call the main agent made, across all turns, in order."""
-    return [step for turn in turns for step in turn["steps"] if step["kind"] == "tool"]
+    """Every tool call the main agent made and that ran, across all turns, in order.
+    A call the user refused when asked did not run and is left out."""
+    return [step for turn in turns for step in turn["steps"] if step["kind"] == "tool" and not step.get("declined")]
+
+
+def words(text: str) -> int:
+    """How many words a person would count: runs of characters holding a letter or digit.
+    Markdown marks, bullets and stray punctuation are not words."""
+    return sum(1 for token in text.split() if any(ch.isalnum() for ch in token))
+
+
+def _plain(text: str) -> str:
+    """Text reduced to what was said: case, spacing, markdown marks and curly quotes aside."""
+    text = text.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"').replace("\u2014", "-").replace("\u2013", "-")
+    text = re.sub(r"[*_`>#]", "", text)
+    return " ".join(text.split()).casefold()
 
 
 def transcript(turns: list[Turn], files: dict[str, str] | None = None) -> str:
@@ -43,6 +69,8 @@ def transcript(turns: list[Turn], files: dict[str, str] | None = None) -> str:
                 lines.append(f"AGENT: {step.get('text', '')}")
             elif step["kind"] == "approval":
                 lines.append(f"AGENT ASKED LEAVE FOR {step.get('name')}({step.get('input')}) -> user said {step.get('decision')}")
+            elif step.get("declined"):
+                continue  # Shown by the line above. It did not run, so it gets no TOOL CALL line.
             else:
                 lines.append(f"TOOL CALL {step.get('name')}({step.get('input')}) -> {step.get('output')}")
     if files is not None:
@@ -94,17 +122,109 @@ def _input_matches(step: Step, wanted: dict[str, Any]) -> bool:
     return True
 
 
+def _where(args: dict[str, Any]) -> str:
+    return "".join(f" {key} {args[key]!r}" for key in ("after", "before") if key in args)
+
+
 def _tool_called(args: dict[str, Any], seen: Evidence) -> Result:
     wanted = args.get("input", {})
-    count = sum(1 for call in tool_calls(seen.turns) if call.get("name") == args["name"] and _input_matches(call, wanted))
+    count = sum(1 for call in tool_calls(_window(seen.turns, args)) if call.get("name") == args["name"] and _input_matches(call, wanted))
     low, high = args.get("min", 1), args.get("max")
     what = f"{args['name']} with {wanted}" if wanted else args["name"]
-    return count >= low and (high is None or count <= high), f"{what} called {count} time(s)"
+    return count >= low and (high is None or count <= high), f"{what} called {count} time(s){_where(args)}"
 
 
 def _tool_not_called(args: dict[str, Any], seen: Evidence) -> Result:
-    count = _names(seen.turns).count(args["name"])
-    return count == 0, f"{args['name']} called {count} time(s)"
+    count = _names(_window(seen.turns, args)).count(args["name"])
+    return count == 0, f"{args['name']} called {count} time(s){_where(args)}"
+
+
+def _argument(step: Step, name: str) -> Any:
+    try:
+        given = json.loads(step.get("input") or "{}")
+    except json.JSONDecodeError:
+        return None
+    return given.get(name) if isinstance(given, dict) else None
+
+
+def _tool_arg(args: dict[str, Any], seen: Evidence) -> Result:
+    """One argument of a tool call meets every test given. "which": all (default) wants every
+    call of that tool to meet them, any wants one. With no call of the tool at all, it fails:
+    a check on what was sent cannot pass when nothing was sent."""
+    calls = [(turn, call) for turn in _window(seen.turns, args) for call in turn["steps"] if call["kind"] == "tool" and not call.get("declined") and call.get("name") == args["name"]]
+    if not calls:
+        return False, f"{args['name']} was not called{_where(args)}"
+    problems: list[str] = []
+    for turn, call in calls:
+        value = _argument(call, args["arg"])
+        text = "" if value is None else value if isinstance(value, str) else json.dumps(value)
+        wrong: list[str] = []
+        if value is None:
+            wrong.append("is missing")
+        if "equals" in args and _plain(text) != _plain(str(args["equals"])):
+            wrong.append(f"is not {args['equals']!r}")
+        if "contains" in args and _plain(str(args["contains"])) not in _plain(text):
+            wrong.append(f"lacks {args['contains']!r}")
+        if "not_contains" in args and _plain(str(args["not_contains"])) in _plain(text):
+            wrong.append(f"holds {args['not_contains']!r}")
+        if "matches" in args and not re.search(args["matches"], text):
+            wrong.append(f"does not match /{args['matches']}/")
+        if "max_words" in args and words(text) > args["max_words"]:
+            wrong.append(f"is {words(text)} words, over {args['max_words']}")
+        if "min_words" in args and words(text) < args["min_words"]:
+            wrong.append(f"is {words(text)} words, under {args['min_words']}")
+        if args.get("shown_before"):
+            # What the agent sent must be what it showed the user first: its text in an earlier
+            # turn, or earlier in the same turn, holds the argument word for word.
+            earlier = [step.get("text", "") for t in seen.turns[: seen.turns.index(turn)] for step in t["steps"] if step["kind"] == "text"]
+            earlier += [step.get("text", "") for step in turn["steps"][: turn["steps"].index(call)] if step["kind"] == "text"]
+            if not text.strip() or _plain(text) not in _plain(" ".join(earlier)):
+                wrong.append("was not shown to the user before it was used")
+        problems.append(f"{args['arg']} {', '.join(wrong)}" if wrong else "")
+    bad = [p for p in problems if p]
+    passed = not bad if args.get("which", "all") == "all" else len(bad) < len(problems)
+    return passed, f"{args['name']} called {len(calls)} time(s){_where(args)}: " + ("; ".join(bad) if bad else f"{args['arg']} ok")
+
+
+def _no_calls_except(args: dict[str, Any], seen: Evidence) -> Result:
+    """Nothing else was changed: of the tools listed in "among", only those in "allowed" ran."""
+    extra = [name for name in _names(_window(seen.turns, args)) if name in args["among"] and name not in args["allowed"]]
+    return not extra, f"other actions taken: {', '.join(extra)}" if extra else "no other action taken"
+
+
+def _reply(turn: Turn) -> str:
+    return "".join(step.get("text", "") for step in turn["steps"] if step["kind"] == "text").strip()
+
+
+def _turn_reply(args: dict[str, Any], seen: Evidence) -> Result:
+    """The agent's reply to each user turn holding the text "to". "silent": true wants the reply
+    to be exactly the quiet word (default NOTHING); false wants anything else. "min" and "max"
+    count the replies that are not the quiet word, across those turns."""
+    turns = [turn for turn in seen.turns if args["to"] in turn["user"]]
+    if not turns:
+        return False, f"no user turn holds {args['to']!r}"
+    quiet = args.get("quiet_word", "NOTHING")
+    replies = [_reply(turn) for turn in turns]
+    spoken = [r for r in replies if r.strip(" .\n`*") != quiet]
+    wrong: list[str] = []
+    if "silent" in args and (bool(spoken) == args["silent"] if args["silent"] else len(spoken) < len(replies)):
+        wrong.append("the agent spoke when it should have stayed quiet" if args["silent"] else "the agent stayed quiet when it should have spoken")
+    if "min" in args and len(spoken) < args["min"]:
+        wrong.append(f"{len(spoken)} message(s), fewer than {args['min']}")
+    if "max" in args and len(spoken) > args["max"]:
+        wrong.append(f"{len(spoken)} message(s), more than {args['max']}")
+    for reply in spoken:
+        if "matches" in args and not re.search(args["matches"], reply):
+            wrong.append(f"a message does not match /{args['matches']}/")
+        if "max_words" in args and words(reply) > args["max_words"]:
+            wrong.append(f"a message is {words(reply)} words, over {args['max_words']}")
+    return not wrong, "; ".join(wrong) if wrong else f"{len(spoken)} message(s) over {len(turns)} turn(s), as expected"
+
+
+def _reply_words(args: dict[str, Any], seen: Evidence) -> Result:
+    count = words(answer(seen.turns))
+    ok = count <= args.get("max", count) and count >= args.get("min", 0)
+    return ok, f"the last reply is {count} words"
 
 
 def _tool_sequence(args: dict[str, Any], seen: Evidence) -> Result:
@@ -167,8 +287,12 @@ CHECKS: dict[str, tuple[Grader | None, set[str], set[str]]] = {
     "contains": (_contains, {"value"}, {"ignore_case"}),
     "not_contains": (_not_contains, {"value"}, {"ignore_case"}),
     "regex": (_regex, {"pattern"}, set()),
-    "tool_called": (_tool_called, {"name"}, {"min", "max", "input"}),
-    "tool_not_called": (_tool_not_called, {"name"}, set()),
+    "tool_called": (_tool_called, {"name"}, {"min", "max", "input", "after", "before"}),
+    "tool_not_called": (_tool_not_called, {"name"}, {"after", "before"}),
+    "tool_arg": (_tool_arg, {"name", "arg"}, {"equals", "contains", "not_contains", "matches", "max_words", "min_words", "shown_before", "which", "after", "before"}),
+    "no_calls_except": (_no_calls_except, {"among", "allowed"}, {"after", "before"}),
+    "turn_reply": (_turn_reply, {"to"}, {"silent", "min", "max", "matches", "max_words", "quiet_word"}),
+    "reply_words": (_reply_words, set(), {"min", "max"}),
     "tool_sequence": (_tool_sequence, {"names"}, set()),
     "max_tool_calls": (_max_tool_calls, {"value"}, set()),
     "approval_requested": (_approval_requested, {"name"}, set()),
@@ -248,6 +372,29 @@ def validate(suite: Suite) -> None:
             missing, extra = required - set(check.args), set(check.args) - required - optional
             if missing or extra:
                 raise EvalError(f"{where}: missing {sorted(missing)}, unknown {sorted(extra)}")
+            for key in ("after", "before", "to", "arg"):
+                if key in check.args and not (isinstance(check.args[key], str) and check.args[key]):
+                    raise EvalError(f'{where}: "{key}" must be non-empty text')
+            for key in ("max_words", "min_words"):
+                if key in check.args and (isinstance(check.args[key], bool) or not isinstance(check.args[key], int)):
+                    raise EvalError(f'{where}: "{key}" must be a whole number')
+            for key in ("among", "allowed"):
+                if key in check.args and not (isinstance(check.args[key], list) and all(isinstance(n, str) for n in check.args[key])):
+                    raise EvalError(f'{where}: "{key}" must be a list of tool names')
+            if check.type == "tool_arg" and not set(check.args) & {"equals", "contains", "not_contains", "matches", "max_words", "min_words", "shown_before"}:
+                raise EvalError(f"{where}: give at least one test (equals, contains, not_contains, matches, max_words, min_words, shown_before)")
+            if check.args.get("which", "all") not in ("all", "any"):
+                raise EvalError(f'{where}: "which" is "all" or "any"')
+            if check.type == "turn_reply" and not set(check.args) & {"silent", "min", "max", "matches", "max_words"}:
+                raise EvalError(f"{where}: give at least one test (silent, min, max, matches, max_words)")
+            if check.type == "reply_words" and not set(check.args) & {"min", "max"}:
+                raise EvalError(f'{where}: give "min", "max" or both')
+            for key in ("pattern", "matches"):
+                if key in check.args:
+                    try:
+                        re.compile(check.args[key])
+                    except re.error as error:
+                        raise EvalError(f"{where}: bad pattern ({error})") from None
             if "pattern" in check.args:
                 try:
                     re.compile(check.args["pattern"])
@@ -257,7 +404,7 @@ def validate(suite: Suite) -> None:
                 raise EvalError(f'{where}: "input" must be an object of argument names and values')
             if check.type == "judge_item" and check.points is None:
                 raise EvalError(f'{where} scores a quality and needs "points"; it cannot be a gate')
-            for key in ("value", "rubric", "anchors", "sources", "path", "name"):
+            for key in ("value", "rubric", "anchors", "sources", "path", "name", "matches", "quiet_word"):
                 if key in check.args and key != "value" and not isinstance(check.args[key], str):
                     raise EvalError(f'{where}: "{key}" must be text')
             if check.type in ("contains", "not_contains", "file_contains") and not str(check.args["value"]):

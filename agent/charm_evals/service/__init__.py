@@ -2,7 +2,7 @@
 
 from ..providers import *  # noqa: F403
 from ..providers import __all__ as _providers
-from .checks import CHECKS, Undecided, answer, gated, grade, score, tool_calls, transcript, validate
+from .checks import CHECKS, Undecided, answer, gated, grade, score, tool_calls, transcript, validate, words
 from .report import bootstrap, run_data, trial_cost
 from .stats import compare, interval, pass_all, pass_any, summarize, wilson
 
@@ -26,4 +26,5 @@ __all__ = [
     "trial_cost",
     "validate",
     "wilson",
+    "words",
 ]

@@ -112,6 +112,12 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
                             answer = task.turn_approvals[index] if task.turn_approvals else task.approvals
                             for step in waiting:
                                 step["decision"] = answer
+                                if answer == "reject":
+                                    # The call was asked for and refused. It did not run, so it must
+                                    # not count as an action the agent took.
+                                    for call in turn["steps"]:
+                                        if call["kind"] == "tool" and call.get("id") == step.get("id"):
+                                            call["declined"] = True
                             events = backend.resume(thread_id, [answer] * len(waiting))
                     files = await backend.outcome(thread_id)
             finally:

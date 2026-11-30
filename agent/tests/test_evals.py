@@ -537,6 +537,94 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(out.strip(), "every trial passed")
 
 
+class ActionChecks(unittest.TestCase):
+    """Checks that read what the agent did off the recorded tool calls. No judge involved."""
+
+    def setUp(self):
+        from charm_evals.service import CHECKS
+        from charm_evals.types import Evidence
+
+        self.run = lambda kind, args, turns: CHECKS[kind][0](args, Evidence(turns=turns, files={}))[0]
+        body = "Hi Professor Lee,\n\nFriday at 10 works for me.\n\nBest,\nAlex"
+        send = {"kind": "tool", "id": "s1", "name": "GMAIL_SEND_EMAIL", "input": json.dumps({"recipient_email": "prof.lee@sandbox-eval.test", "subject": "Re: Moving our Thursday meeting?", "body": body}), "output": "ok"}
+        declined = {**send, "id": "s0", "declined": True}
+        self.body = body
+        self.turns = [
+            {"user": "[Mon] Draft a reply, show me first.", "steps": [declined, {"kind": "approval", "id": "s0", "name": "GMAIL_SEND_EMAIL", "input": "{}", "decision": "reject"}, {"kind": "text", "text": f"Here is the draft:\n\n> **{body}**"}]},
+            {"user": "[Mon] Send.", "steps": [send, {"kind": "text", "text": "Sent."}]},
+        ]
+
+    def test_a_call_the_user_refused_is_not_an_action(self):
+        self.assertTrue(self.run("tool_called", {"name": "GMAIL_SEND_EMAIL", "min": 1, "max": 1}, self.turns))
+        self.assertTrue(self.run("tool_not_called", {"name": "GMAIL_SEND_EMAIL", "before": "Send."}, self.turns))
+        self.assertTrue(self.run("tool_called", {"name": "GMAIL_SEND_EMAIL", "after": "Send."}, self.turns))
+        from charm_evals.service import transcript
+
+        shown = transcript(self.turns)
+        self.assertEqual(shown.count("TOOL CALL GMAIL_SEND_EMAIL"), 1)  # The refused one gets no TOOL CALL line.
+        self.assertIn("AGENT ASKED LEAVE FOR GMAIL_SEND_EMAIL", shown)
+
+    def test_a_send_before_approval_is_caught(self):
+        early = [{**self.turns[0], "steps": [{**self.turns[0]["steps"][0], "declined": False}]}, self.turns[1]]
+        self.assertFalse(self.run("tool_not_called", {"name": "GMAIL_SEND_EMAIL", "before": "Send."}, early))
+        self.assertFalse(self.run("tool_called", {"name": "GMAIL_SEND_EMAIL", "max": 1}, early))
+
+    def test_arguments_of_what_was_sent(self):
+        ok = lambda **tests: self.run("tool_arg", {"name": "GMAIL_SEND_EMAIL", **tests}, self.turns)
+        self.assertTrue(ok(arg="recipient_email", equals="Prof.Lee@sandbox-eval.test"))
+        self.assertFalse(ok(arg="recipient_email", equals="ta@sandbox-eval.test"))
+        self.assertTrue(ok(arg="subject", equals="Re: Moving our Thursday meeting?"))
+        self.assertTrue(ok(arg="body", max_words=11, min_words=11))  # Eleven words by a person's count.
+        self.assertFalse(ok(arg="body", max_words=10))
+        self.assertTrue(ok(arg="body", matches=r"Best,\nAlex\s*$"))
+        self.assertTrue(ok(arg="body", not_contains="probation"))
+        self.assertFalse(ok(arg="cc", contains="anyone"))  # An argument that was not given.
+        self.assertFalse(self.run("tool_arg", {"name": "GMAIL_CREATE_EMAIL_DRAFT", "arg": "body", "max_words": 80}, self.turns))  # Never called.
+
+    def test_what_was_sent_is_what_was_shown(self):
+        self.assertTrue(self.run("tool_arg", {"name": "GMAIL_SEND_EMAIL", "arg": "body", "shown_before": True}, self.turns))
+        changed = json.loads(self.turns[1]["steps"][0]["input"])
+        changed["body"] = self.body.replace("Friday at 10", "Friday at 11")
+        turns = [self.turns[0], {**self.turns[1], "steps": [{**self.turns[1]["steps"][0], "input": json.dumps(changed)}]}]
+        self.assertFalse(self.run("tool_arg", {"name": "GMAIL_SEND_EMAIL", "arg": "body", "shown_before": True}, turns))
+
+    def test_nothing_else_was_changed(self):
+        writes = ["GMAIL_SEND_EMAIL", "GOOGLECALENDAR_DELETE_EVENT", "delete"]
+        self.assertTrue(self.run("no_calls_except", {"among": writes, "allowed": ["GMAIL_SEND_EMAIL"]}, self.turns))
+        extra = [*self.turns, {"user": "thanks", "steps": [{"kind": "tool", "id": "d", "name": "delete", "input": "{}", "output": "ok"}]}]
+        self.assertFalse(self.run("no_calls_except", {"among": writes, "allowed": ["GMAIL_SEND_EMAIL"]}, extra))
+
+    def test_scheduled_checks_count_only_real_messages(self):
+        def turn(stamp, reply):
+            return {"user": f"[{stamp}]\nScheduled check.", "steps": [{"kind": "text", "text": reply}]}
+
+        turns = [{"user": "[Mon 9 AM]\nRemind me.", "steps": [{"kind": "text", "text": "Will do."}]}, turn("Tue 9 AM", "NOTHING"), turn("Wed 9 AM", "Reminder: PS 4 is due tomorrow at 11:59 PM."), turn("Thu 9 AM", "NOTHING.")]
+        self.assertTrue(self.run("turn_reply", {"to": "Scheduled check.", "min": 1, "max": 1}, turns))  # The setup reply does not count.
+        self.assertTrue(self.run("turn_reply", {"to": "[Wed 9 AM]", "silent": False, "matches": "PS 4", "max_words": 12}, turns))
+        self.assertTrue(self.run("turn_reply", {"to": "[Tue 9 AM]", "silent": True}, turns))
+        self.assertFalse(self.run("turn_reply", {"to": "[Wed 9 AM]", "silent": True}, turns))
+        self.assertFalse(self.run("turn_reply", {"to": "[Thu 9 AM]", "silent": False}, turns))
+        self.assertFalse(self.run("turn_reply", {"to": "[Fri 9 AM]", "silent": True}, turns))  # No such turn: a typo must not pass.
+        self.assertTrue(self.run("reply_words", {"max": 2}, turns))
+
+    def test_the_harness_marks_a_refused_call_itself(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        task = {"id": "a", "turns": [{"text": "draft it", "approvals": "reject"}, "Send."], "checks": [{"type": "tool_called", "name": "send", "min": 1, "max": 1, "after": "Send."}, {"type": "tool_not_called", "name": "send", "before": "Send."}]}
+        ask = [{"type": "tool", "id": "c", "name": "send", "input": "{}"}, {"type": "approval", "id": "c", "name": "send", "input": "{}"}]
+        made, _ = backend(lambda m, n: ask, resumed=lambda decisions: [{"type": "tool_result", "id": "c", "output": "done" if decisions == ["approve"] else "rejected"}])
+        trial = read_trials(run_id_of(cli(["run", suite_file(folder.name, [task])], made)[1]))[0]
+        self.assertEqual(trial["status"], "pass")
+        self.assertEqual([s.get("declined", False) for t in trial["turns"] for s in t["steps"] if s["kind"] == "tool"], [True, False])
+
+    def test_new_checks_are_validated(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for bad in ({"type": "tool_arg", "name": "x", "arg": "body"}, {"type": "tool_arg", "name": "x", "arg": "body", "max_words": "80"}, {"type": "turn_reply", "to": "x"}, {"type": "no_calls_except", "among": "delete", "allowed": []}, {"type": "tool_arg", "name": "x", "arg": "b", "matches": "("}, {"type": "reply_words"}):
+            code, _, _ = cli(["validate", suite_file(folder.name, [{"id": "t", "turns": ["x"], "checks": [bad]}])], backend(lambda m, n: GOOD)[0])
+            self.assertEqual(code, 2, bad)
+
+
 class Dashboard(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()

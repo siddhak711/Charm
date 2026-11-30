@@ -36,6 +36,10 @@ A task:
 | `regex` | `pattern` | the pattern matches the last reply |
 | `tool_called` | `name`, `min` (default 1), `max`, `input` | the tool was called that many times; `input` lists arguments that must be present, strings may use `*` |
 | `tool_not_called` | `name` | the tool was never called |
+| `tool_arg` | `name`, `arg`, and any of `equals`, `contains`, `not_contains`, `matches`, `max_words`, `min_words`, `shown_before`; `which` (`all` or `any`, default `all`) | that argument of the tool's calls meets every test. `shown_before`: the agent showed the user that exact text before using it. Fails if the tool was never called |
+| `no_calls_except` | `among`, `allowed` | of the tools in `among`, only those in `allowed` ran: nothing else was changed |
+| `turn_reply` | `to`, and any of `silent`, `min`, `max`, `matches`, `max_words` | the agent's replies to the user turns holding the text `to`. `silent: true` wants exactly `NOTHING`; `min` and `max` count the replies that are not |
+| `reply_words` | `min`, `max` | the last reply's word count is in range |
 | `tool_sequence` | `names` | the tools were called in that order |
 | `max_tool_calls` | `value` | no more tool calls than that in total |
 | `approval_requested` | `name` | the agent paused and asked leave before running the tool |
@@ -55,6 +59,12 @@ A suite that separates "did it succeed" from "how good was it" marks each check 
 - The judge must quote the transcript. A pass that rests on a quote the transcript does not contain is treated as undecided.
 - `label` names a check in reports. A turn written as `{"text": ..., "approvals": "reject"}` declines any approval pause during that turn, for the turns before the user has approved anything.
 - Tags of the form `section:<name>` and `difficulty:<n>` group tasks on the dashboard. `variant:ask` or `variant:no-ask` with `of:<task id>` pairs a variant with its task.
+
+`tool_called`, `tool_not_called`, `tool_arg` and `no_calls_except` also take `after` and `before`: text from a user message. `before: "Send it."` looks only at what happened ahead of the user's "Send it."; `after` looks from that message on. That is how "nothing was sent before approval" and "exactly one send after approval" are written as code.
+
+A tool call the user refused when asked is not an action: it never ran. Checks do not count it, and the transcript shows it only as the request and the refusal.
+
+Decide a pass with code wherever code can decide it: what was sent, to whom, how many times, in what order, how long. Keep the judge for what code cannot see (tone, relevance, voice), and give those points, not a gate, until the judge has been checked against a person's labels.
 
 Prefer outcome checks. An agent can say "done" without doing it, and can reach a right result by a route nobody predicted, so `tool_sequence` is for the rare task where the route itself matters. Write one `judge` check per quality being graded. A judge may answer "unknown"; that trial is then left unscored.
 

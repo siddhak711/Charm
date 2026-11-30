@@ -82,6 +82,7 @@ class Step(TypedDict, total=False):
 
     kind: Literal["text", "tool", "approval"]
     decision: str
+    declined: bool  # A tool call the user refused when asked. It never ran.
     text: str
     id: str
     name: str

@@ -10,4 +10,6 @@ export const config: Config = {
   system: import.meta.env.VITE_SYSTEM_PROMPT ?? "",
   tokenDelayMs: Number(import.meta.env.VITE_TOKEN_DELAY_MS ?? 25),
   storageKey: "charm.conversation",
+  threadKey: "charm.thread",
+  agentUrl: "/api/agent",
 };

@@ -22,7 +22,7 @@
 
 ## 4. Layers
 
-All code lives in `src/<layer>/`. Order, earliest to latest:
+Web app code lives in `src/<layer>/`. Order, earliest to latest:
 
 `types → config → repo → providers → service → runtime → ui → interface`
 
@@ -41,6 +41,24 @@ All code lives in `src/<layer>/`. Order, earliest to latest:
 - Cross-layer imports target the layer's `index` only. If a later layer needs something from two layers back, the layer between re-exports it.
 - Each layer may use only the npm packages listed for it in `scripts/check-layers.mjs`.
 - Run `npm run layers` before every commit. CI blocks violations.
+
+The Python agent in `agent/charm_agent/<layer>/` follows the same rules with the same order, minus `ui`:
+
+`types → config → repo → providers → service → runtime → interface`
+
+| Layer | Its one job in the agent |
+| --- | --- |
+| types | Request and event shapes. |
+| config | Settings read from the environment. |
+| repo | Saved conversation threads. |
+| providers | The model backend. |
+| service | What the agent is: model, tools, instructions. |
+| runtime | Runs one live turn as a stream of events. |
+| interface | The HTTP entry point the web app calls. |
+
+- Cross-layer imports target the layer package (`from ..service import x`), never a module inside it.
+- Allowed third-party packages per layer are listed in `scripts/check_layers.py`.
+- New agent tools go in `agent/charm_agent/service/tools.py`.
 
 ## 5. File claims between agents
 

@@ -30,7 +30,7 @@ function Tool({ tool }: { tool: ToolCall }) {
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.2 }}
           >
-            {`input: ${tool.input}\noutput: ${tool.output ?? ""}`}
+            {`input: ${tool.input}\noutput: ${tool.output ?? "running"}`}
           </motion.pre>
         )}
       </AnimatePresence>

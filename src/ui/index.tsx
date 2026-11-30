@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { providerLabel, useChat } from "../runtime";
-import type { Message, ToolCall } from "../runtime";
+import type { Decision, Message, ToolCall } from "../runtime";
 import "./styles.css";
 
 const enter = {
@@ -13,13 +13,37 @@ const enter = {
   transition: { duration: 0.22, ease: "easeOut" as const },
 };
 
-function Tool({ tool }: { tool: ToolCall }) {
+function Approval({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Decision) => void }) {
+  return (
+    <motion.div className="tool approval" layout {...enter}>
+      <div className="tool-head">
+        <span className="tool-name">{tool.name}</span>
+      </div>
+      <pre className="tool-body open">{tool.input}</pre>
+      <div className="approval-actions">
+        <button type="button" onClick={() => onDecide("approve")}>
+          Approve
+        </button>
+        <button type="button" className="secondary" onClick={() => onDecide("reject")}>
+          Reject
+        </button>
+      </div>
+    </motion.div>
+  );
+}
+
+function Tool({ tool, onDecide }: { tool: ToolCall; onDecide: (decision: Decision) => void }) {
   const [open, setOpen] = useState(false);
+  if (tool.status === "pending-approval") return <Approval tool={tool} onDecide={onDecide} />;
   return (
     <motion.div className="tool" layout {...enter}>
       <button type="button" className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="tool-name">{tool.name}</span>
-        <span className="tool-toggle">{open ? "Hide" : "Show"}</span>
+        <span className="tool-toggle">
+          {tool.status === "approved" && "Approved · "}
+          {tool.status === "rejected" && "Rejected · "}
+          {open ? "Hide" : "Show"}
+        </span>
       </button>
       <AnimatePresence initial={false}>
         {open && (
@@ -38,13 +62,13 @@ function Tool({ tool }: { tool: ToolCall }) {
   );
 }
 
-function Bubble({ message }: { message: Message }) {
+function Bubble({ message, onDecide }: { message: Message; onDecide: (toolId: string, decision: Decision) => void }) {
   const thinking = message.pending && !message.text && message.tools.length === 0;
   return (
     <motion.li className={`row ${message.role}`} layout="position" {...enter}>
       <div className="bubble">
         {message.tools.map((tool) => (
-          <Tool key={tool.id} tool={tool} />
+          <Tool key={tool.id} tool={tool} onDecide={(decision) => onDecide(tool.id, decision)} />
         ))}
         {thinking && (
           <span className="dots" aria-label="Thinking">
@@ -75,7 +99,7 @@ export function App() {
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (chat.busy || !draft.trim()) return;
+    if (chat.busy || chat.awaitingApproval || !draft.trim()) return;
     chat.send(draft);
     setDraft("");
   };
@@ -102,7 +126,7 @@ export function App() {
         {chat.messages.length === 0 && <li className="empty">Send a message to start.</li>}
         <AnimatePresence initial={false}>
           {chat.messages.map((message) => (
-            <Bubble key={message.id} message={message} />
+            <Bubble key={message.id} message={message} onDecide={chat.decide} />
           ))}
         </AnimatePresence>
         <div ref={end} />
@@ -113,7 +137,8 @@ export function App() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKey}
-          placeholder="Message the agent"
+          placeholder={chat.awaitingApproval ? "Approve or reject the action above" : "Message the agent"}
+          disabled={chat.awaitingApproval}
           rows={1}
           autoFocus
         />
@@ -122,7 +147,7 @@ export function App() {
             Stop
           </button>
         ) : (
-          <button type="submit" disabled={!draft.trim()}>
+          <button type="submit" disabled={!draft.trim() || chat.awaitingApproval}>
             Send
           </button>
         )}

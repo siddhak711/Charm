@@ -1,15 +1,17 @@
 // Layer 6: runtime. Live state while the app is running. Imports: service.
 import { useCallback, useRef, useState } from "react";
-import { loadHistory, resetHistory, runTurn } from "../service";
-import type { Message } from "../service";
+import { loadHistory, recordDecision, resetHistory, resumeTurn, runTurn } from "../service";
+import type { Decision, Message } from "../service";
 
 export { providerLabel } from "../service";
-export type { Message, Role, ToolCall } from "../service";
+export type { Decision, Message, Role, ToolCall } from "../service";
 
 export interface Chat {
   messages: Message[];
   busy: boolean;
+  awaitingApproval: boolean;
   send(text: string): void;
+  decide(toolId: string, decision: Decision): void;
   stop(): void;
   reset(): void;
 }
@@ -19,34 +21,57 @@ export function useChat(): Chat {
   const [busy, setBusy] = useState(false);
   const latest = useRef(messages);
   const abort = useRef<AbortController | null>(null);
+  const decided = useRef(new Map<string, Decision>());
+  const awaitingApproval = messages.at(-1)?.tools.some((t) => t.status === "pending-approval") ?? false;
 
   const update = useCallback((next: Message[]) => {
     latest.current = next;
     setMessages(next);
   }, []);
 
+  const run = useCallback((start: (signal: AbortSignal) => Promise<Message[]>) => {
+    const controller = new AbortController();
+    abort.current = controller;
+    setBusy(true);
+    void start(controller.signal).finally(() => {
+      abort.current = null;
+      setBusy(false);
+    });
+  }, []);
+
   const send = useCallback(
     (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || abort.current) return;
-      const controller = new AbortController();
-      abort.current = controller;
-      setBusy(true);
-      void runTurn(latest.current, trimmed, update, controller.signal).finally(() => {
-        abort.current = null;
-        setBusy(false);
-      });
+      const last = latest.current.at(-1);
+      if (!trimmed || abort.current || last?.tools.some((t) => t.status === "pending-approval")) return;
+      run((signal) => runTurn(latest.current, trimmed, update, signal));
     },
-    [update],
+    [run, update],
+  );
+
+  const decide = useCallback(
+    (toolId: string, decision: Decision) => {
+      if (abort.current) return;
+      decided.current.set(toolId, decision);
+      const next = recordDecision(latest.current, toolId, decision);
+      update(next);
+      const batch = next.at(-1)!.tools.filter((t) => t.status === "pending-approval" || decided.current.has(t.id));
+      if (batch.some((t) => t.status === "pending-approval")) return;
+      const decisions = batch.map((t) => decided.current.get(t.id)!);
+      decided.current.clear();
+      run((signal) => resumeTurn(next, decisions, update, signal));
+    },
+    [run, update],
   );
 
   const stop = useCallback(() => abort.current?.abort(), []);
 
   const reset = useCallback(() => {
     abort.current?.abort();
+    decided.current.clear();
     resetHistory();
     update([]);
   }, [update]);
 
-  return { messages, busy, send, stop, reset };
+  return { messages, busy, awaitingApproval, send, decide, stop, reset };
 }

@@ -3,13 +3,17 @@ import { config } from "../config";
 import type { Message } from "../config";
 
 export { config } from "../config";
-export type { Chunk, Config, Message, Provider, Role, ToolCall } from "../config";
+export type { Chunk, Config, Decision, Message, Provider, Role, ToolCall } from "../config";
 
 export function loadMessages(): Message[] {
   try {
     const raw = localStorage.getItem(config.storageKey);
     const saved: Message[] = raw ? JSON.parse(raw) : [];
-    return saved.map((m) => ({ ...m, pending: false }));
+    return saved.map((m) => ({
+      ...m,
+      pending: false,
+      tools: m.tools.map((t) => (t.status === "pending-approval" ? { ...t, status: "rejected" } : t)),
+    }));
   } catch {
     return [];
   }

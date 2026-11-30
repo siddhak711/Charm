@@ -47,8 +47,14 @@ button { font: inherit; cursor: pointer; }
 .tool-name::before { content: "tool · "; color: var(--muted); }
 .tool-toggle { color: var(--muted); }
 .tool-body { margin: 0; padding: 0 10px 8px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+.approval { border-color: var(--accent); }
+.tool-body.open { padding-top: 4px; }
+.approval-actions { display: flex; gap: 8px; padding: 0 10px 10px; }
+.approval-actions button { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.approval-actions .secondary { background: none; color: var(--text); border-color: var(--line); }
 .composer { display: flex; gap: 8px; padding: 12px 0 16px; border-top: 1px solid var(--line); }
 .composer textarea { flex: 1; resize: none; font: inherit; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); outline: none; }
+.composer textarea:disabled { opacity: 0.6; }
 .composer textarea:focus { border-color: var(--accent); }
 .composer button { padding: 0 18px; border-radius: 12px; border: 0; background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .composer button:disabled { opacity: 0.4; cursor: default; }

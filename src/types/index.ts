@@ -6,7 +6,10 @@ export interface ToolCall {
   name: string;
   input: string;
   output?: string;
+  status?: "pending-approval" | "approved" | "rejected";
 }
+
+export type Decision = "approve" | "reject";
 
 export interface Message {
   id: string;
@@ -19,11 +22,13 @@ export interface Message {
 export type Chunk =
   | { type: "text"; text: string }
   | { type: "tool"; tool: ToolCall }
+  | { type: "approval"; tool: ToolCall }
   | { type: "result"; id: string; output: string };
 
 export interface Provider {
   name: string;
   stream(history: Message[], signal: AbortSignal): AsyncIterable<Chunk>;
+  resume?(decisions: Decision[], signal: AbortSignal): AsyncIterable<Chunk>;
 }
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";

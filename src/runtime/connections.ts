@@ -1,14 +1,32 @@
 import { useCallback, useEffect, useState } from "react";
-import { connectionsEnabled, connectLinkedin as startLinkedin, fetchConnections, gmailConnectUrl } from "../service";
-import type { Connections } from "../service";
+import { accountConnectUrl, connectionsEnabled, connectLinkedin as startLinkedin, fetchConnections, openBrowser as startBrowser } from "../service";
+import type { Connections, LinkedAccount } from "../service";
+
+const ACCOUNTS: { key: LinkedAccount; label: string }[] = [
+  { key: "gmail", label: "Gmail" },
+  { key: "drive", label: "Drive" },
+  { key: "calendar", label: "Calendar" },
+  { key: "granola", label: "Granola" },
+];
+
+export interface AccountState {
+  key: LinkedAccount;
+  label: string;
+  state: "hidden" | "disconnected" | "connected";
+  connect(): void;
+}
 
 export interface ConnectionsState {
-  gmail: "hidden" | "disconnected" | "connected";
-  connectGmail(): void;
+  accounts: AccountState[];
   linkedin: "hidden" | "disconnected" | "connecting" | "connected";
   connectLinkedin(): void;
+  // "open" while the agent's browser window is showing for the person to sign in to sites.
+  browser: "hidden" | "closed" | "open";
+  openBrowser(): void;
   error: string | null;
 }
+
+const message = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
 
 export function useConnections(): ConnectionsState {
   const [connections, setConnections] = useState<Connections | null>(null);
@@ -29,11 +47,11 @@ export function useConnections(): ConnectionsState {
     };
   }, []);
 
-  const connectGmail = useCallback(() => {
+  const connectAccount = useCallback((account: LinkedAccount) => {
     setError(null);
-    gmailConnectUrl().then(
+    accountConnectUrl(account).then(
       (url) => window.open(url, "_blank", "noopener"),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
+      (failure: unknown) => setError(message(failure)),
     );
   }, []);
 
@@ -41,13 +59,22 @@ export function useConnections(): ConnectionsState {
     setError(null);
     startLinkedin().then(
       () => setConnections((current) => (current ? { ...current, linkedin: { ...current.linkedin, connecting: true, error: null } } : current)),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
+      (failure: unknown) => setError(message(failure)),
     );
   }, []);
 
-  const connectingLinkedin = connections?.linkedin.connecting ?? false;
+  const openBrowser = useCallback(() => {
+    setError(null);
+    startBrowser().then(
+      () => setConnections((current) => (current ? { ...current, browser: { ...current.browser, connecting: true, error: null } } : current)),
+      (failure: unknown) => setError(message(failure)),
+    );
+  }, []);
+
+  // A sign-in window is open on the agent's machine. Ask until it has closed.
+  const waiting = (connections?.linkedin.connecting ?? false) || (connections?.browser?.connecting ?? false);
   useEffect(() => {
-    if (!connectingLinkedin) return;
+    if (!waiting) return;
     let current = true;
     const timer = window.setInterval(() => {
       void fetchConnections().then((next) => {
@@ -58,10 +85,17 @@ export function useConnections(): ConnectionsState {
       current = false;
       window.clearInterval(timer);
     };
-  }, [connectingLinkedin]);
+  }, [waiting]);
 
-  const linkedinError = connections?.linkedin.error ?? null;
-  const gmail = connections?.gmail;
+  const accounts = ACCOUNTS.map(({ key, label }): AccountState => {
+    const account = connections?.[key];
+    return {
+      key,
+      label,
+      state: !account?.available ? "hidden" : account.connected ? "connected" : "disconnected",
+      connect: () => connectAccount(key),
+    };
+  });
   const linkedin = connections?.linkedin;
   const linkedinState = !linkedin?.available
     ? "hidden"
@@ -70,6 +104,14 @@ export function useConnections(): ConnectionsState {
       : linkedin.connected
         ? "connected"
         : "disconnected";
-  const state = !gmail?.available ? "hidden" : gmail.connected ? "connected" : "disconnected";
-  return { gmail: state, connectGmail, linkedin: linkedinState, connectLinkedin, error: error ?? linkedinError };
+  const browser = connections?.browser;
+  const browserState = !browser?.available ? "hidden" : browser.connecting ? "open" : "closed";
+  return {
+    accounts,
+    linkedin: linkedinState,
+    connectLinkedin,
+    browser: browserState,
+    openBrowser,
+    error: error ?? linkedin?.error ?? browser?.error ?? null,
+  };
 }

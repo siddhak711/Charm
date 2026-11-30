@@ -24,10 +24,10 @@
 body { margin: 0; background: var(--bg); color: var(--text); }
 button { font: inherit; cursor: pointer; }
 .app { display: flex; flex-direction: column; height: 100dvh; max-width: 720px; margin: 0 auto; padding: 0 16px; }
-.bar { display: flex; align-items: center; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .bar h1 { margin: 0; font-size: 16px; font-weight: 600; }
 .label { margin-left: 8px; font-weight: 400; font-size: 13px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.bar-actions { display: flex; align-items: center; gap: 4px; }
+.bar-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
 .note { color: var(--muted); font-size: 13px; padding: 4px 8px; }
 .error-note { margin: 0; padding: 8px 0 0; overflow-wrap: anywhere; }
 .ghost { background: none; border: 0; color: var(--muted); padding: 4px 8px; }

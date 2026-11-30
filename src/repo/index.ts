@@ -3,7 +3,7 @@ import { config } from "../config";
 import type { Message } from "../config";
 
 export { config } from "../config";
-export type { Chunk, Config, Connections, Decision, Message, Provider, Role, ToolCall } from "../config";
+export type { Chunk, Config, Connections, Decision, LinkedAccount, Message, Provider, Role, ToolCall } from "../config";
 
 export function loadMessages(): Message[] {
   try {

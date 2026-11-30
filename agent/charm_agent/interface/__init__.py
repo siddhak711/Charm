@@ -43,7 +43,7 @@ app = FastAPI(title="Charm agent", lifespan=lifespan)
 def _respond(events: AsyncIterator[Event]) -> StreamingResponse:
     async def lines() -> AsyncIterator[str]:
         if not settings.has_api_key:
-            yield json.dumps({"type": "error", "message": "ANTHROPIC_API_KEY is not set in .env.local"}) + "\n"
+            yield json.dumps({"type": "error", "message": f"{settings.api_key_name} is not set in .env.local"}) + "\n"
             return
         async for event in events:
             yield json.dumps(event, ensure_ascii=False) + "\n"

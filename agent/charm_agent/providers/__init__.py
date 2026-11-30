@@ -28,7 +28,7 @@ from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_co
 from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
 from .granola import granola_available, granola_connect_url, granola_connected, granola_tools
 from .linkedin import LINKEDIN_NEEDS_APPROVAL, linkedin_available, linkedin_sign_in, linkedin_signed_in, open_linkedin
-from .web import web_tools
+from .web import WEB_SEARCH, search_tools, web_tools
 
 # Every tool that changes something in one of the user's accounts, or on a website.
 WRITE_TOOLS = GMAIL_WRITES | DRIVE_WRITES | CALENDAR_WRITES | LINKEDIN_NEEDS_APPROVAL | BROWSER_WRITES
@@ -53,13 +53,8 @@ def contained(tool: Any, record: Callable[[str, dict[str, Any]], str]) -> Any:
     return tool
 
 
-# Runs on Anthropic's servers. No extra key. The basic variant on purpose: the
-# 20260209 variant brings hosted code execution with it, which lets the agent
-# run arbitrary commands in Anthropic's sandbox.
-WEB_SEARCH: dict[str, Any] = {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
-
-
 def build_model() -> BaseChatModel:
+    """The configured model: anthropic:<model>, or openrouter:<vendor>/<model> for anything OpenRouter serves."""
     return init_chat_model(settings.model)
 
 
@@ -105,6 +100,7 @@ __all__ = [
     "linkedin_sign_in",
     "linkedin_signed_in",
     "open_linkedin",
+    "search_tools",
     "settings",
     "web_tools",
 ]

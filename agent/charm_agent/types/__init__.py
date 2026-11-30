@@ -62,6 +62,11 @@ class Settings:
     has_api_key: bool
     user_id: str
     composio_api_key: str = field(default="", repr=False)
+    # The environment variable that holds the key for the configured model.
+    api_key_name: str = "ANTHROPIC_API_KEY"
+    openrouter_api_key: str = field(default="", repr=False)
+    # A small OpenRouter model that runs web searches for models with no search of their own.
+    search_model: str = "openai/gpt-5-nano"
     # Where the agent's browser keeps its sign-ins.
     browser_profile: Path = Path("~/.charm/browser-profile")
     # "" for Playwright's own Chromium, a channel name such as "chrome", or the path of a browser binary.

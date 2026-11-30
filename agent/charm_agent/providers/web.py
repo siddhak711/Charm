@@ -1,6 +1,7 @@
 """Read one public web page by address. Plain HTTP: no JavaScript, no sign-in, no browser. Far cheaper than the browser."""
 
 import http.client
+import json
 import re
 import socket
 import ssl
@@ -13,6 +14,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 
 from langchain.tools import tool
 
+from ..repo import settings
 from ._net import LOCAL, proxied, public_ip, refuse_url
 from .documents import pdf_text
 
@@ -270,3 +272,73 @@ def fetch_url(url: str, offset: int = 0) -> str:
 
 def web_tools() -> list[Any]:
     return [fetch_url]
+
+
+# --- web search for models that have none of their own ---
+
+# Runs on Anthropic's servers. No extra key. The basic variant on purpose: the
+# 20260209 variant brings hosted code execution with it, which lets the agent
+# run arbitrary commands in Anthropic's sandbox.
+WEB_SEARCH: dict[str, Any] = {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
+
+_OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+SEARCH_RESULTS = 5
+SNIPPET_CHARS = 500
+
+
+def hosted_search() -> bool:
+    """Whether the configured model is served by Anthropic itself, which searches the web on its own servers."""
+    return settings.model.startswith("anthropic:") or (":" not in settings.model and settings.model.startswith("claude"))
+
+
+def search_web(query: str) -> str:
+    """Search through OpenRouter's search tool. It only runs inside a model call, so a small model is asked to run
+    one search, and the results it was shown are read from the answer. The small model's own words are dropped."""
+    request = urllib.request.Request(
+        _OPENROUTER,
+        data=json.dumps(
+            {
+                "model": settings.search_model,
+                "messages": [{"role": "user", "content": f"Search the web once for exactly this, then answer with the one word done.\n\n{query}"}],
+                "tools": [{"type": "openrouter:web_search", "parameters": {"engine": "exa", "max_results": SEARCH_RESULTS, "max_uses": 1, "max_characters": SNIPPET_CHARS}}],
+                "max_tokens": 1000,
+            }
+        ).encode(),
+        headers={"Authorization": f"Bearer {settings.openrouter_api_key}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            answer = json.load(response)
+    except urllib.error.HTTPError as error:
+        return f"Error: the search service answered {error.code}: {error.read(300).decode(errors='replace')}"
+    except Exception as error:  # Boundary: an outside service.
+        return f"Error: the search did not run: {error}"
+    if answer.get("error"):
+        return f"Error: the search service said: {str(answer['error'].get('message', answer['error']))[:300]}"
+    message = (answer.get("choices") or [{}])[0].get("message") or {}
+    found: dict[str, tuple[str, str]] = {}
+    for note in message.get("annotations") or []:
+        cited = note.get("url_citation") or {}
+        if cited.get("url") and cited["url"] not in found:
+            found[cited["url"]] = (" ".join(str(cited.get("title") or "").split()), " ".join(str(cited.get("content") or "").split()))
+    if not found:
+        return "No results."
+    return "\n\n".join(
+        f"{index}. {title or address}\n{address}" + (f"\n{snippet[:SNIPPET_CHARS]}" if snippet else "")
+        for index, (address, (title, snippet)) in enumerate(found.items(), 1)
+    )
+
+
+@tool
+def web_search(query: str) -> str:
+    """Search the web. Returns the top results: title, address and a short extract of each. Read a result in full
+    with fetch_url."""
+    return search_web(query)
+
+
+def search_tools() -> list[Any]:
+    """The agent's web search. Anthropic's own models search on Anthropic's servers. Any other model gets a search
+    tool of the same name that runs through OpenRouter, when there is a key for it."""
+    if hosted_search():
+        return [WEB_SEARCH]
+    return [web_search] if settings.openrouter_api_key else []

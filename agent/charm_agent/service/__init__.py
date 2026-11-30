@@ -13,7 +13,6 @@ from ..providers import (
     DRIVE_NEEDS_APPROVAL,
     GMAIL_NEEDS_APPROVAL,
     LINKEDIN_NEEDS_APPROVAL,
-    WEB_SEARCH,
     WRITE_TOOLS,
     ChatRequest,
     Decision,
@@ -49,6 +48,7 @@ from ..providers import (
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
+    search_tools,
     settings,
     web_tools,
 )
@@ -128,7 +128,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         prompt += BROWSER_PROMPT
     return create_deep_agent(
         model=build_model(),
-        tools=[*TOOLS, *web_tools(), *document_tools(), WEB_SEARCH, *extra_tools],
+        tools=[*TOOLS, *web_tools(), *document_tools(), *search_tools(), *extra_tools],
         system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
         backend=FilesystemBackend(root_dir=files_dir(), virtual_mode=True),

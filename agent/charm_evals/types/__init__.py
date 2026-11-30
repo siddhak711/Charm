@@ -15,21 +15,52 @@ class EvalError(Exception):
 class Check:
     type: str
     args: dict[str, Any]
+    weight: float = 1.0
+    required: bool = False
 
 
 @dataclass(frozen=True)
-class Case:
+class Reference:
+    """A known-good result for a task. It must pass the task's own code checks, which
+    proves the task can be solved and the checks are wired up right."""
+
+    answer: str = ""
+    tool_calls: tuple[tuple[str, dict[str, Any]], ...] = ()
+    files: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class Task:
     id: str
     turns: tuple[str, ...]
     checks: tuple[Check, ...]
     tags: tuple[str, ...] = ()
+    files: tuple[tuple[str, str], ...] = ()  # The agent's file system before the first turn.
+    threshold: float | None = None  # None: every check must pass. Else: weighted score needed.
+    reference: Reference | None = None
+
+
+# capability: tasks the agent struggles with; a low score is expected and gives room to climb.
+# regression: tasks the agent already handles; anything under 100% is a break.
+SuiteKind = Literal["capability", "regression"]
 
 
 @dataclass(frozen=True)
 class Suite:
     name: str
     sha256: str
-    cases: tuple[Case, ...]
+    tasks: tuple[Task, ...]
+    kind: SuiteKind = "capability"
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """What a trial left behind. turns is the transcript; files is the outcome: the
+    agent's file system after the last turn. Checks grade one or the other."""
+
+    turns: list["Turn"]
+    files: dict[str, str]
 
 
 class Step(TypedDict, total=False):
@@ -52,6 +83,8 @@ class CheckResult(TypedDict):
     type: str
     passed: bool
     detail: str
+    weight: float
+    required: bool
 
 
 # pass and fail are verdicts on the agent. error means the trial could not be scored
@@ -60,13 +93,16 @@ Status = Literal["pass", "fail", "error"]
 
 
 class Trial(TypedDict):
-    case_id: str
+    task_id: str
     trial: int
     status: Status
+    score: float | None  # Weighted share of checks passed: partial credit. None if unscored.
     checks: list[CheckResult]
     turns: list[Turn]
+    files: dict[str, str]
     error: str | None
     seconds: float
+    seconds_to_first_text: float | None
     usage: dict[str, dict[str, Any]]
 
 
@@ -74,8 +110,9 @@ class Manifest(TypedDict):
     run_id: str
     label: str
     suite: str
+    suite_kind: str
     suite_sha256: str
-    case_ids: list[str]
+    task_ids: list[str]
     trials: int
     concurrency: int
     timeout: float
@@ -85,18 +122,25 @@ class Manifest(TypedDict):
     backend: dict[str, Any]
 
 
-class CaseSummary(TypedDict):
-    case_id: str
+class TaskSummary(TypedDict):
+    task_id: str
     passed: int
     failed: int
     errors: int
     rate: float | None
+    credit: float | None
 
 
 class Summary(TypedDict):
-    score: float | None
+    score: float | None  # Mean over tasks of the share of trials passed.
     ci95: tuple[float, float] | None
-    cases_scored: int
+    ci_method: str  # "tasks": from the spread of task scores. "trials": Wilson on pooled trials.
+    credit: float | None  # Mean over tasks of partial credit. Equals score when no check fails alone.
+    k: int  # Trials per task, the k in the next two.
+    pass_any_k: float | None  # pass@k: share of tasks expected to pass at least once in k trials.
+    pass_all_k: float | None  # pass^k: share of tasks expected to pass all k trials.
+    mean_tool_calls: float | None
+    tasks_scored: int
     passed: int
     failed: int
     errors: int
@@ -104,11 +148,11 @@ class Summary(TypedDict):
     input_tokens: int
     output_tokens: int
     mean_seconds: float | None
-    cases: list[CaseSummary]
+    tasks: list[TaskSummary]
 
 
-class CaseDelta(TypedDict):
-    case_id: str
+class TaskDelta(TypedDict):
+    task_id: str
     a: float
     b: float
 
@@ -122,14 +166,22 @@ class Comparison(TypedDict):
     delta: float | None
     ci95: tuple[float, float] | None
     verdict: str
-    changed: list[CaseDelta]
+    changed: list[TaskDelta]
 
 
 Target = Callable[[str, str], AsyncIterator[dict[str, Any]]]
 """(thread_id, user message) -> the agent's event stream for that turn."""
 
-Judge = Callable[[str, str], Awaitable[tuple[bool, str]]]
-"""(rubric, transcript) -> (passed, reasoning)."""
+Verdict = Literal["pass", "fail", "unknown"]
+
+Judge = Callable[[str, str], Awaitable[tuple[Verdict, str]]]
+"""(rubric, transcript) -> (verdict, reasoning). unknown: the transcript cannot settle it."""
+
+Seed = Callable[[str, dict[str, str]], Awaitable[None]]
+"""(thread_id, files) -> puts the files into that conversation's file system."""
+
+Outcome = Callable[[str], Awaitable[dict[str, str]]]
+"""thread_id -> that conversation's file system now, path -> text."""
 
 Meter = Callable[[], AbstractContextManager[Callable[[], dict[str, dict[str, Any]]]]]
 """Context manager that counts tokens used inside it. Yields a reader: model name -> counts."""
@@ -140,6 +192,8 @@ class Backend:
     """The system under test plus the things needed to score it. Tests swap in fakes."""
 
     target: Target
+    seed: Seed
+    outcome: Outcome
     judge: Judge
     meter: Meter
     info: dict[str, Any]
@@ -154,7 +208,7 @@ class RunOptions:
     retries: int = 1
     max_consecutive_errors: int = 5
     label: str = ""
-    case_ids: tuple[str, ...] = ()
+    task_ids: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
     resume: str | None = None
 
@@ -168,23 +222,29 @@ class EvalSettings:
 
 __all__ = [
     "Backend",
-    "Case",
-    "CaseDelta",
-    "CaseSummary",
+    "Task",
+    "TaskDelta",
+    "TaskSummary",
     "Check",
     "CheckResult",
     "Comparison",
     "EvalError",
+    "Evidence",
     "EvalSettings",
     "Judge",
     "Manifest",
     "Meter",
+    "Outcome",
+    "Reference",
     "RunOptions",
+    "Seed",
     "Status",
     "Step",
     "Suite",
+    "SuiteKind",
     "Summary",
     "Target",
     "Trial",
     "Turn",
+    "Verdict",
 ]

@@ -10,8 +10,9 @@ from typing import Any
 from ..service import *  # noqa: F403
 from ..service import (
     Backend,
-    Case,
+    Task,
     EvalError,
+    Evidence,
     Manifest,
     RunOptions,
     Trial,
@@ -23,6 +24,7 @@ from ..service import (
     read_manifest,
     read_trials,
     resolve_run,
+    score,
     settings,
     summarize,
     validate,
@@ -55,9 +57,11 @@ def _record(turn: Turn, event: dict[str, Any]) -> None:
         raise _AgentError(event["message"])
 
 
-async def _attempt(case: Case, number: int, backend: Backend, timeout: float) -> Trial:
+async def _attempt(task: Task, number: int, backend: Backend, timeout: float) -> Trial:
     turns: list[Turn] = []
+    files: dict[str, str] = {}
     usage: dict[str, dict[str, Any]] = {}
+    first_text: float | None = None
     error: str | None = None
     thread_id = uuid.uuid4().hex  # A fresh conversation for every attempt.
     started = time.monotonic()
@@ -66,11 +70,16 @@ async def _attempt(case: Case, number: int, backend: Backend, timeout: float) ->
         with backend.meter() as read_usage:
             try:
                 async with asyncio.timeout(timeout):
-                    for message in case.turns:
+                    if task.files:
+                        await backend.seed(thread_id, dict(task.files))
+                    for message in task.turns:
                         turn: Turn = {"user": message, "steps": []}
                         turns.append(turn)
                         async for event in backend.target(thread_id, message):
+                            if first_text is None and event.get("type") == "text":
+                                first_text = round(time.monotonic() - started, 3)
                             _record(turn, event)
+                    files = await backend.outcome(thread_id)
             finally:
                 usage = read_usage()
     except TimeoutError:
@@ -80,25 +89,31 @@ async def _attempt(case: Case, number: int, backend: Backend, timeout: float) ->
     seconds = round(time.monotonic() - started, 3)
 
     checks = []
+    credit: float | None = None
+    passed = False
     if error is None:
         try:
-            checks = await grade(case, turns, backend.judge)
-        except Exception as failure:  # Boundary: a judge failure also leaves the trial unscored.
+            checks = await grade(task, Evidence(turns=turns, files=files), backend.judge)
+            credit, passed = score(task, checks)
+        except Exception as failure:  # Boundary: a judge failure or "unknown" also leaves the trial unscored.
             error = f"grading failed: {type(failure).__name__}: {failure}"
-    status = "error" if error else "pass" if all(c["passed"] for c in checks) else "fail"
+    status = "error" if error else "pass" if passed else "fail"
     return {
-        "case_id": case.id,
+        "task_id": task.id,
         "trial": number,
         "status": status,
+        "score": None if error else credit,
         "checks": checks,
         "turns": turns,
+        "files": files,
         "error": error,
         "seconds": seconds,
+        "seconds_to_first_text": first_text,
         "usage": usage,
     }
 
 
-def _start(options: RunOptions, backend: Backend) -> tuple[Manifest, list[Case]]:
+def _start(options: RunOptions, backend: Backend) -> tuple[Manifest, list[Task]]:
     """Create the run folder, or reopen it. A resumed run keeps the settings it started with."""
     if options.resume:
         manifest = read_manifest(resolve_run(options.resume))
@@ -108,21 +123,21 @@ def _start(options: RunOptions, backend: Backend) -> tuple[Manifest, list[Case]]
         for key in ("model", "system_prompt"):
             if backend.info.get(key) != manifest["backend"].get(key):
                 raise EvalError(f'{key} differs from the one {manifest["run_id"]} started with; start a new run')
-        wanted = set(manifest["case_ids"])
-        return manifest, [c for c in suite.cases if c.id in wanted]
+        wanted = set(manifest["task_ids"])
+        return manifest, [c for c in suite.tasks if c.id in wanted]
 
     suite = load_suite(options.suite)
     validate(suite)
-    unknown = set(options.case_ids) - {c.id for c in suite.cases}
+    unknown = set(options.task_ids) - {c.id for c in suite.tasks}
     if unknown:
-        raise EvalError(f"no such case(s) in {suite.name}: {', '.join(sorted(unknown))}")
-    cases = [
+        raise EvalError(f"no such task(s) in {suite.name}: {', '.join(sorted(unknown))}")
+    tasks = [
         c
-        for c in suite.cases
-        if (not options.case_ids or c.id in options.case_ids) and (not options.tags or set(options.tags) & set(c.tags))
+        for c in suite.tasks
+        if (not options.task_ids or c.id in options.task_ids) and (not options.tags or set(options.tags) & set(c.tags))
     ]
-    if not cases:
-        raise EvalError("no cases match the filters")
+    if not tasks:
+        raise EvalError("no tasks match the filters")
     if options.trials < 1 or options.concurrency < 1:
         raise EvalError("trials and concurrency must be at least 1")
     now = datetime.now(timezone.utc)
@@ -131,38 +146,39 @@ def _start(options: RunOptions, backend: Backend) -> tuple[Manifest, list[Case]]
         "run_id": "-".join(filter(None, [stamp, suite.name, options.label, uuid.uuid4().hex[:4]])),
         "label": options.label,
         "suite": options.suite,
+        "suite_kind": suite.kind,
         "suite_sha256": suite.sha256,
-        "case_ids": [c.id for c in cases],
+        "task_ids": [c.id for c in tasks],
         "trials": options.trials,
         "concurrency": options.concurrency,
         "timeout": options.timeout,
         "retries": options.retries,
-        "started_at": now.isoformat(timespec="seconds"),
+        "started_at": now.isoformat(timespec="microseconds"),
         "judge_model": settings.judge_model,
         "backend": backend.info,
     }
     create_run(manifest)
-    return manifest, cases
+    return manifest, tasks
 
 
 async def run_suite(options: RunOptions, backend: Backend, progress: Progress | None = None) -> str:
     """Run every pending trial, saving each as it finishes. Returns the run id."""
-    manifest, cases = _start(options, backend)
+    manifest, tasks = _start(options, backend)
     run_id = manifest["run_id"]
-    scored = {(t["case_id"], t["trial"]) for t in read_trials(run_id) if t["status"] != "error"}
-    pending = [(c, n) for n in range(1, manifest["trials"] + 1) for c in cases if (c.id, n) not in scored]
+    scored = {(t["task_id"], t["trial"]) for t in read_trials(run_id) if t["status"] != "error"}
+    pending = [(c, n) for n in range(1, manifest["trials"] + 1) for c in tasks if (c.id, n) not in scored]
     gate = asyncio.Semaphore(manifest["concurrency"])
     finished = 0
     errors_in_a_row = 0
     stopped = False
 
-    async def one(case: Case, number: int) -> None:
+    async def one(task: Task, number: int) -> None:
         nonlocal finished, errors_in_a_row, stopped
         async with gate:
             if stopped:  # Trials already waiting must not start after the run is stopped.
                 return
             for _ in range(manifest["retries"] + 1):
-                trial = await _attempt(case, number, backend, manifest["timeout"])
+                trial = await _attempt(task, number, backend, manifest["timeout"])
                 if trial["status"] != "error":
                     break
             append_trial(run_id, trial)
@@ -180,13 +196,13 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
 
     try:
         async with asyncio.TaskGroup() as group:
-            for case, number in pending:
-                group.create_task(one(case, number))
+            for task, number in pending:
+                group.create_task(one(task, number))
     except ExceptionGroup as group:
         ours = group.subgroup(EvalError)
         raise (ours.exceptions[0] if ours else group) from None
     finally:
-        write_summary(run_id, summarize(read_trials(run_id), manifest["case_ids"], manifest["trials"]))
+        write_summary(run_id, summarize(read_trials(run_id), manifest["task_ids"], manifest["trials"]))
     return run_id
 
 

@@ -31,7 +31,21 @@ def gmail_tools() -> list[Any]:
     """The Gmail tools, acting as the configured user. Empty without a Composio key."""
     if not gmail_available():
         return []
-    return list(_client().tools.get(settings.user_id, tools=GMAIL_TOOLS))
+    return [_report_errors(tool) for tool in _client().tools.get(settings.user_id, tools=GMAIL_TOOLS)]
+
+
+def _report_errors(tool: Any) -> Any:
+    """Composio raises on failure (no linked account, bad arguments). Hand the agent the message instead."""
+    run = tool.func
+
+    def guarded(**kwargs: Any) -> Any:
+        try:
+            return run(**kwargs)
+        except Exception as error:  # Boundary: an outside service.
+            return f"Error: {error}"
+
+    tool.func = guarded
+    return tool
 
 
 def gmail_connected() -> bool:
@@ -45,5 +59,5 @@ def gmail_connected() -> bool:
 
 def gmail_connect_url() -> str:
     """A Google sign-in link for the configured user."""
-    request = _client().toolkits.authorize(user_id=settings.user_id, toolkit="gmail")
-    return request.redirect_url
+    session = _client().create(user_id=settings.user_id, toolkits=["gmail"])
+    return session.authorize("gmail").redirect_url

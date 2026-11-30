@@ -35,7 +35,7 @@ def _messages(update: Any) -> list[Any]:
     return messages if isinstance(messages, list) else [messages]
 
 
-def _search_events(chunk: AIMessageChunk, seen: set[str]) -> list[Event]:
+def _search_events(chunk: AIMessage, seen: set[str]) -> list[Event]:
     """Web search runs on the model provider's side, so it arrives as content blocks, not tool messages."""
     if not isinstance(chunk.content, list):
         return []
@@ -44,9 +44,12 @@ def _search_events(chunk: AIMessageChunk, seen: set[str]) -> list[Event]:
         if not isinstance(block, dict):
             continue
         kind, call_id = block.get("type"), block.get("id") or block.get("tool_use_id") or ""
-        if kind == "server_tool_use" and block.get("name") == "web_search" and call_id not in seen:
-            seen.add(call_id)
-            events.append({"type": "tool", "id": call_id, "name": "web_search", "input": _as_text(block.get("input"))})
+        if kind == "server_tool_use" and block.get("name") == "web_search":
+            # Sent once when the search starts, and again (same id) once its query is complete.
+            query = (block.get("input") or {}).get("query", "")
+            if call_id not in seen or query:
+                seen.add(call_id)
+                events.append({"type": "tool", "id": call_id, "name": "web_search", "input": query})
         elif kind == "web_search_tool_result" and call_id in seen:
             results = block.get("content")
             sources = [f"{r.get('title')}\n{r.get('url')}" for r in results if isinstance(r, dict)] if isinstance(results, list) else []
@@ -87,6 +90,9 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
                     continue
                 for message in _messages(update):
                     if isinstance(message, AIMessage):
+                        for event in _search_events(message, searches):
+                            if event["type"] == "tool":
+                                yield event
                         for call in message.tool_calls:
                             call_id = call["id"] or ""
                             calls.append((call_id, call["name"]))

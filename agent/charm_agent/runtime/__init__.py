@@ -1,26 +1,53 @@
 """Layer 6: runtime. Runs one live turn and turns it into a stream of events. Imports: service."""
 
 import json
+import logging
 from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
 from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
-from ..service import ChatRequest, Event, ResumeRequest, Settings, build_agent, resume_input, settings
+from ..service import ChatRequest, Event, ResumeRequest, Settings, build_agent, open_linkedin, resume_input, settings
 
 _agent = None
+_stack: AsyncExitStack | None = None
+_linkedin_ready = False
 
 
-def _get_agent():
-    global _agent
-    if _agent is None:
-        _agent = build_agent()
-    return _agent
+def linkedin_ready() -> bool:
+    return _linkedin_ready
+
+
+async def startup() -> None:
+    """Build the agent once. With LinkedIn on, its server session stays open until shutdown()."""
+    global _agent, _stack, _linkedin_ready
+    stack = AsyncExitStack()
+    tools: list[Any] = []
+    if settings.linkedin:
+        try:
+            tools = await open_linkedin(stack)
+            _linkedin_ready = True
+        except Exception as error:  # Boundary: a broken LinkedIn server must not stop the agent.
+            await stack.aclose()
+            stack = AsyncExitStack()
+            logging.getLogger("uvicorn.error").error("LinkedIn tools unavailable, starting without them: %s: %s", type(error).__name__, error)
+    _stack = stack
+    _agent = build_agent(tools)
+
+
+async def shutdown() -> None:
+    global _agent, _stack, _linkedin_ready
+    if _stack:
+        await _stack.aclose()
+    _agent, _stack, _linkedin_ready = None, None, False
 
 
 def _as_text(value: Any) -> str:
     if isinstance(value, str):
         return value
+    if isinstance(value, list) and all(isinstance(b, dict) and b.get("type") == "text" for b in value):
+        return "\n".join(str(b.get("text", "")) for b in value)
     try:
         return json.dumps(value, ensure_ascii=False, default=str)
     except TypeError:
@@ -62,7 +89,7 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
     searches: set[str] = set()
     calls: list[tuple[str, str]] = []  # (id, name) of every tool call this turn, for matching approvals
     try:
-        async for mode, data in _get_agent().astream(graph_input, config=config, stream_mode=["messages", "updates"]):
+        async for mode, data in _agent.astream(graph_input, config=config, stream_mode=["messages", "updates"]):
             if mode == "messages":
                 chunk, meta = data
                 # Only the main agent's own output. Subagent output stays inside its tool result.
@@ -113,4 +140,4 @@ def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
     return _stream(resume_input(request.decisions), request.thread_id)
 
 
-__all__ = ["ChatRequest", "Event", "ResumeRequest", "Settings", "resume_turn", "run_turn", "settings"]
+__all__ = ["ChatRequest", "Event", "ResumeRequest", "Settings", "linkedin_ready", "resume_turn", "run_turn", "settings", "shutdown", "startup"]

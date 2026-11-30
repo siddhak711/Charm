@@ -2,13 +2,24 @@
 
 import json
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 
-from ..runtime import ChatRequest, Event, ResumeRequest, resume_turn, run_turn, settings
+from ..runtime import ChatRequest, Event, ResumeRequest, linkedin_ready, resume_turn, run_turn, settings, shutdown, startup
 
-app = FastAPI(title="Charm agent")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    await startup()
+    try:
+        yield
+    finally:
+        await shutdown()
+
+
+app = FastAPI(title="Charm agent", lifespan=lifespan)
 
 
 def _respond(events: AsyncIterator[Event]) -> StreamingResponse:
@@ -24,7 +35,7 @@ def _respond(events: AsyncIterator[Event]) -> StreamingResponse:
 
 @app.get("/health")
 def health() -> dict[str, object]:
-    return {"ok": True, "model": settings.model, "has_api_key": settings.has_api_key}
+    return {"ok": True, "model": settings.model, "has_api_key": settings.has_api_key, "linkedin": linkedin_ready()}
 
 
 @app.post("/chat")

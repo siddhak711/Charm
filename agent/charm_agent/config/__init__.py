@@ -25,6 +25,7 @@ settings = Settings(
     host=os.environ.get("CHARM_AGENT_HOST", "127.0.0.1"),
     port=int(os.environ.get("CHARM_AGENT_PORT", "8123")),
     has_api_key=bool(os.environ.get("ANTHROPIC_API_KEY")),
+    linkedin=os.environ.get("CHARM_LINKEDIN") == "1",
 )
 
 __all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "Settings", "settings"]

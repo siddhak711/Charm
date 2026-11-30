@@ -11,6 +11,7 @@ dependencies = [
   "python-dotenv",
   "composio>=0.35.0",
   "composio-langchain>=0.35.0",
+  "langchain-mcp-adapters>=0.3.2",
 ]
 
 [tool.uv]

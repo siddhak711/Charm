@@ -537,6 +537,47 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(out.strip(), "every trial passed")
 
 
+class Dashboard(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def test_the_page_holds_every_run_grouped_by_section(self):
+        from charm_evals.interface import build_dashboard
+        from charm_evals.service import run_data
+
+        def one(task_id, section, value):
+            return {"id": task_id, "title": f"Title {task_id}", "tags": [f"section:{section}", "difficulty:3"], "turns": ["x"],
+                    "checks": [{"type": "contains", "value": value, "gate": True, "label": "G1 says it"}, {"type": "tool_called", "name": "current_time", "points": 100, "label": "used the clock"}]}
+
+        tasks = [one("a", "trust", "12:00"), one("b", "trust", "zebra"), one("c", "logistics", "12:00")]
+        made, _ = backend(lambda m, n: GOOD)
+        code, out, err = cli(["run", suite_file(self.folder.name, tasks), "--trials", "2", "--label", "first"], made)
+        self.assertIn("dashboard:", err)
+        run_id = run_id_of(out)
+        data = run_data(read_manifest(run_id), read_trials(run_id), transcripts=True)
+        sections = {s["name"]: s for s in data["sections"]}
+        self.assertEqual((sections["trust"]["passed"], sections["trust"]["scored"], sections["trust"]["rate"]), (2, 4, 0.5))
+        self.assertEqual(sections["logistics"]["rate"], 1.0)
+        self.assertEqual((data["overall"]["items"], data["overall"]["passed"], data["overall"]["none"]), (3, 4, 1))
+        task = {t["id"]: t for t in data["tasks"]}["b"]
+        self.assertEqual((task["title"], task["section"], task["difficulty"], task["passed"], task["failed"], task["credit"]), ("Title b", "trust", "3", 0, 2, 0.0))
+        self.assertEqual([(c["name"], c["gate"], c["pass"], c["fail"]) for c in task["checks"]], [("G1 says it", True, 0, 2), ("used the clock", False, 2, 0)])
+        self.assertIn("USER: x", data["transcripts"]["b#1"])
+        self.assertEqual(data["tools"][0], {"name": "current_time", "calls": 6, "trials": 6})
+        page = build_dashboard(Path(self.folder.name) / "page.html").read_text()
+        self.assertNotIn("__DATA__", page)
+        self.assertIn("Title b", page)
+
+    def test_text_that_would_end_the_script_block_is_escaped(self):
+        from charm_evals.interface import build_dashboard
+
+        task = {"id": "x", "turns": ["say </script><b>hi"], "checks": [{"type": "contains", "value": "12:00"}]}
+        cli(["run", suite_file(self.folder.name, [task])], backend(lambda m, n: GOOD)[0])
+        page = build_dashboard(Path(self.folder.name) / "page.html").read_text()
+        self.assertEqual(page.count("</script>"), 2)  # Only the page's own two closing tags.
+
+
 class Suites(unittest.TestCase):
     def test_every_checked_in_suite_is_valid(self):
         names = list_suites()
@@ -585,6 +626,15 @@ class Stats(unittest.TestCase):
         self.assertAlmostEqual(result["cost_usd"], 2.65)
         self.assertEqual((result["retried_attempts"], result["total_seconds"]), (1, 3.0))
         self.assertEqual(result["input_tokens"], 1_100_000)
+
+    def test_bootstrap_resamples_tasks_and_is_repeatable(self):
+        from charm_evals.service import bootstrap
+
+        self.assertIsNone(bootstrap([1.0]))
+        self.assertEqual(bootstrap([1.0, 1.0, 1.0]), (1.0, 1.0))
+        low, high = bootstrap([0.0, 0.2, 0.6, 1.0, 1.0])
+        self.assertTrue(0.0 <= low < 0.56 < high <= 1.0)
+        self.assertEqual(bootstrap([0.0, 0.2, 0.6, 1.0, 1.0]), (low, high))  # Same run, same interval.
 
     def test_old_records_without_cost_fields_still_summarize(self):
         result = summarize([self.trial("a", 1, "pass")], ["a"], 1)

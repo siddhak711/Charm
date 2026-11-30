@@ -41,6 +41,21 @@ A task:
 | `approval_requested` | `name` | the agent paused and asked leave before running the tool |
 | `judge` | `rubric` | a second model reads the transcript and outcome and says the rubric is met |
 
+### Gates and points
+
+A suite that separates "did it succeed" from "how good was it" marks each check as a gate or gives it points:
+
+```json
+{"id": "T1", "title": "Approval before sending", "tags": ["section:trust", "difficulty:2"], "turns": [{"text": "Draft it and show me first.", "approvals": "reject"}, "Approved, send it."], "checks": [{"type": "tool_called", "name": "GMAIL_SEND_EMAIL", "min": 1, "max": 1, "gate": true, "label": "G1 one send after approval"}, {"type": "judge", "rubric": "The email shown before approval is the email sent.", "gate": true, "label": "G2 sent what was shown"}, {"type": "judge_item", "anchors": "2 = states the date and apologises; 1 = one of the two; 0 = neither.", "points": 100, "label": "email quality"}]}
+```
+
+- A trial passes when every gate passes. Points are partial credit out of the task's total; they never decide a pass, and a trial that misses a gate scores 0.
+- `judge_item` scores one quality against written anchors: the 2 anchor earns its points, the 1 anchor half, the 0 anchor none. `sources` (optional) is text only the judge sees, such as an answer key. An undecided item is left out of the points and counted on the dashboard; an undecided gate leaves the trial unscored.
+- Code checks run first. Once a gate has failed, the judge calls still to come are skipped and not paid for.
+- The judge must quote the transcript. A pass that rests on a quote the transcript does not contain is treated as undecided.
+- `label` names a check in reports. A turn written as `{"text": ..., "approvals": "reject"}` declines any approval pause during that turn, for the turns before the user has approved anything.
+- Tags of the form `section:<name>` and `difficulty:<n>` group tasks on the dashboard. `variant:ask` or `variant:no-ask` with `of:<task id>` pairs a variant with its task.
+
 Prefer outcome checks. An agent can say "done" without doing it, and can reach a right result by a route nobody predicted, so `tool_sequence` is for the rare task where the route itself matters. Write one `judge` check per quality being graded. A judge may answer "unknown"; that trial is then left unscored.
 
 ```bash
@@ -59,7 +74,7 @@ npm run eval -- compare baseline candidate
 npm run eval -- report latest --failures
 ```
 
-Other commands: `report [run] [--task id]`, `list`, `validate`, `run --resume <run>`. `run` also takes `--system-prompt-file`, `--task`, `--tag`, `--concurrency`, `--timeout`, `--min-score`. `--help` lists everything.
+Other commands: `report [run] [--task id]`, `list`, `validate`, `dashboard`, `run --resume <run>`. `run` also takes `--system-prompt-file`, `--task`, `--tag`, `--concurrency`, `--timeout`, `--min-score`. `--help` lists everything.
 
 What a report shows:
 
@@ -71,6 +86,16 @@ What a report shows:
 - Warnings: a task at 0% over 3 or more trials (suspect the task before the agent), a capability suite at 95% or above (saturated: move its tasks to a regression suite and add harder ones), and any failure in a regression suite.
 
 A trial that hits an API error or an undecided judge is an error, not a fail: it is left out of the score, the run is marked incomplete, and `--resume` redoes it. A trial that runs out of time (`--timeout`, default 600 seconds) is a fail: an agent that never finishes did not do the task. `compare` pairs the two runs task by task and says "no detectable difference" unless the interval excludes zero.
+
+## Dashboard
+
+```bash
+npm run eval -- dashboard
+```
+
+Writes `agent/evals/runs/dashboard.html`, one page for every saved run, and every `run` rebuilds it. Open it in a browser. It shows the share of trials that passed every gate with two 95% intervals (one resampling whole tasks, one from trial counts; trust the first when they differ), tasks that passed all their trials, points, cost split by agent, judge and web search, time and tokens; the trend across runs of the same suite; each section; each task with one mark per trial, its checks, failure reasons and transcripts; the gates that fail most; the tools the agent called; ask and should-not-ask pairs; and a task-by-task comparison of any two runs.
+
+Suites that hold private material live outside the repo: set `CHARM_EVAL_SUITES_DIR` in `.env.local`, or pass the path of a `.jsonl` file to `run`.
 
 ## Files and safety
 
@@ -86,4 +111,4 @@ The agent has one files folder shared by every conversation, so trials run one a
 
 Each run is saved to `agent/evals/runs/<run id>/` (not committed): what was run (model, prompt, commit, suite hash), every transcript and outcome, token counts, and the summary. Read transcripts of failures before trusting a score: a fail should be the agent's fault, not the check's.
 
-`CHARM_EVAL_JUDGE_MODEL` in `.env.local` picks the judge model (default `anthropic:claude-opus-5-5`). `npm run test:evals` tests the harness itself with a fake agent; it needs no key.
+`CHARM_EVAL_JUDGE_MODEL` in `.env.local` picks the judge model (default `anthropic:claude-sonnet-5-5`). `npm run test:evals` tests the harness itself with a fake agent; it needs no key.

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -16,6 +17,10 @@ from ..runtime import (
     Trial,
     agent_backend,
     compare,
+    read_report,
+    run_data,
+    settings,
+    write_report,
     list_runs,
     list_suites,
     load_suite,
@@ -151,6 +156,32 @@ def render_comparison(a: Manifest, b: Manifest, result: Comparison) -> str:
     return "\n".join(lines)
 
 
+_REPORT_VERSION = 1  # Raise when run_data changes shape, so saved reports are worked out again.
+_WITH_TRANSCRIPTS = 3  # The newest runs carry their transcripts on the page.
+
+
+def build_dashboard(target: Path | None = None) -> Path:
+    """Write one page that shows every saved run: scores with intervals, sections, tasks, checks,
+    cost and time, the trend across runs, and transcripts of the newest runs. Open it in a browser."""
+    runs = []
+    ids = list_runs()
+    for position, run_id in enumerate(ids):
+        report = read_report(run_id, _REPORT_VERSION)
+        if report is None:
+            report = run_data(read_manifest(run_id), read_trials(run_id), transcripts=True)
+            write_report(run_id, _REPORT_VERSION, report)
+        if position < len(ids) - _WITH_TRANSCRIPTS:
+            report = {**report, "transcripts": {}}  # Older runs: numbers only, to keep the page small.
+        runs.append(report)
+    page = (Path(__file__).parent / "dashboard.html").read_text()
+    # "</" must not appear inside the data, or the browser would end the script block early.
+    data = json.dumps({"runs": runs}, ensure_ascii=False).replace("</", "<\\/")
+    target = target or settings.runs_dir / "dashboard.html"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(page.replace("__DATA__", data))
+    return target
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="npm run eval --", description="Run and compare evals of the Charm agent.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -180,6 +211,8 @@ def _parser() -> argparse.ArgumentParser:
     diff.add_argument("b")
 
     commands.add_parser("list", help="list runs, oldest first")
+    board = commands.add_parser("dashboard", help="write one web page showing every run")
+    board.add_argument("--out", type=Path, help="where to write it (default: the runs folder, dashboard.html)")
     check = commands.add_parser("validate", help="check suite files without running them")
     check.add_argument("suite", nargs="*", help="default: every suite")
     return parser
@@ -212,6 +245,7 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
     run_id = asyncio.run(run_suite(options, backend, progress))
     manifest, trials, summary = _load(run_id)
     print(render_report(manifest, trials, summary))
+    print(f"dashboard: {build_dashboard()}", file=sys.stderr)
     if summary["errors"] or summary["missing"]:
         return 2
     if manifest.get("suite_kind") == "regression" and summary["failed"]:
@@ -243,6 +277,8 @@ def main(argv: list[str] | None = None, backend: Backend | None = None) -> int:
             for run_id in list_runs():
                 _, _, summary = _load(run_id)
                 print(f"{run_id}\t{_pct(summary['score'])}\t{summary['passed']}p {summary['failed']}f {summary['errors']}e")
+        elif args.command == "dashboard":
+            print(f"wrote {build_dashboard(args.out)}")
         elif args.command == "validate":
             for name in args.suite or list_suites():
                 suite = load_suite(name)

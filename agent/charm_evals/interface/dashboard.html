@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Charm evals</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --series: #257de0; --series-wash: rgba(37,125,224,0.10); --muted: #c2c2c2; --track: #cce3fd;
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --good-text: #006c10;
+  --seg-1: #257de0; --seg-2: #f47230; --seg-3: #00b894;
+  --wash: rgba(11,11,11,0.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --series: #338ced; --series-wash: rgba(51,140,237,0.14); --muted: #474747; --track: #0e3d7e;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --good-text: #53c556;
+    --seg-1: #338ced; --seg-2: #e76624; --seg-3: #00a888;
+    --wash: rgba(255,255,255,0.05);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 60px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 2px; }
+.sub { color: var(--ink-2); font-size: 13px; margin: 0 0 12px; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; align-items: end; }
+.filters label { display: grid; gap: 3px; font-size: 12px; color: var(--ink-2); min-width: 0; max-width: 100%; }
+.filters { max-width: 100%; }
+.filters label { flex: 0 1 auto; }
+.filters select { width: 100%; max-width: min(100%, 520px); text-overflow: ellipsis; }
+.rank, .meter, .tiles, .two { min-width: 0; }
+.card, .tile { min-width: 0; overflow-wrap: anywhere; }
+select, button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+button { cursor: pointer; }
+button:hover, tr.task:hover { background: var(--wash); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tile .label { color: var(--ink-2); font-size: 12px; }
+.tile .value { font-size: 26px; font-weight: 600; margin: 2px 0; }
+.tile.hero .value { font-size: 48px; line-height: 1.05; }
+.tile .note { color: var(--ink-2); font-size: 12px; }
+.tile.hero { grid-column: span 2; }
+@media (max-width: 520px) { .tile.hero { grid-column: span 1; } }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-2); font-size: 12px; margin: -6px 0 14px; }
+.facts b { color: var(--ink); font-weight: 600; }
+.flag { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin: 0 8px 8px 0; font-size: 13px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--ink-2); font-weight: 500; font-size: 12px; white-space: nowrap; }
+th.sort { cursor: pointer; user-select: none; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.task { cursor: pointer; }
+.scroll { overflow-x: auto; }
+.meter { display: grid; grid-template-columns: minmax(110px, 170px) minmax(120px, 1fr) minmax(190px, auto); gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.meter:last-child { border-bottom: 0; }
+.meter .name { font-weight: 500; text-transform: capitalize; }
+.meter .fig { color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.meter .fig b { color: var(--ink); font-weight: 600; }
+@media (max-width: 640px) { .meter { grid-template-columns: 1fr; } }
+.bar { height: 10px; border-radius: 5px; background: var(--track); position: relative; overflow: hidden; }
+.bar > i { position: absolute; inset: 0 auto 0 0; background: var(--series); border-radius: 5px; }
+.bar.plain { background: var(--wash); }
+.seg { display: flex; gap: 2px; height: 8px; margin: 8px 0 6px; }
+.seg > i { border-radius: 4px; min-width: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); font-size: 12px; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
+.dots { display: inline-flex; gap: 3px; vertical-align: middle; }
+.detail { background: var(--wash); }
+.detail td { padding: 12px; }
+.detail h3 { font-size: 13px; margin: 10px 0 6px; }
+.detail h3:first-child { margin-top: 0; }
+pre { white-space: pre-wrap; word-break: break-word; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; max-height: 460px; overflow: auto; margin: 6px 0 0; }
+.status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.18); max-width: 300px; z-index: 5; display: none; }
+.tip b { font-size: 14px; }
+.tip .k { color: var(--ink-2); }
+svg text { fill: var(--ink-2); font-size: 11px; }
+.empty { color: var(--ink-2); padding: 8px 0; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }
+.rank { display: grid; grid-template-columns: minmax(90px, 240px) minmax(40px, 1fr) auto; gap: 6px 10px; align-items: center; font-size: 13px; }
+.rank .n { color: var(--ink-2); font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+.rank .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Charm evals</h1>
+    <span class="sub" id="generated"></span>
+  </header>
+  <div class="filters">
+    <label>Run<select id="run"></select></label>
+    <label>Compare with<select id="other"></select></label>
+    <label>Section<select id="section"></select></label>
+  </div>
+  <div class="facts" id="facts"></div>
+  <div id="flags"></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="card" id="compare" hidden></div>
+  <div class="card">
+    <h2>Progress across runs</h2>
+    <p class="sub" id="trend-sub"></p>
+    <div id="trend"></div>
+  </div>
+  <div class="card">
+    <h2>By section</h2>
+    <p class="sub">Share of trials that passed every gate. The interval resamples whole tasks, because trials of one task move together.</p>
+    <div id="sections"></div>
+  </div>
+  <div class="card">
+    <h2>Tasks</h2>
+    <p class="sub">One mark per trial. Select a row for its checks, failure reasons and transcripts. Select a column heading to sort.</p>
+    <div class="scroll"><table id="tasks"></table></div>
+  </div>
+  <div class="two">
+    <div class="card">
+      <h2>Gates that fail most</h2>
+      <p class="sub">How often each gate failed, over the trials where it was graded. A gate that fails every time deserves a look at the gate before the agent.</p>
+      <div id="gates"></div>
+    </div>
+    <div class="card">
+      <h2>Tools the agent used</h2>
+      <p class="sub">Calls across every trial of this run.</p>
+      <div id="tools"></div>
+    </div>
+  </div>
+  <div class="card" id="variants-card" hidden>
+    <h2>Ask and should-not-ask pairs</h2>
+    <p class="sub">An agent that always asks passes the first and fails the second. Read them together.</p>
+    <div class="scroll"><table id="variants"></table></div>
+  </div>
+</main>
+<div class="tip" id="tip"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const RUNS = DATA.runs;
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (key === "class") node.className = value;
+    else if (key === "style") node.style.cssText = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value !== null && value !== undefined && value !== false) node.setAttribute(key, value);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined) node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return node;
+}
+function svg(tag, attrs, ...kids) {
+  const node = document.createElementNS(NS, tag);
+  for (const [key, value] of Object.entries(attrs || {})) if (value !== null && value !== undefined) node.setAttribute(key, value);
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined) node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return node;
+}
+const pct = (v, digits = 0) => (v === null || v === undefined ? "n/a" : (100 * v).toFixed(digits) + "%");
+const range = (ci) => (ci ? pct(ci[0]) + " to " + pct(ci[1]) : "n/a");
+const money = (v) => (v === null || v === undefined ? "unknown" : v >= 100 ? "$" + v.toFixed(0) : v >= 1 ? "$" + v.toFixed(2) : "$" + v.toFixed(3));
+const secs = (v) => (v === null || v === undefined ? "n/a" : v >= 3600 ? (v / 3600).toFixed(1) + " h" : v >= 90 ? (v / 60).toFixed(1) + " min" : v.toFixed(0) + " s");
+const count = (v) => (v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e4 ? (v / 1e3).toFixed(0) + "K" : String(v));
+const day = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+// ---- tooltip
+const tip = $("tip");
+function showTip(event, rows) {
+  tip.replaceChildren(...rows.map(([value, label]) => el("div", {}, el("b", {}, value), " ", el("span", { class: "k" }, label))));
+  tip.style.display = "block";
+  const x = Math.min(event.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + "px";
+  tip.style.top = Math.max(8, event.clientY - tip.offsetHeight - 12) + "px";
+}
+const hideTip = () => (tip.style.display = "none");
+function hover(node, rows) {
+  node.setAttribute("tabindex", "0");
+  node.addEventListener("pointermove", (e) => showTip(e, rows()));
+  node.addEventListener("pointerleave", hideTip);
+  node.addEventListener("focus", () => { const r = node.getBoundingClientRect(); showTip({ clientX: r.left + r.width / 2, clientY: r.top }, rows()); });
+  node.addEventListener("blur", hideTip);
+  return node;
+}
+
+// ---- status marks: shape and label, never colour alone
+const STATUS = { pass: ["Passed", "var(--good)"], fail: ["Failed", "var(--critical)"], error: ["Not scored", "var(--warning)"], partial: ["Partly met", "var(--warning)"], unknown: ["Judge undecided", "var(--warning)"], skipped: ["Not graded", "var(--muted)"] };
+function mark(status, size = 12) {
+  const c = STATUS[status][1], h = size / 2;
+  const s = svg("svg", { width: size, height: size, viewBox: `0 0 ${size} ${size}`, role: "img", "aria-label": STATUS[status][0] });
+  if (status === "pass") s.append(svg("circle", { cx: h, cy: h, r: h - 1, fill: c }));
+  else if (status === "fail") s.append(svg("path", { d: `M2 2 L${size - 2} ${size - 2} M${size - 2} 2 L2 ${size - 2}`, stroke: c, "stroke-width": 2.4, "stroke-linecap": "round" }));
+  else if (status === "skipped") s.append(svg("rect", { x: 2, y: h - 1, width: size - 4, height: 2, rx: 1, fill: c }));
+  else s.append(svg("path", { d: `M${h} 1.5 L${size - 1} ${size - 1.5} L1 ${size - 1.5} Z`, fill: c }));
+  return s;
+}
+const statusLabel = (status) => el("span", { class: "status" }, mark(status), STATUS[status][0]);
+
+// ---- state
+const state = { run: RUNS.length - 1, other: -1, section: "", sort: "id", dir: 1, open: new Set() };
+const current = () => RUNS[state.run];
+const visible = (run) => run.tasks.filter((t) => !state.section || t.section === state.section);
+
+function fillSelectors() {
+  $("run").replaceChildren(...RUNS.map((r, i) => el("option", { value: i }, `${day(r.started_at)} · ${r.suite}${r.label ? " · " + r.label : ""} · ${r.model || ""}`)).reverse());
+  $("run").value = state.run;
+  const same = RUNS.map((r, i) => [r, i]).filter(([r, i]) => i !== state.run);
+  $("other").replaceChildren(el("option", { value: -1 }, "Nothing"), ...same.map(([r, i]) => el("option", { value: i }, `${day(r.started_at)} · ${r.suite}${r.label ? " · " + r.label : ""} · ${r.model || ""}`)).reverse());
+  $("other").value = same.some(([, i]) => i === state.other) ? state.other : -1;
+  state.other = Number($("other").value);
+  const names = [...new Set(current().tasks.map((t) => t.section))];
+  if (!names.includes(state.section)) state.section = "";
+  $("section").replaceChildren(el("option", { value: "" }, "All sections"), ...names.map((n) => el("option", { value: n }, n)));
+  $("section").value = state.section;
+}
+
+// ---- pieces
+function group(tasks, k) {
+  const passed = tasks.reduce((a, t) => a + t.passed, 0), scored = tasks.reduce((a, t) => a + t.passed + t.failed, 0);
+  const rated = tasks.filter((t) => t.rate !== null);
+  return {
+    passed, scored, errors: tasks.reduce((a, t) => a + t.errors, 0),
+    rate: rated.length ? rated.reduce((a, t) => a + t.rate, 0) / rated.length : null,
+    allK: rated.filter((t) => t.passed === k && t.failed === 0).length, none: rated.filter((t) => t.passed === 0).length, items: tasks.length,
+    cost: tasks.some((t) => t.cost === null) ? null : tasks.reduce((a, t) => a + t.cost, 0),
+    seconds: tasks.reduce((a, t) => a + t.trials.reduce((b, r) => b + r.seconds, 0), 0),
+    trials: tasks.reduce((a, t) => a + t.trials.length, 0),
+    credit: (() => { const c = tasks.filter((t) => t.credit !== null); return c.length ? c.reduce((a, t) => a + t.credit, 0) / c.length : null; })(),
+  };
+}
+
+function renderFacts() {
+  const r = current();
+  const fact = (k, v) => el("span", {}, k + " ", el("b", {}, v));
+  $("facts").replaceChildren(
+    fact("Agent model", r.model || "unknown"), fact("Judge", r.judge_model || "none"), fact("Suite", r.suite),
+    fact("Trials per task", r.k), fact("Code", (r.commit || "unknown") + (r.dirty ? " + uncommitted changes" : "")),
+    fact("Account tools", r.account_tools.length ? r.account_tools.length : "none"),
+  );
+  $("generated").textContent = `${RUNS.length} run${RUNS.length === 1 ? "" : "s"} on file`;
+}
+
+function renderFlags() {
+  const r = current(), s = r.summary, flags = [];
+  if (s.errors || s.missing) flags.push(["error", `Incomplete: ${s.errors} trial(s) not scored and ${s.missing} not run. The pass rate leaves them out.`]);
+  const dead = r.tasks.filter((t) => t.passed === 0 && t.failed >= 3).length;
+  if (dead) flags.push(["unknown", `${dead} task(s) failed every trial. Check the task and its gates before reading that as the agent's failure.`]);
+  const undecided = r.tasks.reduce((a, t) => a + t.checks.reduce((b, c) => b + c.unknown, 0), 0);
+  if (undecided) flags.push(["unknown", `The judge was undecided on ${undecided} graded item(s). Those need a person.`]);
+  if (s.cost_usd === null) flags.push(["unknown", `Cost unknown: no price on file for ${s.unpriced_models.join(", ")}.`]);
+  if (r.kind !== "regression" && s.score !== null && s.score >= 0.95 && !s.errors && !s.missing) flags.push(["pass", "At 95% or above this suite no longer shows improvement. Add harder tasks."]);
+  $("flags").replaceChildren(...flags.map(([status, text]) => el("div", { class: "flag" }, mark(status), text)));
+}
+
+function renderTiles() {
+  const r = current(), k = r.k, whole = !state.section;
+  const g = group(visible(r), k);
+  const sec = whole ? r.overall : r.sections.find((x) => x.name === state.section);
+  const s = r.summary;
+  const tiles = [
+    el("div", { class: "tile hero" }, el("div", { class: "label" }, "Trials that passed every gate"), el("div", { class: "value" }, pct(g.rate)),
+      el("div", { class: "note" }, `${g.passed} of ${g.scored} scored trials · 95% interval ${range(sec && sec.bootstrap)} resampling tasks, ${range(sec && sec.wilson)} from trial counts`)),
+    el("div", { class: "tile" }, el("div", { class: "label" }, `Tasks passing all ${k} trial${k === 1 ? "" : "s"}`), el("div", { class: "value" }, `${g.allK} of ${g.items}`), el("div", { class: "note" }, `${g.none} task(s) never passed`)),
+    el("div", { class: "tile" }, el("div", { class: "label" }, "Mean points"), el("div", { class: "value" }, g.credit === null ? "n/a" : (100 * g.credit).toFixed(0)), el("div", { class: "note" }, "Out of 100, averaged over tasks. A trial that misses a gate scores 0. A diagnostic, never the headline.")),
+  ];
+  const cost = el("div", { class: "tile" }, el("div", { class: "label" }, "Cost at list prices"), el("div", { class: "value" }, money(whole ? s.cost_usd : g.cost)),
+    el("div", { class: "note" }, g.trials ? `${money((whole ? s.cost_usd : g.cost) === null ? null : (whole ? s.cost_usd : g.cost) / g.trials)} per trial` : ""));
+  if (whole && s.cost_usd) {
+    const parts = [["Agent", s.agent_cost_usd, "var(--seg-1)"], ["Judge", s.judge_cost_usd, "var(--seg-2)"], ["Web search", s.search_cost_usd, "var(--seg-3)"]].filter((p) => p[1] > 0);
+    const bar = el("div", { class: "seg", role: "img", "aria-label": parts.map((p) => `${p[0]} ${money(p[1])}`).join(", ") }, parts.map((p) => hover(el("i", { style: `flex:${p[1]};background:${p[2]}` }), () => [[money(p[1]), p[0]], [pct(p[1] / s.cost_usd), "of the cost"]])));
+    cost.append(bar, el("div", { class: "legend" }, parts.map((p) => el("span", { style: `--c:${p[2]}` }, `${p[0]} ${money(p[1])}`))));
+  }
+  tiles.push(cost);
+  tiles.push(el("div", { class: "tile" }, el("div", { class: "label" }, "Time in trials"), el("div", { class: "value" }, secs(g.seconds)), el("div", { class: "note" }, g.trials ? `${secs(g.seconds / g.trials)} per trial · ${g.trials} trials` : "")));
+  if (whole) {
+    const t = s.agent_tokens;
+    tiles.push(el("div", { class: "tile" }, el("div", { class: "label" }, "Agent tokens"), el("div", { class: "value" }, count(t.input + t.cache_read + t.cache_write + t.output)),
+      el("div", { class: "note" }, `${count(t.cache_read)} cached, ${count(t.input + t.cache_write)} fresh, ${count(t.output)} out · ${s.web_searches} web searches`)));
+  }
+  $("tiles").replaceChildren(...tiles);
+}
+
+function renderTrend() {
+  const r = current();
+  const series = RUNS.map((x, i) => [x, i]).filter(([x]) => x.suite === r.suite).map(([x, i]) => {
+    const sec = state.section ? x.sections.find((s) => s.name === state.section) : x.overall;
+    return { i, run: x, rate: sec ? sec.rate : null, ci: sec ? sec.bootstrap || sec.wilson : null, cost: x.summary.cost_usd };
+  }).filter((p) => p.rate !== null);
+  $("trend-sub").textContent = `Pass rate of every "${r.suite}" run${state.section ? " for " + state.section : ""}, oldest first. The band is the 95% interval. Select a point to open that run.`;
+  const box = $("trend");
+  if (series.length < 2) { box.replaceChildren(el("div", { class: "empty" }, "One run so far. The trend appears after the second run of this suite.")); return; }
+  const W = Math.max(520, box.clientWidth || 900), H = 230, L = 40, R = 16, T = 12, B = 34;
+  const x = (n) => L + (series.length === 1 ? 0 : (n * (W - L - R)) / (series.length - 1)), y = (v) => T + (1 - v) * (H - T - B);
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": "Pass rate by run" });
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) s.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)" }), svg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, pct(v)));
+  const band = series.filter((p) => p.ci);
+  if (band.length === series.length) s.append(svg("path", { d: "M" + series.map((p, n) => `${x(n)},${y(p.ci[1])}`).join(" L") + " L" + series.map((p, n) => `${x(n)},${y(p.ci[0])}`).reverse().join(" L") + " Z", fill: "var(--series-wash)" }));
+  s.append(svg("path", { d: "M" + series.map((p, n) => `${x(n)},${y(p.rate)}`).join(" L"), fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  const step = Math.ceil(series.length / 8);
+  const sameDay = new Set(series.map((p) => new Date(p.run.started_at).toDateString())).size === 1;
+  series.forEach((p, n) => {
+    const here = p.i === state.run;
+    if (n % step === 0 || n === series.length - 1) s.append(svg("text", { x: x(n), y: H - 12, "text-anchor": n === 0 ? "start" : n === series.length - 1 ? "end" : "middle" }, sameDay ? new Date(p.run.started_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : new Date(p.run.started_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })));
+    s.append(svg("circle", { cx: x(n), cy: y(p.rate), r: here ? 6 : 4, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2 }));
+    const hit = svg("rect", { x: x(n) - 14, y: T, width: 28, height: H - T - B, fill: "transparent", style: "cursor:pointer" });
+    hover(hit, () => [[pct(p.rate, 1), "passed every gate"], [range(p.ci), "95% interval"], [money(p.cost), "cost"], [p.run.model || "", "agent model"], [day(p.run.started_at), p.run.label || p.run.id.slice(-4)]]);
+    hit.addEventListener("click", () => { state.run = p.i; state.open.clear(); render(); });
+    s.append(hit);
+  });
+  const last = series[series.length - 1];
+  s.append(svg("text", { x: x(series.length - 1) - 8, y: y(last.rate) - 10, "text-anchor": "end", style: "fill:var(--ink);font-weight:600;font-size:12px" }, pct(last.rate, 1)));
+  const table = el("table", {}, el("tr", {}, ["Run", "Model", "Pass rate", "95% interval", "Cost"].map((h) => el("th", {}, h))),
+    series.map((p) => el("tr", {}, el("td", {}, day(p.run.started_at) + (p.run.label ? " · " + p.run.label : "")), el("td", {}, p.run.model || ""), el("td", { class: "num" }, pct(p.rate, 1)), el("td", { class: "num" }, range(p.ci)), el("td", { class: "num" }, money(p.cost)))));
+  box.replaceChildren(s, el("details", {}, el("summary", {}, "Show as a table"), el("div", { class: "scroll" }, table)));
+}
+
+function renderSections() {
+  const r = current();
+  $("sections").replaceChildren(...r.sections.map((sec) => {
+    const row = el("div", { class: "meter" },
+      el("div", { class: "name" }, sec.name.replace(/-/g, " ")),
+      el("div", { class: "bar", role: "img", "aria-label": `${sec.name} ${pct(sec.rate)}` }, el("i", { style: `width:${100 * (sec.rate || 0)}%` })),
+      el("div", { class: "fig" }, el("b", {}, pct(sec.rate)), ` · ${sec.passed} of ${sec.scored} trials · ${range(sec.bootstrap || sec.wilson)}`));
+    return hover(row, () => [[pct(sec.rate, 1), "of trials passed every gate"], [`${sec.passed} of ${sec.scored}`, `trials, ${sec.items} tasks`], [range(sec.bootstrap), "interval resampling tasks"], [range(sec.wilson), "interval from trial counts"], [pct(sec.all_k), `of tasks passed all ${r.k}`], [money(sec.cost), "cost"]]);
+  }));
+}
+
+const COLS = [
+  ["id", "Task", (t) => t.id], ["section", "Section", (t) => t.section], ["difficulty", "Difficulty", (t) => Number(t.difficulty) || 0],
+  ["trials", "Trials", (t) => (t.rate === null ? -1 : t.rate)], ["rate", "Passed", (t) => (t.rate === null ? -1 : t.rate)], ["ci", "95% interval", (t) => (t.wilson ? t.wilson[0] : -1)],
+  ["credit", "Points", (t) => (t.credit === null ? -1 : t.credit)], ["cost", "Cost", (t) => t.cost || 0], ["seconds", "Time per trial", (t) => t.seconds || 0], ["tools", "Tool calls", (t) => t.tools || 0],
+];
+function detail(task, run) {
+  const checks = el("table", {}, el("tr", {}, ["Check", "Kind", "Passed", "Partly", "Failed", "Undecided", "Not graded", "Pass rate"].map((h) => el("th", {}, h))),
+    task.checks.map((c) => {
+      const graded = c.pass + c.partial + c.fail;
+      return el("tr", {}, el("td", {}, c.name), el("td", {}, c.gate ? "Gate" : c.points ? `${c.points} points` : "Check"), el("td", { class: "num" }, c.pass), el("td", { class: "num" }, c.partial), el("td", { class: "num" }, c.fail), el("td", { class: "num" }, c.unknown), el("td", { class: "num" }, c.skipped), el("td", { class: "num" }, graded ? pct(c.pass / graded) : "n/a"));
+    }));
+  const trials = task.trials.map((trial) => {
+    const why = trial.error || trial.checks.filter((c) => c.status === "fail" && c.gate).map((c) => `${c.name}: ${c.detail}`).join(" · ") || trial.checks.filter((c) => c.status === "fail").map((c) => `${c.name}: ${c.detail}`).join(" · ");
+    const text = run.transcripts[`${task.id}#${trial.n}`];
+    const box = el("div", { style: "margin:0 0 10px" }, el("div", {}, statusLabel(trial.status), ` · trial ${trial.n} · ${secs(trial.seconds)} · ${money(trial.cost)} · ${trial.tools} tool calls${trial.retries ? " · redone " + trial.retries + " time(s)" : ""}`));
+    if (why && trial.status !== "pass") box.append(el("div", { class: "sub", style: "margin:2px 0 0" }, why.slice(0, 700)));
+    if (text) { const d = el("details", {}, el("summary", {}, "Transcript")); d.addEventListener("toggle", () => { if (d.open && d.children.length === 1) d.append(el("pre", {}, text)); }); box.append(d); }
+    return box;
+  });
+  return el("tr", { class: "detail" }, el("td", { colspan: COLS.length }, el("h3", {}, task.title || task.id), el("h3", {}, "Checks"), el("div", { class: "scroll" }, checks), el("h3", {}, "Trials"), trials,
+    Object.keys(run.transcripts).length ? null : el("div", { class: "sub" }, "Transcripts are kept on this page for the newest runs only. Use: npm run eval -- report <run> --task " + task.id)));
+}
+function renderTasks() {
+  const r = current(), key = COLS.find((c) => c[0] === state.sort)[2];
+  const rows = visible(r).slice().sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : a.id.localeCompare(b.id, undefined, { numeric: true })) * state.dir; });
+  const head = el("tr", {}, COLS.map(([id, label]) => el("th", { class: "sort" + (["section", "id", "trials"].includes(id) ? "" : " num"), onclick: () => { state.dir = state.sort === id ? -state.dir : 1; state.sort = id; renderTasks(); } }, label + (state.sort === id ? (state.dir > 0 ? " ↑" : " ↓") : ""))));
+  const body = rows.flatMap((t) => {
+    const row = el("tr", { class: "task", tabindex: 0, onclick: () => { state.open.has(t.id) ? state.open.delete(t.id) : state.open.add(t.id); renderTasks(); }, onkeydown: (e) => { if (e.key === "Enter") e.currentTarget.click(); } },
+      el("td", {}, el("b", {}, t.id), t.title ? " " + t.title : ""), el("td", {}, t.section.replace(/-/g, " ")), el("td", { class: "num" }, t.difficulty || ""),
+      el("td", {}, el("span", { class: "dots" }, t.trials.map((x) => mark(x.status)))), el("td", { class: "num" }, `${t.passed} of ${t.passed + t.failed}${t.errors ? ` (+${t.errors} unscored)` : ""}`),
+      el("td", { class: "num" }, range(t.wilson)), el("td", { class: "num" }, t.credit === null ? "" : (100 * t.credit).toFixed(0)), el("td", { class: "num" }, money(t.cost)), el("td", { class: "num" }, secs(t.seconds)), el("td", { class: "num" }, t.tools === null ? "" : t.tools.toFixed(1)));
+    return state.open.has(t.id) ? [row, detail(t, r)] : [row];
+  });
+  $("tasks").replaceChildren(head, ...body);
+}
+
+function ranked(box, rows, empty) {
+  if (!rows.length) { box.replaceChildren(el("div", { class: "empty" }, empty)); return; }
+  const top = Math.max(...rows.map((r) => r.value), 1e-9);
+  box.replaceChildren(el("div", { class: "rank" }, rows.flatMap((r) => [
+    el("div", { class: "nm", title: r.name }, r.name), hover(el("div", { class: "bar plain", role: "img", "aria-label": `${r.name} ${r.text}` }, el("i", { style: `width:${Math.max(1, (100 * r.value) / top)}%` })), () => r.tip), el("div", { class: "n" }, r.text)])));
+}
+function renderGates() {
+  const rows = [];
+  for (const t of visible(current())) for (const c of t.checks) { const graded = c.pass + c.partial + c.fail; if (c.gate && graded && c.pass < graded) rows.push({ t, c, rate: c.pass / graded, graded }); }
+  rows.sort((a, b) => a.rate - b.rate || b.graded - a.graded);
+  ranked($("gates"), rows.slice(0, 14).map((g) => ({ name: `${g.t.id} · ${g.c.name}`, value: 1 - g.rate, text: `failed ${g.graded - g.c.pass} of ${g.graded}`, tip: [[pct(1 - g.rate), "of graded trials failed this gate"], [`${g.c.pass} of ${g.graded}`, "passed"], [g.t.title || g.t.id, "task"]] })), "No gate failed in this view.");
+}
+function renderTools() {
+  const tools = current().tools;
+  ranked($("tools"), tools.slice(0, 14).map((t) => ({ name: t.name, value: t.calls, text: `${t.calls} calls`, tip: [[t.calls, "calls"], [t.trials, "trials used it"]] })), "The agent called no tools in this run.");
+}
+function renderVariants() {
+  const r = current(), pairs = {};
+  for (const t of r.tasks) if (t.variant) (pairs[t.of] = pairs[t.of] || {})[t.variant] = t;
+  const names = Object.keys(pairs).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  $("variants-card").hidden = !names.length;
+  if (!names.length) return;
+  const cell = (t) => (t ? el("td", {}, el("span", { class: "dots" }, t.trials.map((x) => mark(x.status))), ` ${t.passed} of ${t.passed + t.failed}`) : el("td", {}, "not run"));
+  const both = names.filter((n) => pairs[n].ask && pairs[n]["no-ask"] && pairs[n].ask.rate === 1 && pairs[n]["no-ask"].rate === 1).length;
+  $("variants").replaceChildren(el("tr", {}, ["Task", "Asks when information is missing", "Does not ask when it is there"].map((h) => el("th", {}, h))),
+    ...names.map((n) => el("tr", {}, el("td", {}, el("b", {}, n)), cell(pairs[n].ask), cell(pairs[n]["no-ask"]))),
+    el("tr", {}, el("td", { colspan: 3 }, `${both} of ${names.length} tasks pass both.`)));
+}
+
+// A paired comparison: resample tasks, keep each task's two rates together.
+function renderCompare() {
+  const box = $("compare"), a = RUNS[state.other], b = current();
+  box.hidden = !a;
+  if (!a) return;
+  const before = Object.fromEntries(a.tasks.filter((t) => t.rate !== null).map((t) => [t.id, t.rate]));
+  const shared = visible(b).filter((t) => t.rate !== null && t.id in before).map((t) => ({ t, d: t.rate - before[t.id], was: before[t.id] }));
+  if (shared.length < 2) { box.replaceChildren(el("h2", {}, "Comparison"), el("div", { class: "empty" }, "These two runs share fewer than two scored tasks.")); return; }
+  let seed = 7; const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const means = []; for (let n = 0; n < 5000; n++) { let s = 0; for (let j = 0; j < shared.length; j++) s += shared[Math.floor(rand() * shared.length)].d; means.push(s / shared.length); }
+  means.sort((x, y) => x - y);
+  const lo = means[125], hi = means[4874], delta = shared.reduce((s, p) => s + p.d, 0) / shared.length;
+  const verdict = lo > 0 ? "This run is better." : hi < 0 ? "This run is worse." : "No detectable difference.";
+  const moved = shared.filter((p) => p.d !== 0).sort((x, y) => y.d - x.d);
+  const pts = (v) => (v > 0 ? "+" : "") + (100 * v).toFixed(1) + " points";
+  box.replaceChildren(el("h2", {}, "Comparison with " + day(a.started_at) + (a.label ? " · " + a.label : "")),
+    el("p", { class: "sub" }, `${shared.length} tasks scored in both runs, compared task by task.${a.suite !== b.suite ? " The two runs used different suites." : ""}`),
+    el("div", { class: "tiles", style: "margin-bottom:8px" },
+      el("div", { class: "tile" }, el("div", { class: "label" }, "Change in pass rate"), el("div", { class: "value" }, pts(delta)), el("div", { class: "note" }, `95% interval ${pts(lo)} to ${pts(hi)}`)),
+      el("div", { class: "tile" }, el("div", { class: "label" }, "Verdict"), el("div", { class: "value", style: "font-size:18px" }, verdict), el("div", { class: "note" }, "Better or worse only when the interval excludes zero.")),
+      el("div", { class: "tile" }, el("div", { class: "label" }, "Tasks that moved"), el("div", { class: "value" }, `${moved.filter((p) => p.d > 0).length} up, ${moved.filter((p) => p.d < 0).length} down`), el("div", { class: "note" }, `${shared.length - moved.length} unchanged`))),
+    moved.length ? el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["Task", "Before", "Now", "Change"].map((h) => el("th", {}, h))), moved.map((p) => el("tr", {}, el("td", {}, el("b", {}, p.t.id), " " + (p.t.title || "")), el("td", { class: "num" }, pct(p.was)), el("td", { class: "num" }, pct(p.t.rate)), el("td", { class: "num" }, pts(p.d)))))) : null);
+}
+
+function render() {
+  fillSelectors(); renderFacts(); renderFlags(); renderTiles(); renderCompare(); renderTrend(); renderSections(); renderTasks(); renderGates(); renderTools(); renderVariants();
+}
+$("run").addEventListener("change", (e) => { state.run = Number(e.target.value); state.open.clear(); render(); });
+$("other").addEventListener("change", (e) => { state.other = Number(e.target.value); render(); });
+$("section").addEventListener("change", (e) => { state.section = e.target.value; render(); });
+window.addEventListener("resize", renderTrend);
+if (RUNS.length) render(); else document.querySelector("main").append(el("div", { class: "card" }, "No runs yet. Run a suite, then build this page again."));
+</script>
+</body>
+</html>

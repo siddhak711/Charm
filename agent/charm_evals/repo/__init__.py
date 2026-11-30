@@ -244,6 +244,27 @@ def read_trials(run_id: str) -> list[Trial]:
     return list(latest.values())
 
 
+def _stamp(run_id: str) -> list[int]:
+    trials = settings.runs_dir / run_id / "trials.jsonl"
+    return [trials.stat().st_size, trials.stat().st_mtime_ns] if trials.is_file() else [0, 0]
+
+
+def read_report(run_id: str, version: int) -> dict[str, Any] | None:
+    """A run's worked-out report, if one was saved since its trials last changed."""
+    path = settings.runs_dir / run_id / "report.json"
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    return saved["report"] if saved.get("stamp") == _stamp(run_id) and saved.get("version") == version else None
+
+
+def write_report(run_id: str, version: int, report: dict[str, Any]) -> None:
+    """Working a report out takes seconds per run (the intervals resample 10,000 times), so keep it."""
+    path = settings.runs_dir / run_id / "report.json"
+    path.write_text(json.dumps({"stamp": _stamp(run_id), "version": version, "report": report}, ensure_ascii=False))
+
+
 def write_summary(run_id: str, summary: Summary) -> None:
     (settings.runs_dir / run_id / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
@@ -256,8 +277,10 @@ __all__ = [
     "list_suites",
     "load_suite",
     "read_manifest",
+    "read_report",
     "read_trials",
     "resolve_run",
     "suite_path",
+    "write_report",
     "write_summary",
 ]

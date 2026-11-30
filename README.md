@@ -20,6 +20,10 @@ That starts both the web app and the agent server. Needs [uv](https://docs.astra
 
 `fetch_url` reads one public page by its address and returns its main text with links, capped at about 2,000 tokens a call and continued with `offset`. It runs no JavaScript and signs in nowhere, so it costs a fraction of the browser; the agent is told to prefer it whenever it only needs to read. Like the browser, it reaches public `http` and `https` addresses only.
 
+### Documents
+
+Three tools work on files in the files folder and nowhere else. `read_pdf` returns a PDF's text, by page range. `write_pdf` turns a Markdown or HTML file into a PDF (Letter or A4), embeds pictures from the folder, typesets LaTeX math in Markdown, and reports the page count so a one-page résumé can be checked. `make_chart` draws a line or bar chart from a small table of numbers. `write_pdf` prints through the browser installed below, with scripts off and no network.
+
 ### Browser
 
 The agent has its own browser for live websites: it opens pages, reads them as text, clicks, types, picks from dropdowns, attaches files from the files folder and takes screenshots. Install the browser once:

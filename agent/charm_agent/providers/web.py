@@ -14,6 +14,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 from langchain.tools import tool
 
 from ._net import LOCAL, proxied, public_ip, refuse_url
+from .documents import pdf_text
 
 FETCH_CHARS = 8000  # Most text one call returns. About 2,000 tokens.
 MAX_BYTES = 3_000_000
@@ -216,7 +217,7 @@ def _download(url: str) -> tuple[str, str]:
     if kind == "application/pdf" or raw[:5] == b"%PDF-":
         if cut:
             raise ValueError("it is a PDF larger than 3 MB. Too large to read here")
-        return final, _pdf_text(raw)
+        return final, pdf_text(raw)
     if kind.startswith(("image/", "audio/", "video/")) or (b"\x00" in raw[:1024] and not kind.startswith("text/")):
         raise ValueError(f"it is not text ({kind})")
     text = _decode(raw, charset)
@@ -224,11 +225,6 @@ def _download(url: str) -> tuple[str, str]:
         title, body = readable(text, final)
         text = f"# {title}\n\n{body}" if title and not body.startswith("# ") else body
     return final, text + ("\n\n[The page was cut off at 3 MB.]" if cut else "")
-
-
-def _pdf_text(raw: bytes) -> str:
-    """A PDF fetched from the web, as text. The reader for PDFs in the files folder lives in documents."""
-    raise ValueError("it is a PDF, which this tool cannot read yet")
 
 
 _pages: OrderedDict[str, tuple[str, str]] = OrderedDict()  # Address -> (final address, text). For reading on without fetching again.
@@ -267,7 +263,7 @@ def read_page(url: str, offset: int = 0) -> str:
 
 @tool
 def fetch_url(url: str, offset: int = 0) -> str:
-    """Read one public web page by its address and return its main text, with links. No JavaScript and no sign-in.
+    """Read one public web page or PDF by its address and return its main text, with links. No JavaScript and no sign-in.
     Much cheaper than the browser: use this whenever you only need to read. offset continues a long page."""
     return read_page(url, offset)
 

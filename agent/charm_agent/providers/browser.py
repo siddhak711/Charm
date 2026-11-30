@@ -50,7 +50,7 @@ GATE_SECONDS = 30  # How long an approved action may take to reach the site.
 SIGN_IN_TIMEOUT = 900
 
 _SCRIPT_ARG = {"final": FINAL_LABEL}
-_INSTALL = "The browser could not start. Install it once with: uv run --directory agent playwright install chromium"
+INSTALL = "The browser could not start. Install it once with: uv run --directory agent playwright install chromium"
 
 
 def _chunk(text: str, offset: int, limit: int) -> tuple[str, int]:
@@ -80,6 +80,16 @@ def _brief(error: BaseException) -> str:
     lines = str(error).strip().splitlines()
     text = lines[0] if lines else type(error).__name__
     return text[:300]
+
+
+def launch_options(visible: bool) -> dict[str, Any]:
+    """Which browser to start, from CHARM_AGENT_BROWSER, and whether it shows a window."""
+    options: dict[str, Any] = {"headless": not visible}
+    if "/" in settings.browser or "\\" in settings.browser:
+        options["executable_path"] = settings.browser
+    elif settings.browser:
+        options["channel"] = settings.browser
+    return options
 
 
 class Browser:
@@ -127,14 +137,6 @@ class Browser:
                 kept.write_text(json.dumps([cookie for cookie in cookies if cookie.get("expires", -1) == -1]))
                 kept.chmod(0o600)
 
-    def _launch_options(self, visible: bool) -> dict[str, Any]:
-        options: dict[str, Any] = {"headless": not visible, "accept_downloads": False}
-        if "/" in settings.browser or "\\" in settings.browser:
-            options["executable_path"] = settings.browser
-        elif settings.browser:
-            options["channel"] = settings.browser
-        return options
-
     async def _start(self) -> None:
         from playwright.async_api import async_playwright
 
@@ -153,13 +155,14 @@ class Browser:
                 proxy={"server": await self._gatekeeper.start(), "bypass": "<-loopback>"},
                 # A service worker would answer requests where the guard below cannot see them.
                 service_workers="block",
-                **self._launch_options(settings.browser_visible),
+                accept_downloads=False,
+                **launch_options(settings.browser_visible),
             )
         except Exception as error:
             await self._play.stop()
             await self._gatekeeper.stop()
             self._play = None
-            hint = _INSTALL if "Executable doesn't exist" in str(error) else "Is another program using the same browser profile?"
+            hint = INSTALL if "Executable doesn't exist" in str(error) else "Is another program using the same browser profile?"
             raise RuntimeError(f"{_brief(error)}. {hint}") from error
         await self._restore_cookies(self._context)
         await self._context.route("**/*", self._route)
@@ -245,7 +248,7 @@ class Browser:
         self._profile.mkdir(parents=True, exist_ok=True)
         play = await async_playwright().start()
         try:
-            context = await play.chromium.launch_persistent_context(str(self._profile), no_viewport=True, **self._launch_options(True))
+            context = await play.chromium.launch_persistent_context(str(self._profile), no_viewport=True, **launch_options(True))
             await self._restore_cookies(context)
             self._window = context
             closed = asyncio.Event()
@@ -273,7 +276,7 @@ class Browser:
                     await context.close()
         except Exception as error:
             if "Executable doesn't exist" in str(error):
-                raise RuntimeError(_INSTALL) from error
+                raise RuntimeError(INSTALL) from error
             raise
         finally:
             self.signing_in, self._window = False, None

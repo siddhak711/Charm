@@ -31,6 +31,7 @@ from ..providers import (
     checkpointer,
     close_browser,
     contained,
+    document_tools,
     drive_available,
     drive_connect_url,
     drive_connected,
@@ -87,6 +88,10 @@ WEB_PROMPT = (
     " To read a web page whose address you know, use fetch_url: it returns the page's text and links, costs"
     " little, and needs no approval."
 )
+DOCUMENTS_PROMPT = (
+    " For documents in the files folder: read_pdf reads a PDF, write_pdf turns a Markdown or HTML file you wrote"
+    " into a PDF, and make_chart draws a line or bar chart to put in one."
+)
 BROWSER_PROMPT = (
     " You also have a browser for live websites: open a page, read it, click, type, choose from a dropdown, attach a"
     " file from the files folder, go back, wait, and take a screenshot. A page comes back as text, and each control"
@@ -103,7 +108,7 @@ BROWSER_PROMPT = (
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
-    prompt = settings.system_prompt + WEB_PROMPT
+    prompt = settings.system_prompt + WEB_PROMPT + DOCUMENTS_PROMPT
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
@@ -123,7 +128,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         prompt += BROWSER_PROMPT
     return create_deep_agent(
         model=build_model(),
-        tools=[*TOOLS, *web_tools(), WEB_SEARCH, *extra_tools],
+        tools=[*TOOLS, *web_tools(), *document_tools(), WEB_SEARCH, *extra_tools],
         system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
         backend=FilesystemBackend(root_dir=files_dir(), virtual_mode=True),

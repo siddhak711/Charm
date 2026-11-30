@@ -59,6 +59,7 @@ The Python agent in `agent/charm_agent/<layer>/` follows the same rules with the
 - Cross-layer imports target the layer package (`from ..service import x`), never a module inside it.
 - Allowed third-party packages per layer are listed in `scripts/check_layers.py`.
 - New agent tools go in `agent/charm_agent/service/tools.py`.
+- The eval harness in `agent/charm_evals/<layer>/` follows the same rules and order. It reaches the agent through one import only: `charm_evals.providers` imports `charm_agent.runtime`. New checks go in `agent/charm_evals/service/checks.py`. Run `npm run test:evals` before every commit that touches it.
 
 ## 5. File claims between agents
 

@@ -1,0 +1,15 @@
+[project]
+name = "charm-agent"
+version = "0.0.0"
+description = "Charm agent harness, built on LangChain deepagents"
+requires-python = ">=3.12"
+dependencies = [
+  "deepagents",
+  "langchain-anthropic",
+  "fastapi",
+  "uvicorn",
+  "python-dotenv",
+]
+
+[tool.uv]
+package = false

@@ -2,7 +2,7 @@
 import { clearMessages, getProvider, loadMessages, saveMessages } from "../providers";
 
 export { providerLabel } from "../providers";
-import type { Message } from "../providers";
+import type { Chunk, Message } from "../providers";
 
 export type { Message, Role, ToolCall } from "../providers";
 
@@ -12,6 +12,17 @@ export function loadHistory(): Message[] {
 
 export function resetHistory(): void {
   clearMessages();
+}
+
+function apply(reply: Message, chunk: Chunk): Message {
+  switch (chunk.type) {
+    case "text":
+      return { ...reply, text: reply.text + chunk.text };
+    case "tool":
+      return { ...reply, tools: [...reply.tools, chunk.tool] };
+    case "result":
+      return { ...reply, tools: reply.tools.map((t) => (t.id === chunk.id ? { ...t, output: chunk.output } : t)) };
+  }
 }
 
 export async function runTurn(
@@ -28,10 +39,7 @@ export async function runTurn(
 
   try {
     for await (const chunk of getProvider().stream(base, signal)) {
-      reply =
-        chunk.type === "text"
-          ? { ...reply, text: reply.text + chunk.text }
-          : { ...reply, tools: [...reply.tools, chunk.tool] };
+      reply = apply(reply, chunk);
       emit();
     }
   } catch (error) {

@@ -18,7 +18,8 @@ export interface Message {
 
 export type Chunk =
   | { type: "text"; text: string }
-  | { type: "tool"; tool: ToolCall };
+  | { type: "tool"; tool: ToolCall }
+  | { type: "result"; id: string; output: string };
 
 export interface Provider {
   name: string;
@@ -34,4 +35,6 @@ export interface Config {
   system: string;
   tokenDelayMs: number;
   storageKey: string;
+  threadKey: string;
+  agentUrl: string;
 }

@@ -43,11 +43,20 @@ function anthropicProxy(key: string | undefined): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const key = env.ANTHROPIC_API_KEY || undefined;
-  // With a key present, Claude is the default. VITE_PROVIDER=mock switches back.
-  const provider = env.VITE_PROVIDER || (key ? "anthropic" : "mock");
+  // With a key present, the agent is the default. VITE_PROVIDER picks another:
+  // "anthropic" (the bare model) or "mock" (a fake model).
+  const provider = env.VITE_PROVIDER || (key ? "agent" : "mock");
+  const agentPort = env.CHARM_AGENT_PORT || "8123";
+  const agentProxy: Record<string, ProxyOptions> = {
+    "/api/agent": {
+      target: `http://127.0.0.1:${agentPort}`,
+      rewrite: (path) => path.slice("/api/agent".length),
+    },
+  };
   return {
     plugins: [react(), anthropicProxy(key)],
     define: { "import.meta.env.VITE_PROVIDER": JSON.stringify(provider) },
-    server: { port: 5173 },
+    server: { port: 5173, proxy: agentProxy },
+    preview: { proxy: agentProxy },
   };
 });

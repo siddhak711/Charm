@@ -23,9 +23,23 @@ export function saveMessages(messages: Message[]): void {
   }
 }
 
+// The agent server keeps each conversation under this id. Clearing starts a new one.
+export function threadId(): string {
+  try {
+    const saved = localStorage.getItem(config.threadKey);
+    if (saved) return saved;
+    const fresh = crypto.randomUUID();
+    localStorage.setItem(config.threadKey, fresh);
+    return fresh;
+  } catch {
+    return "default";
+  }
+}
+
 export function clearMessages(): void {
   try {
     localStorage.removeItem(config.storageKey);
+    localStorage.removeItem(config.threadKey);
   } catch {
     // Nothing to clear.
   }

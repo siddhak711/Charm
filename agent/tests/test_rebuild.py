@@ -117,6 +117,11 @@ class Rebuild(Isolated):
         self.env = mock.patch.dict(os.environ, {"CHARM_TRACES_DIR": str(self.traces), "CHARM_IMPROVE_DIR": str(Path(self.tmp.name) / "improve")})
         self.env.start()
         self.issues = Path(self.tmp.name) / "issues.json"
+        # The models here are fakes, so there is nothing to meter; the real meter needs langchain,
+        # which the dependency-free test run does not have.
+        quiet = mock.patch("charm_evals.runtime.rebuild.meter", lambda: contextlib.nullcontext(lambda: {}))
+        quiet.start()
+        self.addCleanup(quiet.stop)
 
     def tearDown(self):
         self.env.stop()

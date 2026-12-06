@@ -53,8 +53,10 @@ SIGN_IN_TIMEOUT = 900
 _SCRIPT_ARG = {"final": FINAL_LABEL}
 # A password box as the page text shows it: [12 textbox password "Password"].
 _PASSWORD_BOX = re.compile(r"\[\d+ textbox password\b")
-# Whether a value the vault filled in is still in its box. Such a page is never photographed.
-_FILLED_JS = "() => Array.from(document.querySelectorAll('[data-charm-secret]')).some((el) => !!el.value)"
+# Whether a box the vault filled is still on the page with something in it. Such a page is never photographed.
+_STILL_FILLED_JS = "(el) => el.isConnected && !!el.value"
+# The heading the page text gives an embedded frame: --- embedded frame (accounts.example.com) ---
+_FRAME_HEADING = re.compile(r"^--- embedded frame \((.*)\) ---$")
 # Answers (vault entry id, "password" or "username", the address of the page the box is on) with the value.
 Reveal = Callable[[str, str, str], str]
 
@@ -119,7 +121,7 @@ class Browser:
         self._head = ""
         self._gate = 0.0  # Until this moment an approved action is under way and final requests pass.
         self._login = 0.0  # Until this moment a sign-in form may post.
-        self._filled = False  # A value from the vault may be in a box on the page.
+        self._filled: list[Any] = []  # The password boxes the vault filled, while any may still hold a value.
         self._blocked: list[str] = []
         self._notes: list[str] = []
         self._hosts: dict[str, str | None] = {}
@@ -193,6 +195,7 @@ class Browser:
     def _forget(self) -> None:
         self._play = self._context = self._page = None
         self._seen, self._text = ("", []), ""
+        self._filled = []
 
     async def close(self) -> None:
         if self._loop is not asyncio.get_running_loop():
@@ -416,12 +419,30 @@ class Browser:
         note = self._sign_in_note(self._text) if offset == 0 else ""
         return f"{self._head}\n\n{piece}" + (_more(self._text, following) if following else "") + note
 
+    def _password_hosts(self) -> list[str]:
+        """The sites whose password boxes are on the page. A box in an embedded frame belongs to the frame's site,
+        which is the site the vault will release a value for."""
+        page = (urlsplit(self._seen[0]).hostname or "").lower().rstrip(".")
+        host, hosts = page, []
+        for line in self._seen[1]:
+            heading = _FRAME_HEADING.match(line)
+            if heading:
+                host = heading.group(1).lower().rstrip(".")
+            elif line.startswith("--- "):
+                host = page  # The page's own header or footer follows the frames.
+            elif _PASSWORD_BOX.search(line) and host and host not in hosts:
+                hosts.append(host)
+        return hosts
+
     def _sign_in_note(self, text: str) -> str:
         """At a sign-in page, what the vault holds for the site, so the agent signs in or asks without being told."""
         if not _PASSWORD_BOX.search(text):
             return ""
-        host = (urlsplit(self._seen[0]).hostname or "").lower().rstrip(".")
-        if not host:
+        return "".join(self._host_note(host) for host in self._password_hosts())
+
+    @staticmethod
+    def _host_note(host: str) -> str:
+        if "." not in host:
             return ""
         saved = [e for e in vault_entries() if e["domain"] == host and e["kind"] == "password"]
         if saved:
@@ -634,16 +655,17 @@ class Browser:
         return await self._after(did)
 
     async def _secret_on_page(self) -> bool:
-        if not self._filled:
-            return False
-        for frame in self._page.frames[:MAX_FRAMES]:
+        """Whether a box the vault filled still holds a value. Each box is checked itself, wherever it is: any frame,
+        inside a shadow root. A box whose page has gone cannot be checked, and is gone from the screen too."""
+        still = []
+        for box in self._filled:
             try:
-                if await frame.evaluate(_FILLED_JS):
-                    return True
-            except Exception:  # A frame that cannot be checked might hold the value.
-                return True
-        self._filled = False
-        return False
+                if await box.evaluate(_STILL_FILLED_JS):
+                    still.append(box)
+            except Exception:  # Its document was replaced or closed: nothing of it is on the screen.
+                continue
+        self._filled = still
+        return bool(still)
 
     async def _do_screenshot(self) -> Any:
         if await self._secret_on_page():
@@ -681,9 +703,11 @@ class Browser:
         self._shut_gate()
         try:
             if field == "password":
-                await control.evaluate("(el) => el.setAttribute('data-charm-secret', '')")
-                self._filled = True
-            await control.fill(value, timeout=6_000)
+                box = await control.element_handle(timeout=6_000)
+                self._filled.append(box)
+                await box.fill(value, timeout=6_000)
+            else:
+                await control.fill(value, timeout=6_000)
         except Exception:  # Its message could carry the value. Say only what failed.
             return f'Error: [{element}] could not be filled in. Call browser_read to see the page as it is.'
         finally:

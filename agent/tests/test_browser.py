@@ -304,6 +304,34 @@ def _ref(text: str, label: str) -> str:
     return found.group(1)
 
 
+class SignInNote(unittest.TestCase):
+    """The note at the end of a sign-in page names the site each password box really belongs to."""
+
+    def note(self, url, lines, saved=()):
+        page = browser.Browser(None)
+        page._seen = (url, lines)
+        with mock.patch.object(browser, "vault_entries", return_value=list(saved)):
+            return page._sign_in_note("\n".join(lines))
+
+    def test_a_box_in_an_embedded_frame_belongs_to_the_frame_site(self):
+        lines = [
+            "# Shop",
+            "--- embedded frame (login.idp.example) ---",
+            '[3 textbox password "Password"]',
+            "--- site header, navigation and footer ---",
+            '[9 link "Help"]',
+        ]
+        note = self.note("https://shop.example.com/account", lines)
+        self.assertIn('domain="login.idp.example"', note)
+        self.assertNotIn("shop.example.com", note)
+
+    def test_saved_entries_are_listed_and_a_page_without_a_box_gets_no_note(self):
+        saved = [{"id": "sec_1", "label": "Shop login", "kind": "password", "domain": "shop.example.com", "username": ""}]
+        note = self.note("https://shop.example.com/login", ['[2 textbox password "Password"]'], saved)
+        self.assertIn('"Shop login" (sec_1)', note)
+        self.assertEqual(self.note("https://shop.example.com/", ['[2 textbox "Search"]'], saved), "")
+
+
 class LiveBrowser(unittest.IsolatedAsyncioTestCase):
     """A real Chromium against a site on this machine. The address guard is told to let that one site through."""
 

@@ -133,3 +133,4 @@ button { font: inherit; cursor: pointer; }
 .popup .secret-head strong { font-size: 15px; }
 .composer-note { margin: 0 0 -4px; }
 @media (prefers-color-scheme: dark) { .popup-backdrop { background: rgb(0 0 0 / 0.55); } .popup { box-shadow: 0 20px 48px rgb(0 0 0 / 0.6); } }
+.not-secret { align-self: flex-start; padding: 0; font-size: 12px; color: var(--muted); }

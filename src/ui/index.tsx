@@ -123,7 +123,7 @@ export function App() {
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (chat.busy || chat.awaitingApproval || !draft.trim()) return;
+    if (chat.busy || chat.awaitingApproval || spotted || !draft.trim()) return;
     setNotice(null);
     if (hasCardNumber(draft)) {
       setNotice("That looks like a card number. Charm does not take card numbers, so the message was not sent.");
@@ -135,9 +135,17 @@ export function App() {
     setDraft("");
   };
 
+  // The message box is locked while a caught secret is held, so the message sent is the one that was checked.
   const sendSaved = (label: string, value: string) => {
     if (!spotted) return;
-    chat.send(withoutSecret(draft, spotted.value, value, label));
+    chat.send(withoutSecret(draft, spotted, value, label));
+    setDraft("");
+    setSpotted(null);
+  };
+
+  // The user says it was not a secret after all. Their call: the message goes out as written.
+  const sendAsWritten = () => {
+    chat.send(draft);
     setDraft("");
     setSpotted(null);
   };
@@ -221,7 +229,7 @@ export function App() {
         )}
         {spotted && !asking && (
           <Popup key="spotted" label="Save to the vault" onClose={() => setSpotted(null)}>
-            <SpottedForm spotted={spotted} onSaved={sendSaved} onBack={() => setSpotted(null)} />
+            <SpottedForm spotted={spotted} onSaved={sendSaved} onBack={() => setSpotted(null)} onNotSecret={sendAsWritten} />
           </Popup>
         )}
       </AnimatePresence>
@@ -234,7 +242,8 @@ export function App() {
           }}
           onKeyDown={onKey}
           placeholder={chat.awaitingApproval ? "Answer the request above" : "Message the agent"}
-          disabled={chat.awaitingApproval}
+          disabled={chat.awaitingApproval || !!spotted}
+          readOnly={!!spotted}
           rows={1}
           autoFocus
         />
@@ -243,7 +252,7 @@ export function App() {
             Stop
           </button>
         ) : (
-          <button type="submit" disabled={!draft.trim() || chat.awaitingApproval}>
+          <button type="submit" disabled={!draft.trim() || chat.awaitingApproval || !!spotted}>
             Send
           </button>
         )}

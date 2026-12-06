@@ -36,8 +36,8 @@ function Field({ label, children }: { label: string; children: (id: string) => R
 }
 
 // Hidden as it is typed, with a way to check it. Never offered to the browser's own password store.
-function SecretInput(props: { id: string; value: string; onChange: (value: string) => void; autoFocus?: boolean }) {
-  const [shown, setShown] = useState(false);
+function SecretInput(props: { id: string; value: string; onChange: (value: string) => void; autoFocus?: boolean; shown?: boolean }) {
+  const [shown, setShown] = useState(props.shown ?? false);
   return (
     <div className="secret-input">
       <input
@@ -160,7 +160,12 @@ export function SecretForm({ tool, onDecide }: { tool: ToolCall; onDecide: (deci
 
 // A password or key typed into a chat message, caught before it was sent. Saving puts it in the vault
 // and sends the message with the value replaced by its name. Nothing is sent otherwise.
-export function SpottedForm(props: { spotted: SpottedSecret; onSaved: (label: string, value: string) => void; onBack: () => void }) {
+export function SpottedForm(props: {
+  spotted: SpottedSecret;
+  onSaved: (label: string, value: string) => void;
+  onBack: () => void;
+  onNotSecret: () => void;
+}) {
   const { spotted } = props;
   const [label, setLabel] = useState(spotted.label);
   const [domain, setDomain] = useState(spotted.domain);
@@ -228,7 +233,8 @@ export function SpottedForm(props: { spotted: SpottedSecret; onSaved: (label: st
           )}
         </Field>
       )}
-      <Field label={kindName(spotted.kind)}>{(id) => <SecretInput id={id} value={value} onChange={setValue} />}</Field>
+      {/* Shown in the clear: the user just typed it in plain sight, and should check what will be saved. */}
+      <Field label={kindName(spotted.kind)}>{(id) => <SecretInput id={id} value={value} onChange={setValue} shown />}</Field>
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -242,6 +248,9 @@ export function SpottedForm(props: { spotted: SpottedSecret; onSaved: (label: st
           Back to message
         </button>
       </div>
+      <button type="button" className="ghost not-secret" onClick={props.onNotSecret} disabled={saving}>
+        Not a secret: send the message as written
+      </button>
     </form>
   );
 }

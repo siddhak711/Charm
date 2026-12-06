@@ -29,6 +29,7 @@ jobs:
           done
       - run: npm run layers
       - run: npm run test:evals
+      - run: npm run test:web
       - run: npm run build
   claims:
     if: github.event_name == 'pull_request'

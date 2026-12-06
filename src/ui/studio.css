@@ -145,10 +145,14 @@
 .studio .pop-foot { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 4px; padding: 9px 10px; border-top: 1px solid var(--border); color: var(--muted); border-radius: 0 0 var(--r1) var(--r1); }
 .studio .pop-foot:hover { color: var(--text); }
 .studio .chat-list { max-height: 320px; overflow-y: auto; }
-.studio .chat-list li { padding: 0; }
-.studio .chat-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 7px 10px; text-align: left; color: var(--text); }
+.studio .chat-list li { padding: 0; gap: 0; }
+.studio .chat-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 1; min-width: 0; padding: 7px 10px; text-align: left; color: var(--text); }
 .studio .chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio .chat-item[aria-current="false"] { color: var(--muted); }
+.studio .chat-delete { flex: none; padding: 0 10px 0 4px; }
+.studio .icon-link { display: inline-flex; color: var(--muted); opacity: 0; transition: opacity 0.15s; }
+.studio .chat-list li:hover .icon-link, .studio .icon-link:focus-visible { opacity: 1; }
+.studio .icon-link:hover { color: var(--danger); }
 .studio .top-btn:disabled { opacity: 0.45; pointer-events: none; }
 
 /* Empty state */

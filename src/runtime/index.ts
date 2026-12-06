@@ -25,7 +25,8 @@ export interface Chat {
   chatId: string;
   newChat(): void;
   open(id: string): void;
-  remove(): void;
+  // Deletes a chat, the one on screen unless another is named, and stops any turn still running in it.
+  remove(id?: string): void;
 }
 
 export function useChat(): Chat {
@@ -144,14 +145,22 @@ export function useChat(): Chat {
 
   const startNew = useCallback(() => show(newChat), [show]);
   const open = useCallback((id: string) => id !== shown.current && show(() => openChat(id)), [show]);
-  const remove = useCallback(() => {
-    const id = shown.current;
-    if (runs.current.has(id) || leftRunning(latest.current)) stopTurn(id);
-    runs.current.get(id)?.abort();
-    runs.current.delete(id);
-    latest.current = [];
-    show(() => deleteChat(id));
-  }, [show]);
+  const remove = useCallback(
+    (id: string = shown.current) => {
+      stopTurn(id);
+      runs.current.get(id)?.abort();
+      runs.current.delete(id);
+      parked.current.delete(id);
+      if (id !== shown.current) {
+        deleteChat(id);
+        setChats(listChats());
+        return;
+      }
+      latest.current = [];
+      show(() => deleteChat(id));
+    },
+    [show],
+  );
 
   return { messages, busy, awaitingApproval, send, decide, secretSaved, stop, chats, chatId, newChat: startNew, open, remove };
 }

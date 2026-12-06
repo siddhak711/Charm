@@ -269,7 +269,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--concurrency", type=int, default=4, help="trials running at once (default 4)")
     run.add_argument("--timeout", type=float, default=600, help="seconds allowed per trial (default 600); a trial that runs out is a fail")
     run.add_argument("--retries", type=int, default=1, help="extra attempts for a trial that errors (default 1)")
-    run.add_argument("--model", help="agent model, e.g. anthropic:claude-opus-5-5 (default: .env.local)")
+    run.add_argument("--model", help="agent model, e.g. anthropic:claude-haiku-5-5 (default: .env.local)")
     run.add_argument("--system-prompt-file", type=Path, help="file holding the agent's system prompt")
     run.add_argument("--no-accounts", action="store_true", help="leave out mail, calendar, Drive, notes and LinkedIn (default: readable, with every send, change and delete contained)")
     run.add_argument("--label", default="", help="short name added to the run id")

@@ -31,17 +31,17 @@ settings = ImproveSettings(
 
 def improve_model() -> str:
     # Anthropic's model, reached through OpenRouter so one key serves the agent and its review.
-    return os.environ.get("CHARM_IMPROVE_MODEL", "openrouter:anthropic/claude-opus-5.5")
+    return os.environ.get("CHARM_IMPROVE_MODEL", "openrouter:anthropic/claude-haiku-5.5")
 
 
 def improve_price() -> tuple[float, float]:
     """Dollars per million tokens, (in, out), to estimate what the review model costs. The default
     is a rough list price; set CHARM_IMPROVE_PRICE=<in>,<out> to match the model in use."""
     try:
-        low, high = os.environ.get("CHARM_IMPROVE_PRICE", "5,25").split(",")
+        low, high = os.environ.get("CHARM_IMPROVE_PRICE", "0.1,0.5").split(",")
         return float(low), float(high)
     except ValueError:
-        return 5.0, 25.0
+        return 0.1, 0.5
 
 
 __all__ = [*_types, "improve_model", "improve_price", "settings"]

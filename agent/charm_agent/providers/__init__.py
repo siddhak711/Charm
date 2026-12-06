@@ -51,6 +51,7 @@ from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_co
 from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
 from .granola import granola_available, granola_connect_url, granola_connected, granola_tools
 from .linking import LINKABLE, NoteUnlinked
+from .openrouter import OpenRouterModel
 from .redact import RedactSecrets
 from .linkedin import LINKEDIN_NEEDS_APPROVAL, linkedin_available, linkedin_sign_in, linkedin_signed_in, open_linkedin
 from .web import WEB_SEARCH, search_tools, web_tools
@@ -80,6 +81,8 @@ def contained(tool: Any, record: Callable[[str, dict[str, Any]], str]) -> Any:
 
 def build_model() -> BaseChatModel:
     """The configured model: anthropic:<model>, or openrouter:<vendor>/<model> for anything OpenRouter serves."""
+    if settings.model.startswith("openrouter:"):
+        return OpenRouterModel(model=settings.model.removeprefix("openrouter:"))
     return init_chat_model(settings.model)
 
 

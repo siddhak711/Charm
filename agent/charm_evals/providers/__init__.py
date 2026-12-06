@@ -205,7 +205,7 @@ def agent_backend(
         # key the agent builds no account tools and does not tell the model it has any.
         os.environ["COMPOSIO_API_KEY"] = ""
 
-    from charm_agent.runtime import ChatRequest, ResumeRequest, loaded_tools, resume_turn, run_turn, startup
+    from charm_agent.runtime import ChatRequest, ResumeRequest, current_harness, loaded_tools, resume_turn, run_turn, startup
     from charm_agent.runtime import settings as agent
 
     if agent.files_dir.resolve() != root:
@@ -216,8 +216,9 @@ def agent_backend(
         raise EvalError("the agent still holds an accounts key; refusing to run")
     if agent.model.startswith("anthropic:") and not agent.has_api_key:
         raise EvalError("ANTHROPIC_API_KEY is not set in .env.local")
-    if harness_version is not None and agent.harness_version != harness_version:
-        raise EvalError(f"the agent loaded harness {agent.harness_version!r}, not {harness_version!r}; refusing to run")
+    loaded_version, overlay = current_harness()
+    if harness_version is not None and loaded_version != harness_version:
+        raise EvalError(f"the agent loaded harness {loaded_version!r}, not {harness_version!r}; refusing to run")
     # The memory files a version itself writes go on top of each recorded memory, as promote
     # would put them on top of the live memory.
     patched = {k[len("memory/") :]: v for k, v in (version_info(harness_version).get("memory_writes") or {}).items()} if harness_version else {}
@@ -283,8 +284,8 @@ def agent_backend(
         "model": agent.model,
         "accounts": accounts,
         "account_tools": [],  # Filled in when the agent starts, before the first trial.
-        "system_prompt": agent.system_prompt,
-        "harness_version": agent.harness_version,
+        "system_prompt": f"{agent.base_prompt}\n\n{overlay}" if overlay else agent.base_prompt,
+        "harness_version": loaded_version,
         "replay": replay,
         "director_version": director.version if director else None,
         "git_sha": _git("rev-parse", "HEAD"),

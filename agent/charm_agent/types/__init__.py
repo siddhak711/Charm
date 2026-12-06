@@ -126,7 +126,8 @@ class ResumeRequest(BaseModel):
 @dataclass(frozen=True)
 class Settings:
     model: str
-    system_prompt: str
+    # The instructions every harness version starts from. A version's prompt overlay goes after it.
+    base_prompt: str
     files_dir: Path
     host: str
     port: int
@@ -146,8 +147,7 @@ class Settings:
     browser_visible: bool = False
     # Where each live conversation is logged for the self-improvement loop. None turns logging off.
     traces_dir: Path | None = None
-    # The harness version in use: a folder under harness_dir/versions. "" when none is set up.
-    harness_version: str = ""
+    # Harness versions live in folders under harness_dir/versions. config.current_harness says which one runs.
     harness_dir: Path = Path("~/.charm/harness")
     # The agent's durable notes about the user, mounted at /memory/. Shared with charm_evals.
     memory_dir: Path = Path("~/.charm/memory")

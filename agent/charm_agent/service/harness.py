@@ -57,10 +57,24 @@ LOCKED_APPROVALS = (
 )
 
 
+# The version the agent is built on. build_agent moves it, and nothing else.
+_in_use = ""
+
+
+def use_version(version: str) -> None:
+    """Every function here reads this version until the next call. "" is the built-in harness."""
+    global _in_use
+    _in_use = version
+
+
+def version_in_use() -> str:
+    return _in_use
+
+
 def _version() -> Path | None:
-    if not settings.harness_version:
+    if not _in_use:
         return None
-    return settings.harness_dir / "versions" / settings.harness_version
+    return settings.harness_dir / "versions" / _in_use
 
 
 def tool_prompt(name: str, built_in: str) -> str:
@@ -164,5 +178,7 @@ __all__ = [
     "approval_rules",
     "harness_parts",
     "tool_prompt",
+    "use_version",
     "version_changes",
+    "version_in_use",
 ]

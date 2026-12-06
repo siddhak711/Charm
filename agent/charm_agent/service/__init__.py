@@ -39,6 +39,7 @@ from ..providers import (
     calendar_tools,
     checkpointer,
     close_browser,
+    current_harness,
     contained,
     document_tools,
     drive_available,
@@ -68,7 +69,7 @@ from ..providers import (
     vault_entries,
 )
 from .bypass import asks_anyway
-from .harness import BUILT_IN_NEEDS_APPROVAL, DEEPAGENTS_TOOLS, approval_rules, harness_parts, tool_prompt, version_changes
+from .harness import BUILT_IN_NEEDS_APPROVAL, DEEPAGENTS_TOOLS, approval_rules, harness_parts, tool_prompt, use_version, version_changes, version_in_use
 from .session import harness_view as _harness_view, note_tools, session_record
 from .messages import MESSAGES_TOOLS, messages_available
 from .tools import NEEDS_APPROVAL, TOOLS
@@ -192,9 +193,13 @@ def _tool_name(tool: Any) -> str:
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
+    # The active harness version, read now: a promote since the last build shows up here.
+    version, overlay = current_harness()
+    use_version(version)
     # Each tool group's prompt is the built-in one unless the harness version in use rewrites it.
     prompt = (
-        settings.system_prompt
+        settings.base_prompt
+        + (f"\n\n{overlay}" if overlay else "")
         + tool_prompt("time", TIME_PROMPT)
         + tool_prompt("connect", CONNECT_PROMPT)
         + tool_prompt("vault", VAULT_PROMPT)
@@ -311,8 +316,10 @@ __all__ = [
     "linkedin_signed_in",
     "open_linkedin",
     "resume_input",
+    "current_harness",
     "harness_view",
     "session_record",
+    "version_in_use",
     "save_secret",
     "fill_value",
     "secret_for_site",

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from ..config import ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, settings
+from ..config import ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, current_harness, settings
 from .preferences import read_preferences, write_preferences
 from .vault import fits_site, site_family, site_host, vault_delete, vault_entries, vault_put, vault_redact, vault_value
 
@@ -32,6 +32,7 @@ __all__ = [
     "SessionRecord",
     "Settings",
     "checkpointer",
+    "current_harness",
     "files_dir",
     "fits_site",
     "site_family",

@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from ..repo import *  # noqa: F403
-from ..repo import Backend, Director, EvalError, Replay, Verdict, judge_model, rebuild_model, settings, version_info
+from ..repo import Backend, Director, EvalError, Replay, Verdict, active_director, judge_model, load_corpus, read_director, rebuild_model, settings, version_info
 from ..repo import __all__ as _repo
+from .exam import exam_models
 from .stand_in import Recording, decide, say
 
 _JUDGE_SYSTEM = (
@@ -157,6 +158,7 @@ def agent_backend(
     accounts: bool = True,
     harness_version: str | None = None,
     replay: bool = False,
+    director_version: str | None = None,
 ) -> Backend:
     """The real agent, run in this process. model and system_prompt override .env.local.
 
@@ -167,6 +169,7 @@ def agent_backend(
     harness_version runs that version of the harness instead of the active one. replay=True
     cuts the accounts off entirely: every account tool, reading ones too, answers from the
     task's recording or a stand-in model, and a director plays the user of tasks with a persona.
+    director_version picks the director's version (default: the active one).
     The accounts' tools are still loaded, so the agent sees the same tools it had for real."""
     # charm_agent reads its settings once, at import. Everything below must be in place before that.
     if "charm_agent.config" in sys.modules:
@@ -216,7 +219,10 @@ def agent_backend(
     # The memory files a version itself writes go on top of each recorded memory, as promote
     # would put them on top of the live memory.
     patched = {k[len("memory/") :]: v for k, v in (version_info(harness_version).get("memory_writes") or {}).items()} if harness_version else {}
-    recording = Recording()
+    director = (read_director(director_version) if director_version else active_director()) if replay else None
+    # Real chats the user part is shown as examples. Learn set only: the exam set grades the director.
+    pool = load_corpus().learn if replay else ()
+    recording = Recording(director=director)
 
     async def target(thread_id: str, message: str) -> AsyncIterator[dict[str, Any]]:
         async for event in run_turn(ChatRequest(thread_id=thread_id, message=message)):
@@ -247,7 +253,7 @@ def agent_backend(
 
     async def stage(thread_id: str, task_replay: Replay | None) -> None:
         nonlocal recording
-        recording = Recording(task_replay)
+        recording = Recording(task_replay, director)
         _wipe(memory)
         recorded = dict(task_replay.memory) if task_replay else {}
         for path, text in patched.items():
@@ -275,6 +281,7 @@ def agent_backend(
         "system_prompt": agent.system_prompt,
         "harness_version": agent.harness_version,
         "replay": replay,
+        "director_version": director.version if director else None,
         "git_sha": _git("rev-parse", "HEAD"),
         # Uncommitted changes mean the sha does not fully describe what was tested.
         "git_dirty": bool(_git("status", "--porcelain")),
@@ -294,10 +301,11 @@ def agent_backend(
         prepare=prepare,
         max_concurrency=1,
         stage=stage,
-        director=Director(say=say, decide=decide) if replay else None,
+        director=Director(say=lambda persona, recorded, conversation: say(persona, recorded, conversation, director, pool), decide=decide) if replay else None,
+        answers=lambda: (recording.played, recording.made_up),
     )
 
 
-__all__ = [*_repo, "agent_backend", "ask_model", "git_dirty", "git_head", "model_judge"]
+__all__ = [*_repo, "agent_backend", "ask_model", "exam_models", "git_dirty", "git_head", "model_judge"]
 
 model_judge = _judge  # The judge model, for code outside a backend (rebuild's sanity check).

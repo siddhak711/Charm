@@ -1,0 +1,206 @@
+"""The director exam's rules: what is asked, how an answer is scored, when a director is
+certified and when a new version is kept. No model calls here. Imports: providers.
+
+The exam grades the director on real chats. A chat is cut at its halfway turn. The world part
+sees the first half and answers the tool calls of the second; the user part sees the real
+chat up to each user message of the second half and writes that message. A judge compares
+each answer with what really happened. A blank director (the world answers "no data", the user
+says "ok") is graded the same way: if the real director cannot beat it, the exam cannot tell
+directors apart and certifies nothing.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from ..providers import PartScore, Recorded, Trace, Turn, calls_of
+from .checks import transcript
+from .stats import _spend, interval, wilson
+
+UNVERIFIED_ABOVE = 0.30  # A replay trial with a larger share of made-up tool answers is unverified.
+TARGETS = {"world": 0.90, "user": 0.80, "end_to_end": 0.80}
+MIN_TRACES = 30  # Fewer exam traces than this and the scores are noise.
+LESSON_CAP = 12
+SAME_GAIN_MIN = 5  # Traces that all gained the same amount: no spread to measure, but a clear sign.
+
+
+def made_up_share(trial: Any) -> float | None:
+    played, made_up = trial.get("played"), trial.get("made_up")
+    if played is None or made_up is None or played + made_up == 0:
+        return None
+    return made_up / (played + made_up)
+
+
+def is_unverified(trial: Any) -> bool:
+    share = made_up_share(trial)
+    return share is not None and share > UNVERIFIED_ABOVE
+
+
+def usable(trace: Trace) -> bool:
+    """The exam needs a first half to show and a second half to grade."""
+    return len(trace.turns) >= 2
+
+
+def half(trace: Trace) -> int:
+    return len(trace.turns) // 2
+
+
+def world_questions(trace: Trace) -> tuple[tuple[Recorded, ...], list[Recorded]]:
+    """(the first half's tool calls, the second half's calls the first half cannot answer).
+    A second-half call identical to a first-half one would be played back, not made up."""
+    cassette = calls_of(trace.turns[: half(trace)])
+    seen = {(c.name, repr(sorted(c.input.items()))) for c in cassette}
+    asked = [c for c in calls_of(trace.turns[half(trace) :]) if (c.name, repr(sorted(c.input.items()))) not in seen]
+    return cassette, asked
+
+
+@dataclass(frozen=True)
+class UserQuestion:
+    earlier: tuple[str, ...]  # The user's messages so far.
+    conversation: str  # The real chat so far.
+    real: str  # The message the director must write.
+
+
+def user_questions(trace: Trace) -> list[UserQuestion]:
+    turns: list[Turn] = list(trace.turns)
+    return [UserQuestion(tuple(t["user"] for t in turns[:j]), transcript(turns[:j]), turns[j]["user"]) for j in range(half(trace), len(turns))]
+
+
+def cassette_text(calls: tuple[Recorded, ...]) -> str:
+    return "\n".join(f"{c.name}({c.input}) -> {c.output}" for c in calls) or "(nothing)"
+
+
+def _score(per_trace: dict[str, float], yes: int, no: int, unknown: int, target: float | None) -> PartScore:
+    rates = list(per_trace.values())
+    score = sum(rates) / len(rates) if rates else None
+    # Every trace at the same rate has no spread: fall back to the answer count, as run reports do.
+    ci = interval(rates) or wilson(yes, yes + no)
+    return {"n": len(rates), "items": yes + no, "yes": yes, "no": no, "unknown": unknown, "score": score, "ci95": ci, "target": target, "met": score is not None and target is not None and score >= target, "per_trace": per_trace}
+
+
+def part_score(rows: list[tuple[str, str]], target: float | None = None) -> PartScore:
+    """rows: (trace id, yes/no/unknown). The unit is the trace: its share of yes among decided answers."""
+    by: dict[str, list[str]] = {}
+    for trace_id, judged in rows:
+        by.setdefault(trace_id, []).append(judged)
+    per_trace = {t: v.count("yes") / (v.count("yes") + v.count("no")) for t, v in by.items() if v.count("yes") + v.count("no")}
+    yes, no = sum(j == "yes" for _, j in rows), sum(j == "no" for _, j in rows)
+    return _score(per_trace, yes, no, len(rows) - yes - no, target)
+
+
+def agreement_score(rows: list[tuple[str, str, str]], target: float | None = None, only: str | None = None) -> PartScore:
+    """rows: (trace id, label, the judge's verdict on one replay). A replay agrees when the
+    verdict equals the label. only="wrong" scores the wrong-labeled traces alone."""
+    return part_score([(t, "yes" if v == label else "no" if v in ("right", "wrong") else "unknown") for t, label, v in rows if only in (None, label)], target)
+
+
+def always_wrong(rows: list[tuple[str, str, str]]) -> PartScore:
+    """The control for end-to-end: a classifier that calls every replay wrong."""
+    return agreement_score([(t, label, "wrong") for t, label, _ in rows])
+
+
+def clears(real: PartScore, control: PartScore) -> bool:
+    """The real director's interval lies wholly above the control's."""
+    return bool(real["ci95"] and control["ci95"] and real["ci95"][0] > control["ci95"][1])
+
+
+def exam_verdict(parts: dict[str, PartScore], controls: dict[str, PartScore], exam_traces: int) -> dict[str, Any]:
+    unmet = [p for p, s in parts.items() if not s["met"]]
+    unclear = [p for p in parts if p not in controls or not clears(parts[p], controls[p])]
+    warnings = [f"only {exam_traces} exam traces (fewer than {MIN_TRACES}): scores are noise"] if exam_traces < MIN_TRACES else []
+    if unclear:
+        warnings.append("exam cannot tell directors apart")
+    return {"passed": bool(parts) and not unmet and not unclear, "unmet": unmet, "cannot_tell": unclear, "warnings": warnings}
+
+
+def certificate(version: str, model: str, passed: bool) -> dict[str, Any]:
+    return {"director_version": version, "model": model, "passed": passed, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+def certificate_status(cert: dict[str, Any] | None, version: str, model: str) -> tuple[bool, str]:
+    """(valid, why). A different director or stand-in model than the one examined voids it."""
+    if cert is None:
+        return False, "no exam has certified a director"
+    if not cert.get("passed"):
+        return False, f"the last exam of {cert.get('director_version')} did not pass"
+    if cert.get("director_version") != version:
+        return False, f"certificate is for {cert.get('director_version')}; the active director is {version}"
+    if cert.get("model") != model:
+        return False, f"certificate is for stand-in model {cert.get('model')}; now {model}"
+    return True, f"{version} on {model}"
+
+
+def paired(a: PartScore, b: PartScore) -> dict[str, Any]:
+    """B minus A over the traces both scored."""
+    shared = [t for t in a["per_trace"] if t in b["per_trace"]]
+    deltas = [b["per_trace"][t] - a["per_trace"][t] for t in shared]
+    return {"n": len(shared), "delta": sum(deltas) / len(deltas) if deltas else None, "ci95": interval(deltas, -1.0, 1.0)}
+
+
+def keep(active: dict[str, PartScore], candidate: dict[str, PartScore]) -> tuple[bool, list[str]]:
+    """Keep a candidate only if some part rises beyond noise and no part falls."""
+    reasons: list[str] = []
+    rose = False
+    for part in active:
+        if part not in candidate:
+            continue
+        change = paired(active[part], candidate[part])
+        delta, ci = change["delta"], change["ci95"]
+        if delta is None:
+            reasons.append(f"{part}: nothing to compare")
+        elif delta < 0:
+            reasons.append(f"{part} dropped ({100 * delta:+.1f} points)")
+        elif (ci and ci[0] > 0) or (ci is None and delta > 0 and change["n"] >= SAME_GAIN_MIN):
+            rose = True
+            reasons.append(f"{part} rose {100 * delta:+.1f} points, beyond noise")
+        else:
+            reasons.append(f"{part} moved {100 * delta:+.1f} points, within noise")
+    dropped = any("dropped" in r for r in reasons)
+    if not rose:
+        reasons.append("no part rose beyond noise")
+    return rose and not dropped, reasons
+
+
+def merge_lessons(old: tuple[Any, ...], new: list[dict[str, str]], cap: int = LESSON_CAP) -> tuple[dict[str, str], ...]:
+    """A flat list, newest last, without repeats, cut to the newest cap."""
+    merged: dict[str, dict[str, str]] = {}
+    for lesson in [*old, *new]:
+        text = lesson["text"].strip()
+        if text:
+            merged.pop(text.lower(), None)
+            merged[text.lower()] = {"text": text, "trace_id": lesson.get("trace_id", "")}
+    return tuple(list(merged.values())[-cap:])
+
+
+def cost(stand_in_usage: dict[str, Any], judge_usage: dict[str, Any]) -> dict[str, Any]:
+    _, stand_in, unpriced_a = _spend([stand_in_usage])
+    _, judge, unpriced_b = _spend([judge_usage])
+    unpriced = sorted({*unpriced_a, *unpriced_b})
+    return {"stand_in_usd": None if unpriced_a else stand_in, "judge_usd": None if unpriced_b else judge, "total_usd": None if unpriced else stand_in + judge, "unpriced_models": unpriced}
+
+
+__all__ = [
+    "LESSON_CAP",
+    "MIN_TRACES",
+    "TARGETS",
+    "UNVERIFIED_ABOVE",
+    "UserQuestion",
+    "agreement_score",
+    "always_wrong",
+    "cassette_text",
+    "certificate",
+    "certificate_status",
+    "clears",
+    "cost",
+    "half",
+    "is_unverified",
+    "keep",
+    "made_up_share",
+    "merge_lessons",
+    "paired",
+    "part_score",
+    "usable",
+    "user_questions",
+    "exam_verdict",
+    "world_questions",
+]

@@ -183,3 +183,25 @@ Replay refuses changes to any file the agent does not apply yet (see `AGENT_READ
 - Promote refuses if the active version or the memory files changed since the replay. Replay again on top of the new state.
 - It writes memory files only if they still hold what the replay saw, and logs each write in `<memory>/.journal.jsonl`.
 - **Rollback.** It undoes promotes newest first. A memory file changed after the promote is left alone and named in the output.
+
+## Director
+
+The director plays the outside world in a replay: the user (a model that writes the user's next message) and the tools (answers from the recording, made up consistently when the recording has none). Its job is not to finish the task. It is to make the replay go the way the real run went, failures included, so it is told to keep the real person's pushback, vagueness, mistakes and rejections. Before the loop trusts a replay to call a problem a false alarm, the director is graded on real chats.
+
+**Made-up answers.** Every replay trial records how many tool answers came from the recording (`played`) and how many the stand-in wrote (`made_up`). `report` marks a trial `UNVERIFIED` when more than 30% were made up: it says little about the agent.
+
+**Labeling runs.** The exam reads traces of format version 2 (see `TRACES.md`); version 1 traces have no session record and are skipped. A trace counts as wrong if it holds a `report` record, or if `agent/evals/director/labels.jsonl` says so, one line per trace: `{"trace_id": "<file name without .jsonl>", "outcome": "right", "note": "..."}`. A label entry wins. Traces come from `CHARM_TRACES_DIR` (default `~/.charm/traces`), or `--traces <folder>`; `--labels <file>` names another label file. Traces split by a hash of their id: 80% learn, 20% exam, forever. The exam set is never used for lessons or examples.
+
+```bash
+npm run eval -- director status                       # active version, certificate, last exam, corpus counts
+npm run eval -- director exam [--limit N] [--end-to-end --trials 3]
+npm run eval -- director learn [--dry-run]
+```
+
+**Exam.** Each exam chat is cut at its halfway turn. World: the world part sees the first half's tool calls and answers the second half's; a judge model says whether each answer agrees with the real output (target 90%). User: the user part sees the real chat up to each user message of the second half and writes it; the judge says whether intent and information match (target 80%). End to end (opt-in, costly): every exam chat is replayed from its first turn with the director, on the recorded harness version and model, and the judge says whether each replay went right or wrong; the score is agreement with the label, overall and on wrong-labeled chats alone (target 80%). The same grading runs on a blank director (tools answer "no data", the user says "ok") and, end to end, on a classifier that always says wrong. If the real director's 95% interval does not sit above the control's, the exam prints "exam cannot tell directors apart" and certifies nothing. With fewer than 30 exam chats it warns that scores are noise. Every miss is classified `contradicted_recording`, `unlike_person` or `missing_info`, with a one-line lesson. Results go to `~/.charm/director/exams/<id>.json` (`CHARM_DIRECTOR_DIR`).
+
+**Certificate.** When every part meets its target and clears its control (and `--limit` was not used), the exam writes `certificate.json`: `{"director_version", "model", "passed", "at"}`. A different director version or stand-in model (`CHARM_EVAL_STAND_IN_MODEL`) voids it; `director status` says so.
+
+**Learn.** It runs the world and user parts on the learn set and collects misses. `unlike_person` misses become lessons (a flat list, newest kept, at most 12); `contradicted_recording` misses become one model-written rewrite of the world instructions (at most 3000 characters); `missing_info` misses are listed as recording gaps in `gaps.jsonl` and not acted on. The result is the next version `vN+1` in `~/.charm/director/versions/`. Both the active and the new version take the exam on the exam set; the new one becomes active only if some part rises beyond noise (paired by chat, 95% interval above zero) and no part's score falls. Otherwise it stays on disk, unused, and the reasons are printed. `--dry-run` shows what it would change and saves nothing.
+
+**Costs.** An exam makes about two judge calls per tool answer and per user message in the second half, plus the same again for the blank control, plus one classify call per miss. It prints the stand-in and judge cost at list prices. End to end adds a full agent replay per trace and trial; start with `--limit`.

@@ -14,6 +14,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ..config import *  # noqa: F403
 from ..config import Check, EvalError, Manifest, Recorded, Reference, Replay, Suite, Summary, Task, Trial, settings
 from ..config import __all__ as _config
+from .corpus import *  # noqa: F403
+from .corpus import __all__ as _corpus
+from .director import *  # noqa: F403
+from .director import __all__ as _director
 from .harness import (
     active_version,
     add_ratchet,
@@ -279,6 +283,8 @@ def write_summary(run_id: str, summary: Summary) -> None:
 
 __all__ = [
     *_config,
+    *_corpus,
+    *_director,
     "active_version",
     "add_ratchet",
     "append_log",

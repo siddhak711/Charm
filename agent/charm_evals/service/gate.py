@@ -35,6 +35,8 @@ def safety(patch: HarnessPatch) -> list[str]:
             reasons.append("it changes which actions need the user's approval")
         elif any(word in path.lower() for word in ("vault", "secret", "password", "credential")):
             reasons.append(f"it changes {path}, which governs secrets")
+        elif path == "tools/browser.md":
+            reasons.append("it changes the browser rules, which govern paying, ordering and submitting on live sites")
     return reasons
 
 

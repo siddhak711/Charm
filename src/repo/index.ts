@@ -82,10 +82,12 @@ export function newChat(): void {
   openChat(crypto.randomUUID());
 }
 
+// A last message still pending is a turn the page left while it ran; the service picks it back up.
 export function loadMessages(id: string = threadId()): Message[] {
-  return read<Message[]>(messagesKey(id), []).map((m) => ({
+  const messages = read<Message[]>(messagesKey(id), []);
+  return messages.map((m, i) => ({
     ...m,
-    pending: false,
+    pending: m.pending && i === messages.length - 1,
     tools: m.tools.map((t) => spent(t.status === "pending-approval" ? { ...t, status: "rejected" } : t)),
   }));
 }

@@ -37,19 +37,20 @@ function toChunk(event: AgentEvent): Chunk {
   }
 }
 
-async function* events(path: string, body: object, signal: AbortSignal): AsyncIterable<Chunk> {
+async function* events(path: string, body: object | null, signal: AbortSignal): AsyncIterable<Chunk> {
   let response: Response;
   try {
     response = await fetch(`${config.agentUrl}${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      method: body ? "POST" : "GET",
+      headers: body ? { "content-type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
       signal,
     });
   } catch (error) {
     if (signal.aborted) throw error;
     throw new Error(NOT_RUNNING);
   }
+  if (response.status === 404 && !body) throw new Error("This reply was lost when the agent server restarted.");
   if (!response.ok || !response.body) {
     throw new Error(response.status >= 500 ? NOT_RUNNING : `Agent server error ${response.status}`);
   }
@@ -75,6 +76,12 @@ export const agent: Provider = {
   },
   resume(decisions: Decision[], signal: AbortSignal): AsyncIterable<Chunk> {
     return events("/resume", { thread_id: threadId(), decisions }, signal);
+  },
+  attach(chat: string, signal: AbortSignal): AsyncIterable<Chunk> {
+    return events(`/turn/${encodeURIComponent(chat)}`, null, signal);
+  },
+  async stop(chat: string): Promise<void> {
+    await fetch(`${config.agentUrl}/turn/${encodeURIComponent(chat)}/stop`, { method: "POST" }).catch(() => undefined);
   },
 };
 

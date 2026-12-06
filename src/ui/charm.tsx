@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
 import { Check, Download, Flag, KeyRound, MessagesSquare, MoreHorizontal, Plug, SquarePen, Trash2, X } from "lucide-react";
 import { hasCardNumber, madeFile, providerLabel, spotSecret, useChat, useConnections, useVault, withoutSecret } from "../runtime";
-import type { Chat, ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
+import type { Chat, ChatSummary, ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
 import { describe, email, fields, request } from "./tools";
@@ -249,6 +249,40 @@ function MoreContent({ onClear, close, empty }: { onClear: () => void; close: ()
   );
 }
 
+function ChatRow({ summary, chat, close }: { summary: ChatSummary; chat: Chat; close: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const current = summary.id === chat.chatId;
+  return (
+    <li>
+      <button
+        className="chat-item"
+        aria-current={current}
+        onClick={() => {
+          chat.open(summary.id);
+          close();
+        }}
+      >
+        <span className="chat-title">{summary.title}</span>
+        {current && <Check size={14} strokeWidth={stroke} />}
+      </button>
+      {asking ? (
+        <span className="confirm chat-delete">
+          <button type="button" className="link-btn danger" onClick={() => chat.remove(summary.id)}>
+            Delete
+          </button>
+          <button type="button" className="link-btn" onClick={() => setAsking(false)}>
+            Keep
+          </button>
+        </span>
+      ) : (
+        <button type="button" className="icon-link chat-delete" onClick={() => setAsking(true)} aria-label={`Delete ${summary.title}`}>
+          <Trash2 size={14} strokeWidth={stroke} />
+        </button>
+      )}
+    </li>
+  );
+}
+
 function ChatsContent({ chat, close }: { chat: Chat; close: () => void }) {
   return (
     <>
@@ -261,19 +295,7 @@ function ChatsContent({ chat, close }: { chat: Chat; close: () => void }) {
       ) : (
         <ul className="pop-list chat-list">
           {chat.chats.map((c) => (
-            <li key={c.id}>
-              <button
-                className="chat-item"
-                aria-current={c.id === chat.chatId}
-                onClick={() => {
-                  chat.open(c.id);
-                  close();
-                }}
-              >
-                <span className="chat-title">{c.title}</span>
-                {c.id === chat.chatId && <Check size={14} strokeWidth={stroke} />}
-              </button>
-            </li>
+            <ChatRow key={c.id} summary={c} chat={chat} close={close} />
           ))}
         </ul>
       )}

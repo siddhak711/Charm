@@ -170,6 +170,13 @@ class Containment(unittest.TestCase):
         for approval in (gmail.GMAIL_NEEDS_APPROVAL, drive.DRIVE_NEEDS_APPROVAL, calendar.CALENDAR_NEEDS_APPROVAL):
             self.assertLessEqual(approval, providers.WRITE_TOOLS)  # Anything that asks leave is contained too.
 
+    def test_quick_add_is_the_only_calendar_write_that_skips_approval(self):
+        # On purpose: it makes a plain event for the user alone and can invite no one. Evals still
+        # contain it. A new calendar write must wait for approval, or be added here by choice.
+        self.assertEqual(calendar.CALENDAR_WRITES - calendar.CALENDAR_NEEDS_APPROVAL, {"GOOGLECALENDAR_QUICK_ADD"})
+        writes = {slug for slug in calendar.CALENDAR_TOOLS if not {"FIND"} & set(slug.split("_"))}
+        self.assertEqual(writes, calendar.CALENDAR_WRITES)
+
     def test_startup_under_containment_hands_the_agent_recorders(self):
         import asyncio
 

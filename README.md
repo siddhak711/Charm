@@ -12,6 +12,8 @@ npm run dev
 
 That starts both the web app and the agent server. Needs [uv](https://docs.astral.sh/uv/) for the Python side.
 
+`npm run dev:web` starts the web app alone with simulated replies ("Demo" in the top bar). Add `?preview` to the address for the design preview: press `?` there to step through every state of the chat.
+
 ## The agent
 
 `agent/` is a Python agent built on LangChain [deepagents](https://docs.langchain.com/oss/python/deepagents/overview). It searches the web, and reads and writes files only inside one folder (`~/Charm Files` by default). Actions listed in `NEEDS_APPROVAL` in `agent/charm_agent/service/tools.py`, and file deletion, wait for an Approve click. Gmail works through Composio once `COMPOSIO_API_KEY` is set and you use the Connect Gmail button. Google Drive (with Docs), Google Calendar and Granola load the same way, each with its own Connect button; Drive asks twice, once for Drive and once for Docs. LinkedIn works through the Connect LinkedIn button, which opens a browser window on this machine for you to sign in. It uses automated access that LinkedIn's rules prohibit, so it can get your account restricted, and it works for one local user only. Conversations are kept in memory and reset when the server restarts.

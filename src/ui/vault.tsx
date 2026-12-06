@@ -1,34 +1,22 @@
 // The vault on screen: the form the agent's request opens, the line it leaves behind, and the list.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { Eye, EyeOff, Lock, Plus, X } from "lucide-react";
 import { addSecret, saveSecret } from "../runtime";
 import type { Decision, SecretEntry, SpottedSecret, ToolCall, VaultState } from "../runtime";
+import { ActivityRow, stroke } from "./parts";
+import type { ActivityStatus } from "./parts";
+import { collapse } from "./studio-motion";
 
 const KINDS: Record<string, string> = { password: "Password", api_key: "API key", other: "Secret" };
 const kindName = (kind: string) => KINDS[kind] ?? KINDS.other;
 const message = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
 
-const enter = {
-  initial: { opacity: 0, y: 10 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0 },
-  transition: { duration: 0.22, ease: "easeOut" as const },
-};
-
-function Lock() {
-  return (
-    <svg className="lock" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-      <rect x="3" y="7" width="10" height="7" rx="1.8" fill="currentColor" />
-      <path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2" fill="none" stroke="currentColor" strokeWidth="1.6" />
-    </svg>
-  );
-}
-
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
-    <div className="field">
+    <div className="s-field">
       <label htmlFor={id}>{label}</label>
       {children(id)}
     </div>
@@ -39,7 +27,7 @@ function Field({ label, children }: { label: string; children: (id: string) => R
 function SecretInput(props: { id: string; value: string; onChange: (value: string) => void; autoFocus?: boolean; shown?: boolean }) {
   const [shown, setShown] = useState(props.shown ?? false);
   return (
-    <div className="secret-input">
+    <div className="input">
       <input
         id={props.id}
         type={shown ? "text" : "password"}
@@ -51,11 +39,33 @@ function SecretInput(props: { id: string; value: string; onChange: (value: strin
         spellCheck={false}
         autoFocus={props.autoFocus}
       />
-      <button type="button" className="ghost" onClick={() => setShown(!shown)} aria-pressed={shown}>
-        {shown ? "Hide" : "Show"}
+      <button type="button" className="icon-btn small" onClick={() => setShown(!shown)} aria-pressed={shown} aria-label={shown ? "Hide" : "Show"}>
+        {shown ? <EyeOff size={14} strokeWidth={stroke} /> : <Eye size={14} strokeWidth={stroke} />}
       </button>
     </div>
   );
+}
+
+function Head({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <div className="card-head">
+      <span className="card-icon">
+        <Lock size={15} strokeWidth={stroke} />
+      </span>
+      <span className="stack">
+        <strong>{title}</strong>
+        <span className="muted">{children}</span>
+      </span>
+    </div>
+  );
+}
+
+function Failure({ error }: { error: string | null }) {
+  return error ? (
+    <p className="form-error" role="alert">
+      {error}
+    </p>
+  ) : null;
 }
 
 // A popup over the whole page. Drawn at the top of the app, outside the moving chat list. Escape closes it.
@@ -66,17 +76,20 @@ export function Popup({ label, onClose, children }: { label: string; onClose: ()
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <motion.div className="popup-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
+    <motion.div className="popup-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
       <motion.div
         className="popup"
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        initial={{ opacity: 0, y: 12, scale: 0.98 }}
+        initial={{ opacity: 0, y: 14, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 8, scale: 0.98 }}
-        transition={{ duration: 0.2, ease: "easeOut" }}
+        transition={{ type: "spring", stiffness: 420, damping: 34 }}
       >
+        <button type="button" className="icon-btn small popup-close" onClick={onClose} aria-label="Close">
+          <X size={15} strokeWidth={stroke} />
+        </button>
         {children}
       </motion.div>
     </motion.div>
@@ -115,21 +128,16 @@ export function SecretForm({ tool, onDecide }: { tool: ToolCall; onDecide: (deci
   };
 
   return (
-    <form className="secret" onSubmit={save} autoComplete="off">
-      <div className="secret-head">
-        <Lock />
-        <div>
-          <strong>{secret.label}</strong>
-          <p>
-            Used only on <b>{secret.domain}</b>. The agent never sees what you type.
-          </p>
-        </div>
-      </div>
+    <form className="form" onSubmit={save} autoComplete="off">
+      <Head title={secret.label}>
+        Used only on <b>{secret.domain}</b>. Charm never sees what you type.
+      </Head>
       {secret.kind === "password" && (
         <Field label="Username or email (optional)">
           {(id) => (
             <input
               id={id}
+              className="text-input"
               type="text"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
@@ -141,16 +149,12 @@ export function SecretForm({ tool, onDecide }: { tool: ToolCall; onDecide: (deci
         </Field>
       )}
       <Field label={kindName(secret.kind)}>{(id) => <SecretInput id={id} value={value} onChange={setValue} autoFocus />}</Field>
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="approval-actions">
-        <button type="submit" disabled={!value || saving}>
-          {saving ? "Saving" : "Save to vault"}
+      <Failure error={error} />
+      <div className="card-actions">
+        <button type="submit" className="btn primary" disabled={!value || saving}>
+          {saving ? "Saving…" : "Save to vault"}
         </button>
-        <button type="button" className="secondary" onClick={() => onDecide("reject")} disabled={saving}>
+        <button type="button" className="btn" onClick={() => onDecide("reject")} disabled={saving}>
           {waiting ? "Decline" : "Cancel"}
         </button>
       </div>
@@ -190,26 +194,29 @@ export function SpottedForm(props: {
   };
 
   return (
-    <form className="secret" onSubmit={save} autoComplete="off">
-      <div className="secret-head">
-        <Lock />
-        <div>
-          <strong>That looks like {spotted.kind === "password" ? "a password" : "an API key"}</strong>
-          <p>
-            Save it to the vault instead of sending it in chat. The agent can use it, but never sees it. The rest of
-            that line stays out of the chat too.
-          </p>
-        </div>
-      </div>
+    <form className="form" onSubmit={save} autoComplete="off">
+      <Head title={`That looks like ${spotted.kind === "password" ? "a password" : "an API key"}`}>
+        Save it to your vault instead of sending it in chat. Charm can use it, but never sees it. The rest of that line
+        stays out of the chat too.
+      </Head>
       <Field label="Name">
         {(id) => (
-          <input id={id} type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="GitHub login" autoFocus={!spotted.label} />
+          <input
+            id={id}
+            className="text-input"
+            type="text"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="GitHub login"
+            autoFocus={!spotted.label}
+          />
         )}
       </Field>
       <Field label="Site it is for">
         {(id) => (
           <input
             id={id}
+            className="text-input"
             type="text"
             value={domain}
             onChange={(e) => setDomain(e.target.value)}
@@ -225,6 +232,7 @@ export function SpottedForm(props: {
           {(id) => (
             <input
               id={id}
+              className="text-input"
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -238,46 +246,45 @@ export function SpottedForm(props: {
       )}
       {/* Shown in the clear: the user just typed it in plain sight, and should check what will be saved. */}
       <Field label={kindName(spotted.kind)}>{(id) => <SecretInput id={id} value={value} onChange={setValue} shown />}</Field>
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="approval-actions">
-        <button type="submit" disabled={!ready || saving}>
-          {saving ? "Saving" : "Save and send"}
+      <Failure error={error} />
+      <div className="card-actions">
+        <button type="submit" className="btn primary" disabled={!ready || saving}>
+          {saving ? "Saving…" : "Save and send"}
         </button>
-        <button type="button" className="secondary" onClick={props.onBack} disabled={saving}>
+        <button type="button" className="btn" onClick={props.onBack} disabled={saving}>
           Back to message
         </button>
       </div>
-      <button type="button" className="ghost not-secret" onClick={props.onNotSecret} disabled={saving}>
-        Not a secret: send the message as written
+      <button type="button" className="link-btn plain" onClick={props.onNotSecret} disabled={saving}>
+        Not a secret? Send the message as written
       </button>
     </form>
   );
 }
 
-// What a request leaves in the conversation. The form itself opens as a popup. A declined one can still be filled in.
+// What a secret request leaves in the conversation. A waiting one opens again; a declined one can still be filled in.
 export function SecretLine({ tool, onReopen }: { tool: ToolCall; onReopen: () => void }) {
   const secret = tool.secret!;
   const waiting = tool.status === "pending-approval";
   const declined = tool.status === "rejected";
   const failed = tool.output?.startsWith("Not saved");
   const state = waiting ? "Waiting for you" : declined ? "Declined" : failed ? "Not saved" : tool.output ? "Saved to vault" : "Saving";
+  const status: ActivityStatus = waiting ? "waiting" : declined || failed ? "failed" : tool.output ? "done" : "running";
 
   return (
-    <motion.div className={`tool secret-line${state === "Saved to vault" ? " saved" : ""}`} layout {...enter}>
-      <Lock />
-      <span className="secret-line-name">{secret.label}</span>
-      <span className="secret-line-site">{secret.domain}</span>
-      <span className="secret-line-state">{state}</span>
-      {(declined || waiting) && (
-        <button type="button" className="ghost secret-line-action" onClick={onReopen}>
-          {waiting ? "Open" : "Enter it now"}
-        </button>
-      )}
-    </motion.div>
+    <ActivityRow
+      icon="lock"
+      title={`${secret.label} · ${secret.domain}`}
+      status={status}
+      note={state}
+      action={
+        (declined || waiting) && (
+          <button type="button" className="pill-btn" onClick={onReopen}>
+            {waiting ? "Open" : "Enter it now"}
+          </button>
+        )
+      }
+    />
   );
 }
 
@@ -286,27 +293,28 @@ function Entry({ entry, onRemove }: { entry: SecretEntry; onRemove: () => Promis
   const [error, setError] = useState<string | null>(null);
   return (
     <motion.li layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.18 }}>
-      <div className="entry">
-        <div className="entry-text">
-          <span className="entry-name">{entry.label}</span>
-          <span className="entry-site">{[entry.domain, entry.username].filter(Boolean).join(" · ")}</span>
+      <span className="pop-item-label">
+        <Lock size={13} strokeWidth={stroke} className="muted" />
+        <span className="stack">
+          <span className="ellipsis">{entry.label}</span>
+          <span className="muted small ellipsis">{[entry.domain, entry.username].filter(Boolean).join(" · ")}</span>
           {error && <span className="form-error">{error}</span>}
-        </div>
-        {asking ? (
-          <span className="entry-confirm">
-            <button type="button" className="ghost danger" onClick={() => onRemove().catch((failure: unknown) => setError(message(failure)))}>
-              Remove
-            </button>
-            <button type="button" className="ghost" onClick={() => setAsking(false)}>
-              Keep
-            </button>
-          </span>
-        ) : (
-          <button type="button" className="ghost" onClick={() => setAsking(true)} aria-label={`Remove ${entry.label}`}>
+        </span>
+      </span>
+      {asking ? (
+        <span className="confirm">
+          <button type="button" className="link-btn danger" onClick={() => onRemove().catch((failure: unknown) => setError(message(failure)))}>
             Remove
           </button>
-        )}
-      </div>
+          <button type="button" className="link-btn" onClick={() => setAsking(false)}>
+            Keep
+          </button>
+        </span>
+      ) : (
+        <button type="button" className="link-btn" onClick={() => setAsking(true)} aria-label={`Remove ${entry.label}`}>
+          Remove
+        </button>
+      )}
     </motion.li>
   );
 }
@@ -333,22 +341,15 @@ function AddForm({ vault, onDone }: { vault: VaultState; onDone: () => void }) {
   };
 
   return (
-    <motion.form
-      className="vault-add"
-      onSubmit={save}
-      autoComplete="off"
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: "auto" }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={{ duration: 0.2 }}
-    >
+    <motion.form className="form vault-add" onSubmit={save} autoComplete="off" {...collapse}>
       <Field label="Name">
-        {(id) => <input id={id} type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="GitHub login" autoFocus />}
+        {(id) => <input id={id} className="text-input" type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="GitHub login" autoFocus />}
       </Field>
       <Field label="Site it is for">
         {(id) => (
           <input
             id={id}
+            className="text-input"
             type="text"
             value={domain}
             onChange={(e) => setDomain(e.target.value)}
@@ -360,7 +361,7 @@ function AddForm({ vault, onDone }: { vault: VaultState; onDone: () => void }) {
       </Field>
       <Field label="Type">
         {(id) => (
-          <select id={id} value={kind} onChange={(e) => setKind(e.target.value)}>
+          <select id={id} className="text-input" value={kind} onChange={(e) => setKind(e.target.value)}>
             {Object.entries(KINDS).map(([key, name]) => (
               <option key={key} value={key}>
                 {name}
@@ -372,21 +373,26 @@ function AddForm({ vault, onDone }: { vault: VaultState; onDone: () => void }) {
       {kind === "password" && (
         <Field label="Username or email (optional)">
           {(id) => (
-            <input id={id} type="text" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
+            <input
+              id={id}
+              className="text-input"
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
           )}
         </Field>
       )}
       <Field label={kindName(kind)}>{(id) => <SecretInput id={id} value={value} onChange={setValue} />}</Field>
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="approval-actions">
-        <button type="submit" disabled={!ready || saving}>
-          {saving ? "Saving" : "Save to vault"}
+      <Failure error={error} />
+      <div className="card-actions">
+        <button type="submit" className="btn primary small" disabled={!ready || saving}>
+          {saving ? "Saving…" : "Save to vault"}
         </button>
-        <button type="button" className="secondary" onClick={onDone} disabled={saving}>
+        <button type="button" className="btn small" onClick={onDone} disabled={saving}>
           Cancel
         </button>
       </div>
@@ -394,74 +400,29 @@ function AddForm({ vault, onDone }: { vault: VaultState; onDone: () => void }) {
   );
 }
 
-export function VaultButton({ vault }: { vault: VaultState }) {
-  if (!vault.enabled) return null;
-  return (
-    <button type="button" className="ghost vault-button" onClick={vault.toggle} aria-expanded={vault.open} data-vault-button>
-      <Lock />
-      Vault
-      {vault.entries.length > 0 && <span className="count">{vault.entries.length}</span>}
-    </button>
-  );
-}
-
-export function VaultPanel({ vault }: { vault: VaultState }) {
+// The vault list, drawn inside the top bar's Vault popover.
+export function VaultContent({ vault }: { vault: VaultState }) {
   const [adding, setAdding] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
-  const { open, close } = vault;
-
-  useEffect(() => {
-    if (!open) return setAdding(false);
-    const onKey = (event: globalThis.KeyboardEvent) => event.key === "Escape" && close();
-    const onPress = (event: PointerEvent) => {
-      const target = event.target as Element;
-      if (!panel.current?.contains(target) && !target.closest("[data-vault-button]")) close();
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onPress);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onPress);
-    };
-  }, [open, close]);
-
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          ref={panel}
-          className="vault-panel"
-          role="dialog"
-          aria-label="Vault"
-          initial={{ opacity: 0, y: -6, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -6, scale: 0.98 }}
-          transition={{ duration: 0.16, ease: "easeOut" }}
-        >
-          <div className="vault-top">
-            <div>
-              <strong>Vault</strong>
-              <p>Each one is used only on its own site. The agent never sees them.</p>
-            </div>
-            {!adding && (
-              <button type="button" className="add" onClick={() => setAdding(true)}>
-                Add
-              </button>
-            )}
-          </div>
-          <AnimatePresence initial={false}>{adding && <AddForm key="add" vault={vault} onDone={() => setAdding(false)} />}</AnimatePresence>
-          {vault.entries.length === 0 && !adding && (
-            <p className="vault-empty">Nothing saved yet. The agent asks here when a task needs a password or key.</p>
-          )}
-          <ul className="vault-list">
-            <AnimatePresence initial={false}>
-              {vault.entries.map((entry) => (
-                <Entry key={entry.id} entry={entry} onRemove={() => vault.remove(entry.id)} />
-              ))}
-            </AnimatePresence>
-          </ul>
-        </motion.div>
+    <>
+      <div className="pop-head">
+        <strong>Vault</strong>
+        <span>Each one works only on its own site. Charm never sees them.</span>
+      </div>
+      <AnimatePresence initial={false}>{adding && <AddForm key="add" vault={vault} onDone={() => setAdding(false)} />}</AnimatePresence>
+      {vault.entries.length === 0 && !adding && <p className="pop-empty">Nothing saved yet. Charm asks here when a task needs a password or key.</p>}
+      <ul className="pop-list">
+        <AnimatePresence initial={false}>
+          {vault.entries.map((entry) => (
+            <Entry key={entry.id} entry={entry} onRemove={() => vault.remove(entry.id)} />
+          ))}
+        </AnimatePresence>
+      </ul>
+      {!adding && (
+        <button className="pop-foot" onClick={() => setAdding(true)}>
+          <Plus size={14} strokeWidth={stroke} /> Add a password or key
+        </button>
       )}
-    </AnimatePresence>
+    </>
   );
 }

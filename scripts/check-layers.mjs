@@ -14,7 +14,7 @@ const PACKAGES = {
   providers: ["@anthropic-ai/sdk"],
   service: [],
   runtime: ["react"],
-  ui: ["react", "motion"],
+  ui: ["react", "motion", "lucide-react", "@fontsource-variable/geist", "@fontsource-variable/geist-mono"],
   interface: ["react", "react-dom"],
 };
 

@@ -56,6 +56,7 @@ from ..service import (
     open_linkedin,
     resume_input,
     save_secret,
+    session_record,
     settings,
     vault_delete,
     vault_entries,
@@ -341,6 +342,44 @@ def _trace(thread_id: str, record: dict[str, Any]) -> bool:
     return True
 
 
+def _args(record: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a tool or approval event as an object. They travel as text: JSON for most
+    tools, the bare query for web_search."""
+    if record.get("name") == "web_search":
+        return {"query": record.get("input", "")}
+    try:
+        parsed = json.loads(record.get("input", ""))
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+# thread -> digest of the session record last written to its trace, started_local aside.
+_sessions: dict[str, str] = {}
+_MAX_SESSIONS = 1000
+
+
+def _trace_session(thread_id: str) -> None:
+    """Write the thread's session record if it is new or anything in it changed since the last one."""
+    if settings.traces_dir is None:
+        return
+    try:
+        record, left_out = session_record()
+    except Exception as error:  # Boundary: a trace must never break a chat.
+        _log.warning("could not build the session record: %s: %s", type(error).__name__, error)
+        return
+    if left_out:
+        record = {**record, "memory_omitted": left_out}
+    digest = hashlib.sha256(json.dumps({k: v for k, v in record.items() if k != "started_local"}, sort_keys=True).encode()).hexdigest()
+    if _sessions.get(thread_id) == digest:
+        return
+    if _trace(thread_id, {"type": "session", **record}):
+        _sessions.pop(thread_id, None)
+        _sessions[thread_id] = digest
+        if len(_sessions) > _MAX_SESSIONS:
+            del _sessions[next(iter(_sessions))]
+
+
 async def _traced(events: AsyncIterator[Event], thread_id: str) -> AsyncIterator[Event]:
     """Pass every event through, logging it. Text chunks are joined into one record per run of text."""
     text: list[str] = []
@@ -353,7 +392,10 @@ async def _traced(events: AsyncIterator[Event], thread_id: str) -> AsyncIterator
                     _trace(thread_id, {"type": "text", "text": "".join(text)})
                     text = []
                 # A secret form's token is a one-time credential: log only that a form was shown.
-                _trace(thread_id, {k: v for k, v in event.items() if k != "token"})
+                record = {k: v for k, v in event.items() if k != "token"}
+                if event["type"] in ("tool", "approval"):
+                    record["args"] = _args(record)
+                _trace(thread_id, record)
             yield event
     finally:
         if text:
@@ -411,6 +453,7 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
 
 def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
     """Stream one turn: text as it is written, each tool call and result, and any approval requests."""
+    _trace_session(request.thread_id)
     _trace(request.thread_id, {"type": "user", "text": request.message})
     return _traced(_stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id), request.thread_id)
 

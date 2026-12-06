@@ -45,6 +45,13 @@ def _zone_name() -> str:
         return ""
 
 
+def session_clock() -> tuple[str, str]:
+    """(IANA timezone name, now as ISO 8601 with offset) for a trace's session record. Without a
+    named zone it falls back to the clock's own abbreviation, or UTC."""
+    moment = local_now()
+    return _zone_name() or moment.tzname() or "UTC", moment.isoformat(timespec="seconds")
+
+
 def clock_text() -> str:
     """The user's local date and time: ISO 8601 with its UTC offset, the weekday, and the timezone's name."""
     moment = local_now()

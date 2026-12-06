@@ -112,9 +112,9 @@ npm run eval -- harness list | show [v] | log | rollback [v]
 - `prompt.md`: appended to the system prompt.
 - `tools/<group>.md`: replaces the built-in prompt for one tool group (`time`, `connect`, `vault`, `linkedin`, `gmail`, `drive`, `calendar`, `granola`, `web`, `documents`, `browser`). An empty file drops it.
 - `skills/<name>/SKILL.md`: an Agent Skill, offered to the agent by name. The agent reads it under `/charm-skills/` and can never change it.
-- `approvals.json`: not read by the agent yet.
+- `approvals.json`: `{"add": [tool names], "remove": [tool names]}`. `add` makes a tool wait for the user's approval; `remove` stops one waiting. Tools that send, delete, spend or handle a secret (the vault form, `delete`, Gmail send, Drive trash, Calendar writes, LinkedIn, the browser's final click) can never be removed. Unknown names and a malformed file are logged and ignored.
 
-Replay refuses changes to any file the agent does not apply yet (see `AGENT_READS` in `charm_evals/config`), so a replay never tests a change that does nothing. Today that is `approvals.json` and `memory/` paths; the latter join once the agent's memory lives in `CHARM_MEMORY_DIR`.
+Replay refuses changes to any file the agent does not apply yet (see `AGENT_READS` in `charm_evals/config`), so a replay never tests a change that does nothing. The agent now reads `approvals.json`, and its memory lives in `CHARM_MEMORY_DIR` (default `~/.charm/memory`), mounted writable at `/memory/` whether or not the loop is on.
 
 **Rebuild** turns an issue from discover into scenarios, so nobody writes them by hand: `rebuild <issue-id>` reads `~/.charm/improve/issues.json` (`--issues PATH` for another file, or `--issue-file PATH` for one issue saved alone). For each evidence trace (`--max N` to limit):
 - A trace without a version 2 `session` record is skipped as "unreplayable: version 1 trace". Rebuild never guesses a starting state.

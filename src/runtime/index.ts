@@ -35,10 +35,12 @@ export function useChat(): Chat {
   const shown = useRef(chatId);
   const [busy, setBusy] = useState(false);
   const latest = useRef(messages);
-  const abort = useRef<AbortController | null>(null);
+  // The turn running in each chat. Leaving a chat does not stop its turn.
+  const runs = useRef(new Map<string, AbortController>());
   const decided = useRef(new Map<string, Decision>());
-  // Chats left while idle, kept as they were on screen: a request still waiting for approval stays
-  // open, with its secret form, for when the user comes back. Storage alone would show it declined.
+  // Chats off screen, kept as they were last drawn: a turn still running keeps drawing here, and a
+  // request waiting for approval stays open, with its secret form, for when the user comes back.
+  // Storage alone would show it declined.
   const parked = useRef(new Map<string, { messages: Message[]; decided: Map<string, Decision> }>());
   const awaitingApproval = messages.at(-1)?.tools.some((t) => t.status === "pending-approval") ?? false;
 
@@ -47,16 +49,20 @@ export function useChat(): Chat {
     setMessages(next);
   }, []);
 
-  // A turn draws only while its chat is on screen. Once the user switches away it stops, and its
-  // last state is still saved to its own chat.
+  // A turn draws on screen while its chat is shown, and into its parked copy while it is not.
   const run = useCallback((start: (signal: AbortSignal, onChange: (next: Message[]) => void) => Promise<Message[]>) => {
     const controller = new AbortController();
     const chat = shown.current;
-    abort.current = controller;
+    runs.current.set(chat, controller);
     setBusy(true);
-    void start(controller.signal, (next) => shown.current === chat && update(next)).finally(() => {
-      if (abort.current === controller) abort.current = null;
-      setBusy(abort.current !== null);
+    const onChange = (next: Message[]) => {
+      if (runs.current.get(chat) !== controller) return;
+      if (shown.current === chat) update(next);
+      else parked.current.set(chat, { messages: next, decided: new Map() });
+    };
+    void start(controller.signal, onChange).finally(() => {
+      if (runs.current.get(chat) === controller) runs.current.delete(chat);
+      setBusy(runs.current.has(shown.current));
       setChats(listChats());
     });
   }, [update]);
@@ -65,7 +71,7 @@ export function useChat(): Chat {
     (text: string) => {
       const trimmed = text.trim();
       const last = latest.current.at(-1);
-      if (!trimmed || abort.current || last?.tools.some((t) => t.status === "pending-approval")) return;
+      if (!trimmed || runs.current.has(shown.current) || last?.tools.some((t) => t.status === "pending-approval")) return;
       run((signal, onChange) => runTurn(latest.current, trimmed, onChange, signal));
     },
     [run],
@@ -73,7 +79,7 @@ export function useChat(): Chat {
 
   const decide = useCallback(
     (toolId: string, decision: Decision) => {
-      if (abort.current) return;
+      if (runs.current.has(shown.current)) return;
       decided.current.set(toolId, decision);
       const next = recordDecision(latest.current, toolId, decision);
       update(next);
@@ -95,23 +101,18 @@ export function useChat(): Chat {
     [send, update],
   );
 
-  const stop = useCallback(() => abort.current?.abort(), []);
+  const stop = useCallback(() => runs.current.get(shown.current)?.abort(), []);
 
   const show = useCallback(
     (switchTo: () => void) => {
-      if (abort.current) {
-        abort.current.abort();
-        abort.current = null;
-        setBusy(false);
-      } else if (latest.current.length) {
-        parked.current.set(shown.current, { messages: latest.current, decided: decided.current });
-      }
+      if (latest.current.length) parked.current.set(shown.current, { messages: latest.current, decided: decided.current });
       switchTo();
       shown.current = threadId();
       const kept = parked.current.get(shown.current);
       parked.current.delete(shown.current);
       decided.current = kept?.decided ?? new Map();
       setChatId(shown.current);
+      setBusy(runs.current.has(shown.current));
       setChats(listChats());
       update(kept?.messages ?? loadMessages(shown.current));
     },
@@ -122,9 +123,8 @@ export function useChat(): Chat {
   const open = useCallback((id: string) => id !== shown.current && show(() => openChat(id)), [show]);
   const remove = useCallback(() => {
     const id = shown.current;
-    abort.current?.abort();
-    abort.current = null;
-    setBusy(false);
+    runs.current.get(id)?.abort();
+    runs.current.delete(id);
     latest.current = [];
     show(() => deleteChat(id));
   }, [show]);

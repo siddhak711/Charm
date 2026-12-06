@@ -26,8 +26,9 @@ def _args(raw: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def asks_anyway(name: str, raw_args: Any) -> str | None:
-    """Why this approval waits for the user even in bypass mode, or None if it may answer itself."""
+def asks_anyway(name: str, raw_args: Any, thread_id: str) -> str | None:
+    """Why this approval waits for the user even in bypass mode, or None if it may answer itself. thread_id is
+    the chat asking: a browser action is judged by the page in that chat's own tab."""
     if name == SECRET_TOOL:
         return "it asks the user to type a secret"
     if name in GMAIL_NEEDS_APPROVAL or name in _LINKEDIN_SENDS:
@@ -37,5 +38,5 @@ def asks_anyway(name: str, raw_args: Any) -> str | None:
         return "it emails the event's guests"
     if name == "browser_confirm_action":
         said = f"{args.get('description', '')} {args.get('label', '')}"
-        return hard_stop(said, str(args.get("url") or "") or browser_page_url())
+        return hard_stop(said, str(args.get("url") or "") or browser_page_url(thread_id))
     return None

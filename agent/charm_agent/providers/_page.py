@@ -342,6 +342,13 @@ _PAYMENT_HOSTS = re.compile(
 )
 # A plain link can act too: an emailed "accept the invite" or "unsubscribe" address.
 _FINAL_LINK = re.compile(r"\b(?:accept|decline|rsvp|unsubscribe|delete|deactivate)\b")
+# Sites that only sign people in. Single sign-on hops through them with forms a script submits.
+_SIGN_IN_HOSTS = re.compile(
+    r"^(?:login\.microsoftonline\.com|login\.live\.com|accounts\.google\.com|shibboleth\.[^/]+|idp\.[^/]+)$"
+    r"|(?:^|\.)(?:duosecurity\.com|okta\.com)$"
+)
+# A form that carries an identity provider's answer back to the site being signed in to.
+_SIGN_IN_FIELDS = re.compile(r"(?:^|&)(?:SAMLResponse|SAMLRequest|wresult|id_token)=")
 
 
 def _operation(url: str, body: str | None) -> str:
@@ -374,6 +381,9 @@ def final_request(method: str, url: str, body: str | None = None, navigation: bo
     if method == "DELETE":
         return "it deletes something"
     if navigation:
+        host = (urlsplit(url).hostname or "").lower()
+        if _SIGN_IN_HOSTS.search(host) or _SIGN_IN_FIELDS.search(body or ""):
+            return None  # A step of signing in.
         return "it submits a form"
     if _PAYMENT_HOSTS.search((urlsplit(url).hostname or "").lower()):
         return "it goes to a payment service"

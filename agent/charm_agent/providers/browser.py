@@ -1,4 +1,5 @@
 """A real browser the agent drives: one long-lived Chromium per process, with a saved profile so sign-ins last.
+Each chat (LangGraph thread) works in its own tab, with its own control numbers, page text and approvals.
 
 The product rule is to ask the user before send, pay, submit, delete or accept, and never before
 reading, drafting or researching. A click has no name to go by, so:
@@ -24,6 +25,7 @@ from typing import Any
 from urllib.parse import urldefrag, urlsplit
 
 from langchain.tools import tool
+from langchain_core.runnables import RunnableConfig
 
 from ..repo import fits_site, read_preferences, settings, vault_entries
 from ._files import inside, shown
@@ -52,6 +54,7 @@ CHANGE_CHARS = 2000  # Most text returned for what an action changed.
 MAX_FRAMES = 12
 GATE_SECONDS = 30  # How long an approved action may take to reach the site.
 SIGN_IN_TIMEOUT = 900
+MAX_TABS = 8  # Chats with a tab open at once. Past this the one used longest ago closes.
 
 _SCRIPT_ARG = {"final": FINAL_LABEL}
 # A password box as the page text shows it: [12 textbox password "Password"].
@@ -95,6 +98,15 @@ def _brief(error: BaseException) -> str:
     return text[:300]
 
 
+def _bypassed() -> bool:
+    return read_preferences().bypass
+
+
+def _chat(config: RunnableConfig | None) -> str:
+    """The chat a tool call belongs to: the LangGraph thread it runs in."""
+    return str(((config or {}).get("configurable") or {}).get("thread_id") or "")
+
+
 def launch_options(visible: bool) -> dict[str, Any]:
     """Which browser to start, from CHARM_AGENT_BROWSER, and whether it shows a window."""
     options: dict[str, Any] = {"headless": not visible}
@@ -114,21 +126,11 @@ class Browser:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._play: Any = None
         self._context: Any = None
-        self._page: Any = None
+        # Each chat's tab, by thread id, the one used longest ago first.
+        self._tabs: dict[str, Tab] = {}
         self._temp: tempfile.TemporaryDirectory[str] | None = None
         # Looked up at call time, so the rule in force is always this module's refuse_url.
         self._gatekeeper = Gatekeeper(lambda url, resolve=True: refuse_url(url, resolve))
-        self._next_ref = 1
-        self._seen: tuple[str, list[str]] = ("", [])  # Address and lines of the page as last shown to the model.
-        self._text = ""  # The whole of that page, for reading on from an offset.
-        self._head = ""
-        self._gate = 0.0  # Until this moment an approved action is under way and final requests pass.
-        self._login = 0.0  # Until this moment a sign-in form may post.
-        # The password boxes the vault filled, each with its frame and that frame's address at the time, while any
-        # may still hold a value.
-        self._filled: list[tuple[Any, Any, str]] = []
-        self._blocked: list[str] = []
-        self._notes: list[str] = []
         self._hosts: dict[str, str | None] = {}
         self.signing_in = False
         self._window: Any = None  # The visible sign-in window, while it is open.
@@ -182,25 +184,23 @@ class Browser:
             raise RuntimeError(f"{_brief(error)}. {hint}") from error
         await self._restore_cookies(self._context)
         await self._context.route("**/*", self._route)
-        self._context.on("page", self._adopt)
         self._context.on("close", self._closed)
-        for page in self._context.pages:
-            self._adopt(page)
         if not self._context.pages:
             await self._context.new_page()
 
-    def _adopt(self, page: Any) -> None:
-        """A new tab or pop-up becomes the page the tools act on."""
-        self._page = page
-        page.on("dialog", lambda dialog: asyncio.ensure_future(self._dialog(dialog)))
+    def _adopt(self, tab: "Tab", page: Any) -> None:
+        """A page joins a chat's tab and becomes the one its tools act on. So does each pop-up it opens."""
+        tab.pages.append(page)
+        page.on("dialog", lambda dialog: asyncio.ensure_future(tab._dialog(dialog)))
+        page.on("popup", lambda popup: self._adopt(tab, popup))
 
     def _closed(self, *_: Any) -> None:
-        self._context = self._page = None
+        self._context = None
+        self._tabs = {}
 
     def _forget(self) -> None:
-        self._play = self._context = self._page = None
-        self._seen, self._text = ("", []), ""
-        self._filled = []
+        self._play = self._context = None
+        self._tabs = {}
 
     async def close(self) -> None:
         if self._loop is not asyncio.get_running_loop():
@@ -224,30 +224,43 @@ class Browser:
             self._temp.cleanup()
             self._temp = None
 
-    async def _ready(self) -> Any:
+    async def _ready(self, chat: str) -> "Tab":
+        """The chat's tab, opened on its first call. Opening one past MAX_TABS closes the one used longest ago."""
         if self.signing_in:
             raise RuntimeError("the browser is open in a window for the user to sign in. Try again when they have closed it")
         if self._context is None:
             await self._start()
-        if self._page is None or self._page.is_closed():
-            pages = [page for page in self._context.pages if not page.is_closed()]
-            self._page = pages[-1] if pages else await self._context.new_page()
-        return self._page
+        tab = self._tabs.pop(chat, None)
+        if tab is None or tab.page is None:
+            tab = Tab(self)
+            while len(self._tabs) >= MAX_TABS:
+                await self._tabs.pop(next(iter(self._tabs))).close()
+            self._adopt(tab, await self._context.new_page())
+        self._tabs[chat] = tab  # Last in the order: the one used most recently.
+        return tab
 
-    async def run(self, action: str, *args: Any) -> Any:
-        """Run one tool call. One at a time, and every failure comes back as text."""
+    async def run(self, chat: str, action: str, *args: Any) -> Any:
+        """Run one tool call in the chat's own tab. One at a time, and every failure comes back as text."""
         loop = asyncio.get_running_loop()
         if self._loop is not loop:
             self._forget()
             self._lock, self._loop = asyncio.Lock(), loop
         async with self._lock:
             try:
-                await self._ready()
-                return await getattr(self, f"_do_{action}")(*args)
+                tab = await self._ready(chat)
+                return await getattr(tab, f"_do_{action}")(*args)
             except Exception as error:  # Boundary: a live web page can fail in any way.
                 if "has been closed" in str(error):
-                    self._forget()
+                    if self._context is None:
+                        self._forget()
+                    else:
+                        self._tabs.pop(chat, None)
                 return f"Error: {_brief(error)}"
+
+    def page_url(self, chat: str) -> str:
+        """The address of the page the chat's tab is on, or "" when it has none open."""
+        tab = self._tabs.get(chat)
+        return tab._page_url() if tab else ""
 
     async def sign_in(self, url: str = "") -> None:
         """Show the saved profile in a window so the person can sign in to sites. Returns when they close it."""
@@ -302,26 +315,6 @@ class Browser:
 
     # --- the guard on the wire ---
 
-    def _gate_open(self) -> bool:
-        return time.monotonic() < self._gate
-
-    def _page_url(self) -> str:
-        return self._page.url if self._page is not None and not self._page.is_closed() else ""
-
-    @staticmethod
-    def _bypassed() -> bool:
-        return read_preferences().bypass
-
-    def _bypass_stop(self, label: str) -> str | None:
-        """Why bypass mode does not cover pressing this control, or None if it does."""
-        if not read_preferences().bypass:
-            return "bypass mode is off"
-        return hard_stop(label, self._page_url())
-
-    def _shut_gate(self) -> None:
-        self._gate = self._login = 0.0
-        self._blocked.clear()
-
     async def _refused(self, url: str) -> str | None:
         parts = urlsplit(url)
         if parts.scheme in ("data", "blob", "about"):
@@ -333,33 +326,101 @@ class Browser:
             self._hosts[key] = await asyncio.to_thread(refuse_url, url)
         return self._hosts[key]
 
+    def _tab_of(self, request: Any) -> "Tab | None":
+        """The chat tab a request comes from. None for a page no chat owns: no approval of any chat covers it."""
+        try:
+            page = request.frame.page
+        except Exception:  # A request with no page, such as a service worker's.
+            return None
+        return next((tab for tab in self._tabs.values() if page in tab.pages), None)
+
     async def _route(self, route: Any, request: Any) -> None:
         """Every request the browser makes passes here first."""
         try:
             url, navigation = request.url, request.is_navigation_request()
+            tab = self._tab_of(request)
             why = await self._refused(url)
             if why:
-                if navigation:
-                    self._notes.append(f"Blocked {url[:200]}: {why}.")
+                if navigation and tab:
+                    tab._notes.append(f"Blocked {url[:200]}: {why}.")
                 await route.abort("blockedbyclient")
                 return
-            if not self._gate_open() and not self._bypassed():
+            if not (tab and tab._gate_open()) and not _bypassed():
                 try:
                     body = request.post_data
                 except Exception:  # Not text.
                     body = None
                 why = final_request(request.method, url, body, navigation)
-                if why and navigation and request.method == "POST" and time.monotonic() < self._login:
+                if why and navigation and request.method == "POST" and tab and time.monotonic() < tab._login:
                     why = None
                 if why:
-                    if request.resource_type not in ("ping", "image"):
-                        self._blocked.append(f"{request.method} {url.split('?')[0][:160]}: {why}")
+                    if tab and request.resource_type not in ("ping", "image"):
+                        tab._blocked.append((request.method, url, why))
                     await route.abort("blockedbyclient")
                     return
             await route.continue_()
         except Exception:  # The page went away mid-request.
             with contextlib.suppress(Exception):
                 await route.abort()
+
+
+class Tab:
+    """One chat's place in the browser: its page and the pop-ups that page opened, the page as last shown to the
+    model, and the approvals under way there. Requests from this tab pass only on this tab's approvals."""
+
+    def __init__(self, browser: Browser) -> None:
+        self._browser = browser
+        self.pages: list[Any] = []  # The chat's page, then each pop-up it opened.
+        self._next_ref = 1
+        self._seen: tuple[str, list[str]] = ("", [])  # Address and lines of the page as last shown to the model.
+        self._text = ""  # The whole of that page, for reading on from an offset.
+        self._head = ""
+        self._gate = 0.0  # Until this moment an approved action is under way and final requests pass.
+        self._login = 0.0  # Until this moment a sign-in form may post.
+        self._pressed = ""  # What the current action pressed, as a note names it. Empty when it pressed nothing.
+        # The password boxes the vault filled, each with its frame and that frame's address at the time, while any
+        # may still hold a value.
+        self._filled: list[tuple[Any, Any, str]] = []
+        self._blocked: list[tuple[str, str, str]] = []  # (method, address, why) of each request held back.
+        self._notes: list[str] = []
+
+    @property
+    def page(self) -> Any:
+        """The page the tools act on: the newest of this tab's pages still open, or None."""
+        return next((page for page in reversed(self.pages) if not page.is_closed()), None)
+
+    @property
+    def _page(self) -> Any:
+        page = self.page
+        if page is None:
+            raise RuntimeError("this chat's page has been closed")
+        return page
+
+    async def close(self) -> None:
+        for page in self.pages:
+            with contextlib.suppress(Exception):
+                await page.close()
+
+    def _gate_open(self) -> bool:
+        return time.monotonic() < self._gate
+
+    def _page_url(self) -> str:
+        page = self.page
+        return page.url if page is not None else ""
+
+    def _bypass_stop(self, label: str) -> str | None:
+        """Why bypass mode does not cover pressing this control, or None if it does."""
+        if not read_preferences().bypass:
+            return "bypass mode is off"
+        return hard_stop(label, self._page_url())
+
+    def _shut_gate(self) -> None:
+        self._gate = self._login = 0.0
+        self._pressed = ""
+        self._blocked.clear()
+
+    async def _refused(self, url: str) -> str | None:
+        return await self._browser._refused(url)
 
     async def _dialog(self, dialog: Any) -> None:
         """Pages ask "are you sure?" before deleting or leaving. Only an approved action says yes."""
@@ -368,7 +429,7 @@ class Browser:
                 await dialog.accept()
                 if dialog.type == "alert":
                     self._notes.append(f'The page said: "{dialog.message[:300]}"')
-            elif self._gate_open() or self._bypassed():
+            elif self._gate_open() or _bypassed():
                 await dialog.accept()
                 self._notes.append(f'The page asked: "{dialog.message[:300]}" and was answered OK.')
             else:
@@ -379,16 +440,24 @@ class Browser:
 
     def _take_notes(self) -> list[str]:
         notes = list(self._notes)
-        if self._gatekeeper.refused:
-            notes.append("Blocked: " + "; ".join(dict.fromkeys(self._gatekeeper.refused)) + ".")
-            self._gatekeeper.refused.clear()
+        refused = self._browser._gatekeeper.refused
+        if refused:
+            notes.append("Blocked: " + "; ".join(dict.fromkeys(refused)) + ".")
+            refused.clear()
         if self._blocked:
-            notes.append(
-                "Blocked and not sent: "
-                + "; ".join(dict.fromkeys(self._blocked))
-                + ". That request would complete an action, which needs the user's approval. If the user asked for"
-                " it, call browser_confirm_action for the same control."
-            )
+            listed = "; ".join(dict.fromkeys(f"{method} {url.split('?')[0][:160]}: {why}" for method, url, why in self._blocked))
+            if self._pressed:
+                then = f" If the user asked for it, call browser_confirm_action for {self._pressed}."
+            elif all(method == "GET" for method, _, _ in self._blocked):
+                url = self._blocked[0][1][:500]
+                then = f' If the user asked for it, call browser_confirm_action with url="{url}" and a description of what opening it does.'
+            else:
+                then = (
+                    " No control was pressed: the page sent it by itself. Approving its address with browser_confirm_action"
+                    " would only load that address again, without what the page sent, so do not. Tell the user what the"
+                    " page tried to do: they can finish it in the Open browser window."
+                )
+            notes.append(f"Blocked and not sent: {listed}. That request would complete an action, which needs the user's approval.{then}")
         self._notes.clear()
         self._blocked.clear()
         return notes
@@ -484,7 +553,7 @@ class Browser:
 
     async def _settle(self) -> None:
         await asyncio.sleep(0.25)  # Long enough for a click to start a page load.
-        page = await self._ready()
+        page = self._page
         with contextlib.suppress(Exception):
             await page.wait_for_load_state("domcontentloaded", timeout=10_000)
         with contextlib.suppress(Exception):
@@ -561,9 +630,7 @@ class Browser:
         except Exception as error:
             notes = self._take_notes()
             if notes:
-                return "\n".join(["Not opened.", *notes]).replace(
-                    "for the same control", f'with url="{url}" and a description of what opening it does'
-                )
+                return "\n".join(["Not opened.", *notes])
             raise RuntimeError(f"could not open {url}: {_brief(error)}") from error
         await self._settle()
         await self._snapshot()
@@ -595,6 +662,7 @@ class Browser:
         if info["disabled"]:
             return f'Error: [{element}] "{info["label"][:80]}" is disabled. Something else on the page has to be filled in or chosen first.'
         self._shut_gate()
+        self._pressed = f'the control "{info["label"][:80]}"'
         if bypass:
             self._gate = time.monotonic() + GATE_SECONDS
         if info["login"]:
@@ -619,7 +687,7 @@ class Browser:
         did = f'Typed into "{info["label"][:80]}".'
         searching = info["type"] == "search" or "search" in info["label"].lower()
         # On a mail or chat site, Enter in a text box sends what was typed, often with no sign of it on the page.
-        sends = press_enter and not searching and self._bypassed() and messaging_site(self._page_url())
+        sends = press_enter and not searching and _bypassed() and messaging_site(self._page_url())
         if sends:
             info["enterFinal"] = "here Enter sends the message"
         # Enter here submits the form, so it counts as pressing its submit control: on a course site, that hands in.
@@ -630,6 +698,7 @@ class Browser:
                 " approval. Use browser_confirm_action on the form's submit control."
             )
         elif press_enter:
+            self._pressed = "the form's submit control"
             if bypass:
                 self._gate = time.monotonic() + GATE_SECONDS
             if info["login"]:
@@ -665,6 +734,7 @@ class Browser:
         elif info["final"]:
             return self._refusal(element, info, info["final"])
         else:
+            self._pressed = f'the control "{info["label"][:80]}"'
             async with self._page.expect_file_chooser(timeout=6_000) as chooser:
                 await self._press(control)
             await (await chooser.value).set_files(str(target))
@@ -773,6 +843,7 @@ class Browser:
                 " description that matches what this control does."
             )
         self._shut_gate()
+        self._pressed = f'the control "{info["label"][:80]}"'
         self._gate = time.monotonic() + GATE_SECONDS
         await self._press(control)
         return await self._after(f'Approved by the user. Pressed "{info["label"][:80]}".')
@@ -781,9 +852,9 @@ class Browser:
 _browser: Browser | None = None
 
 
-def browser_page_url() -> str:
-    """The address of the page the agent's browser is on, or "" when it has none open."""
-    return _browser._page_url() if _browser else ""
+def browser_page_url(chat: str) -> str:
+    """The address of the page the chat's tab is on, or "" when it has none open."""
+    return _browser.page_url(chat) if _browser else ""
 
 
 def browser_available() -> bool:
@@ -801,59 +872,59 @@ def browser_tools(saved_profile: bool = True) -> list[Any]:
     browser = _browser = Browser(settings.browser_profile if saved_profile else None)
 
     @tool
-    async def browser_open(url: str) -> str:
+    async def browser_open(url: str, *, config: RunnableConfig) -> str:
         """Open a web address in the browser and return the page as text. Each control has a number in square
         brackets, like [12 button "Search"]: pass that number to the other browser tools."""
-        return await browser.run("open", url)
+        return await browser.run(_chat(config), "open", url)
 
     @tool
-    async def browser_read(offset: int = 0, find: str = "") -> str:
+    async def browser_read(offset: int = 0, find: str = "", *, config: RunnableConfig) -> str:
         """Read the current page again as text. offset continues a long page where the last call stopped. find
         returns only the lines that contain that text."""
-        return await browser.run("read", offset, find)
+        return await browser.run(_chat(config), "read", offset, find)
 
     @tool
-    async def browser_click(element: str) -> str:
+    async def browser_click(element: str, *, config: RunnableConfig) -> str:
         """Click the control with this number. Refuses a control marked FINAL: that needs browser_confirm_action."""
-        return await browser.run("click", element)
+        return await browser.run(_chat(config), "click", element)
 
     @tool
-    async def browser_type(element: str, text: str, press_enter: bool = False) -> str:
+    async def browser_type(element: str, text: str, press_enter: bool = False, *, config: RunnableConfig) -> str:
         """Replace the text in a field. press_enter also presses Enter, for a search box."""
-        return await browser.run("type", element, text, press_enter)
+        return await browser.run(_chat(config), "type", element, text, press_enter)
 
     @tool
-    async def browser_select(element: str, option: str) -> str:
+    async def browser_select(element: str, option: str, *, config: RunnableConfig) -> str:
         """Choose an option by its visible text in a dropdown the page shows as "select"."""
-        return await browser.run("select", element, option)
+        return await browser.run(_chat(config), "select", element, option)
 
     @tool
-    async def browser_upload(element: str, path: str) -> str:
+    async def browser_upload(element: str, path: str, *, config: RunnableConfig) -> str:
         """Attach a file from the files folder (a path such as /resume.pdf) to a file control or an upload button."""
-        return await browser.run("upload", element, path)
+        return await browser.run(_chat(config), "upload", element, path)
 
     @tool
-    async def browser_back() -> str:
+    async def browser_back(*, config: RunnableConfig) -> str:
         """Go back one page."""
-        return await browser.run("back")
+        return await browser.run(_chat(config), "back")
 
     @tool
-    async def browser_wait(seconds: float = 2, text: str = "") -> str:
+    async def browser_wait(seconds: float = 2, text: str = "", *, config: RunnableConfig) -> str:
         """Wait while the page loads or changes: this many seconds (30 at most), or until the given text appears."""
-        return await browser.run("wait", seconds, text)
+        return await browser.run(_chat(config), "wait", seconds, text)
 
     @tool
-    async def browser_screenshot() -> Any:
+    async def browser_screenshot(*, config: RunnableConfig) -> Any:
         """Take a picture of the visible part of the page. Only when the text is not enough: a picture costs far more."""
-        return await browser.run("screenshot")
+        return await browser.run(_chat(config), "screenshot")
 
     @tool
-    async def browser_confirm_action(description: str, element: str = "", label: str = "", url: str = "") -> str:
+    async def browser_confirm_action(description: str, element: str = "", label: str = "", url: str = "", *, config: RunnableConfig) -> str:
         """Press a FINAL control: pay, place an order, submit, send, delete, accept. Pauses for the user's approval.
         Give the control's number as element, its label exactly as the page shows it, and a plain description of
         exactly what will happen and to what (item, amount, recipient). To open a link that itself performs such
         an action, give url instead of element."""
-        return await browser.run("confirm", description, element, label, url)
+        return await browser.run(_chat(config), "confirm", description, element, label, url)
 
     return [
         browser_open,
@@ -874,14 +945,14 @@ def browser_fill_tool(reveal: Reveal) -> Any:
     address of the page the box is on and refuses any site but the one the entry was saved for."""
 
     @tool
-    async def browser_fill_secret(entry_id: str, element: str, field: str = "password") -> str:
+    async def browser_fill_secret(entry_id: str, element: str, field: str = "password", *, config: RunnableConfig) -> str:
         """Type a value saved in the vault into a box on the current page, for signing in. entry_id is the vault
         entry (from the sign-in note on the page, list_secrets or request_secret). field is "username" or
         "password". It works only on the site the entry was saved for, and you never see the value. If nothing is
         saved for the site, call request_secret first."""
         if _browser is None:
             return "Error: the browser is not running. Open the sign-in page first."
-        return await _browser.run("fill_secret", entry_id, element, field, reveal)
+        return await _browser.run(_chat(config), "fill_secret", entry_id, element, field, reveal)
 
     return browser_fill_secret
 

@@ -427,7 +427,7 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
         if not pauses:
             return
         auto = read_preferences().bypass and all(
-            p["type"] == "approval" and asks_anyway(p["name"], p["input"]) is None for p in pauses
+            p["type"] == "approval" and asks_anyway(p["name"], p["input"], thread_id) is None for p in pauses
         )
         if not auto:
             for pause in pauses:

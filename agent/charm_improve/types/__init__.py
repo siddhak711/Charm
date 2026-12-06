@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, Literal, Protocol, TypedDict
 
 
@@ -52,9 +53,24 @@ class Finding(TypedDict):
     evidence: list[Evidence]
 
 
-class Issue(TypedDict):
-    """A problem with one cause, seen in one or more traces."""
+IssueStatus = Literal["new", "rebuilt", "confirmed", "false_alarm", "unverified", "flaky", "proposing", "promoted", "held", "needs_you", "unreplayable"]
 
+
+class Scenario(TypedDict):
+    id: str
+    verdict: str  # What reproduce said: confirmed, flaky, false_alarm, unverified. "" before it ran.
+
+
+class Attempt(TypedDict, total=False):
+    """One proposed change and what the gate said about it."""
+
+    change: str  # Path of the change file.
+    report: str  # Path of the saved gate report. Missing if the change never reached the gate.
+    decision: str  # promote, held, reject, or invalid (it never passed validation).
+    errors: list[str]  # For invalid: what validation objected to.
+
+
+class _IssueBase(TypedDict):
     id: str
     title: str
     problem: str
@@ -63,6 +79,28 @@ class Issue(TypedDict):
     count: int  # How many traces show it.
     first_seen: str
     last_seen: str
+
+
+class Issue(_IssueBase, total=False):
+    """A problem with one cause, seen in one or more traces. The fields below the line are the
+    loop's own state: an issues file from before they existed still loads, as status "new"."""
+
+    status: IssueStatus
+    scenarios: list[Scenario]
+    attempts: list[Attempt]
+    cost: dict[str, Any]  # {"usd": spend that was priced, "unpriced": steps with no price}.
+    note: str  # Why it is in this status, for a person.
+
+
+class Proposal(TypedDict):
+    change: Path  # The change file the evals CLI replays.
+    markdown: Path  # The same change, for a person to read.
+    attempt: int
+    errors: list[str]  # What validation still objected to. Empty: fit to replay.
+
+
+# Runs the evals command line with these arguments: (exit code, stdout, stderr). Faked in tests.
+Evals = Callable[[list[str]], tuple[int, str, str]]
 
 
 class Model(Protocol):
@@ -78,11 +116,29 @@ class ImproveSettings:
     traces_dir: Path | None  # Live chats, written by the agent's runtime. None: logging is off.
     eval_runs_dir: Path  # Eval runs, written by charm_evals.
     out_dir: Path  # issues.json, reviewed.json, proposals/.
-    harness_dir: Path  # The agent's source: what a proposal changes.
+    harness_dir: Path  # The agent's source, shown to the model with a proposal.
+    agent_dir: Path  # Where the evals command line runs from.
+    harness_store: Path  # The versioned harness the evals CLI promotes into (CHARM_HARNESS_DIR).
+    memory_dir: Path  # The agent's memory files (CHARM_MEMORY_DIR).
 
 
 class ImproveError(Exception):
     """A problem to show the user as one line, not a traceback."""
 
 
-__all__ = ["Evidence", "Finding", "ImproveError", "ImproveSettings", "Issue", "Model", "Step", "Trace", "Turn"]
+__all__ = [
+    "Attempt",
+    "Evals",
+    "Evidence",
+    "Finding",
+    "ImproveError",
+    "ImproveSettings",
+    "Issue",
+    "IssueStatus",
+    "Model",
+    "Proposal",
+    "Scenario",
+    "Step",
+    "Trace",
+    "Turn",
+]

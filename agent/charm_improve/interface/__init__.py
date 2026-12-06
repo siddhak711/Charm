@@ -2,12 +2,24 @@
 
 import argparse
 import sys
+from pathlib import Path
 
-from ..runtime import ImproveError, Issue, discover, find_issue, load_issues, propose, ranked, settings
+from ..runtime import MEANING, ImproveError, Issue, cycle, discover, find_issue, grouped, load_issues, propose, ranked, settings
 
 
 def _line(issue: Issue) -> str:
     return f"{issue['id']}  x{issue['count']:<3} {issue['title']}"
+
+
+def _status(issues: list[Issue]) -> None:
+    if not issues:
+        print("No issues yet. Run discover.")
+    for status, found in grouped(issues):
+        print(f"\n{status} ({len(found)}): {MEANING.get(status, '')}")
+        for issue in found:
+            print(f"  {_line(issue)}" + (f"\n      {issue['note']}" if issue.get("note") else ""))
+    if any(i.get("status") == "unverified" for i in issues):
+        print("\nSome issues cannot be called false alarms until the director is certified. Certify the director: npm run eval -- director exam")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,8 +32,17 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("issues", help="list the issues found so far, most seen first")
     show = commands.add_parser("show", help="one issue with its evidence")
     show.add_argument("issue_id")
-    write = commands.add_parser("propose", help="write a proposed harness change for one issue")
+    write = commands.add_parser("propose", help="write a proposed harness change for one issue, ready to replay")
     write.add_argument("issue_id")
+    write.add_argument("--scenario", action="append", default=[], help="a scenario the change must fix (default: the issue's confirmed ones); repeatable")
+    write.add_argument("--feedback", action="append", default=[], type=Path, help="a gate report from an earlier attempt, so this one does not repeat it; repeatable")
+    loop = commands.add_parser("cycle", help="run the whole loop on the most-seen open issues: rebuild, reproduce, propose, replay")
+    loop.add_argument("--issue", help="work only this issue")
+    loop.add_argument("--limit", type=int, help="work at most this many issues, most seen first")
+    loop.add_argument("--budget", type=float, default=10.0, help="dollars; no new work starts once this is spent (default 10)")
+    loop.add_argument("--attempts", type=int, default=3, help="changes to try per issue before it needs you (default 3)")
+    loop.add_argument("--dry-run", action="store_true", help="say what would run; run nothing")
+    commands.add_parser("status", help="issues by status, what needs you first")
     args = parser.parse_args(argv)
 
     try:
@@ -42,7 +63,16 @@ def main(argv: list[str] | None = None) -> int:
             for evidence in issue["evidence"]:
                 print(f"- [{evidence['trace_id']}] {evidence['quote']}")
         elif args.command == "propose":
-            print(f"Proposal written: {propose(args.issue_id)}")
+            made = propose(args.issue_id, reports=args.feedback, origin=args.scenario or None)
+            print(f"Change written: {made['change']}\nFor reading: {made['markdown']}")
+            if made["errors"]:
+                print("Not fit to replay:\n" + "\n".join(f"- {e}" for e in made["errors"]))
+            else:
+                print(f"Test it: npm run eval -- replay {made['change']}")
+        elif args.command == "cycle":
+            cycle(issue_id=args.issue, limit=args.limit, budget=args.budget, attempts=args.attempts, dry_run=args.dry_run, say=print)
+        elif args.command == "status":
+            _status(ranked(load_issues()))
     except ImproveError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

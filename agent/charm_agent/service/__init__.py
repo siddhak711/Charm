@@ -64,13 +64,12 @@ from ..providers import (
     vault_delete,
     vault_entries,
 )
-from .harness import harness_parts, tool_prompt
+from .harness import BUILT_IN_NEEDS_APPROVAL, approval_rules, harness_parts, tool_prompt
+from .session import note_tools, session_record
 from .tools import NEEDS_APPROVAL, TOOLS
 from .vault import SECRET_TOOL, VaultError, check_request, fill_value, save_secret, secret_for_site
 
 REJECTED = "The user rejected this action. Do not retry it unless asked."
-# Built-in deepagents tools that also wait for the user.
-BUILT_IN_NEEDS_APPROVAL = {"delete"}
 
 
 VAULT_PROMPT = (
@@ -90,6 +89,12 @@ CONNECT_PROMPT = (
     " account call ask_to_connect. When a task would"
     " clearly go better with an account the user has not linked, suggest connecting it. For a website sign-in,"
     " start it yourself (the vault, request_secret, or Open browser) rather than asking whether to."
+)
+MEMORY_PROMPT = (
+    " /memory/ holds your durable notes about the user: their people, preferences, and facts about their"
+    " workspace. Before acting, list it and read the notes that bear on the task. When you learn something"
+    " lasting, add it to a note there (short, one topic per file, plain text or Markdown) or fix one that is"
+    " out of date. Keep it to things worth knowing next month. Never store passwords, keys, or other secrets."
 )
 TIME_PROMPT = (
     " Each message from the user starts with their local date and time in square brackets, like"
@@ -147,6 +152,10 @@ BROWSER_PROMPT = (
 )
 
 
+def _tool_name(tool: Any) -> str:
+    return tool.get("name", "") if isinstance(tool, dict) else getattr(tool, "name", None) or tool.__name__
+
+
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
     # Each tool group's prompt is the built-in one unless the harness version in use rewrites it.
@@ -157,6 +166,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         + tool_prompt("vault", VAULT_PROMPT)
         + tool_prompt("web", WEB_PROMPT)
         + tool_prompt("documents", DOCUMENTS_PROMPT)
+        + MEMORY_PROMPT
     )
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
@@ -179,9 +189,13 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         extra_tools = [*extra_tools, browser_fill_tool(fill_value)]
     # The harness version's skills, mounted read-only beside the files folder.
     parts = harness_parts(FilesystemBackend(root_dir=files_dir(), virtual_mode=True))
+    tools = [*TOOLS, *web_tools(), *document_tools(), *search_tools(), *extra_tools]
+    note_tools(tools)
+    # The harness version may add tools to the approval set, or take some out that are not locked.
+    approval = approval_rules(approval, {_tool_name(tool) for tool in tools})
     return create_deep_agent(
         model=build_model(),
-        tools=[*TOOLS, *web_tools(), *document_tools(), *search_tools(), *extra_tools],
+        tools=tools,
         system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
         backend=parts.backend,
@@ -249,6 +263,7 @@ __all__ = [
     "linkedin_signed_in",
     "open_linkedin",
     "resume_input",
+    "session_record",
     "save_secret",
     "fill_value",
     "secret_for_site",

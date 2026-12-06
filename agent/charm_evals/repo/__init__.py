@@ -14,6 +14,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ..config import *  # noqa: F403
 from ..config import Check, EvalError, Manifest, Recorded, Reference, Replay, Suite, Summary, Task, Trial, settings
 from ..config import __all__ as _config
+from .corpus import *  # noqa: F403
+from .corpus import __all__ as _corpus
+from .director import *  # noqa: F403
+from .director import __all__ as _director
 from .harness import (
     active_version,
     add_ratchet,
@@ -38,6 +42,7 @@ from .harness import (
     version_info,
     write_replay,
 )
+from .rebuild import read_issue, read_issue_file, read_records, trace_file, write_scenarios
 
 
 def _texts(raw: Any, where: str, field: str) -> tuple[tuple[str, str], ...]:
@@ -66,7 +71,7 @@ def _reference(raw: Any, where: str) -> Reference:
 
 def _replay(raw: Any, where: str) -> Replay:
     """The recorded world of a scenario. See Replay for what each field means."""
-    known = {"trace_id", "harness_version", "persona", "cassette", "memory"}
+    known = {"trace_id", "harness_version", "persona", "cassette", "memory", "extra_turns"}
     if not isinstance(raw, dict) or set(raw) - known:
         raise EvalError(f'{where}: "replay" takes only {sorted(known)}')
     for field in ("trace_id", "harness_version", "persona"):
@@ -82,7 +87,11 @@ def _replay(raw: Any, where: str) -> Replay:
     for path in memory:
         if not path or path.startswith("/") or ".." in path.split("/"):
             raise EvalError(f'{where}: replay memory path {path!r} must be relative and stay inside the memory folder')
+    extra = raw.get("extra_turns", 3)
+    if not isinstance(extra, int) or isinstance(extra, bool) or not 0 <= extra <= 10:
+        raise EvalError(f'{where}: replay "extra_turns" must be a whole number from 0 to 10')
     return Replay(
+        extra_turns=extra,
         trace_id=raw.get("trace_id", ""),
         harness_version=raw.get("harness_version", ""),
         persona=raw.get("persona", ""),
@@ -168,6 +177,9 @@ def _task(raw: Any, where: str) -> Task:
         reference=_reference(raw["reference"], where) if "reference" in raw else None,
         replay=_replay(raw["replay"], where) if "replay" in raw else None,
     )
+
+
+parse_task = _task  # A scenario line as a Task. Rebuild checks what it writes with the same parser.
 
 
 def suite_path(name: str) -> Path:
@@ -275,6 +287,8 @@ def write_summary(run_id: str, summary: Summary) -> None:
 
 __all__ = [
     *_config,
+    *_corpus,
+    *_director,
     "active_version",
     "add_ratchet",
     "append_log",
@@ -297,6 +311,12 @@ __all__ = [
     "set_active",
     "version_info",
     "write_replay",
+    "parse_task",
+    "read_issue",
+    "read_issue_file",
+    "read_records",
+    "trace_file",
+    "write_scenarios",
     "append_trial",
     "create_run",
     "list_runs",

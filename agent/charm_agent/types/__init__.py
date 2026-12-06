@@ -85,6 +85,19 @@ class SecretNew(BaseModel):
     value: str = Field(min_length=1, max_length=10_000)
 
 
+class SessionRecord(TypedDict):
+    """The starting state of a conversation, written to its trace (version 2, see evals/TRACES.md)."""
+
+    schema: Literal[2]
+    harness_version: str | None
+    model: str
+    git_sha: str | None
+    timezone: str
+    started_local: str
+    tools: list[str]
+    memory: dict[str, str]
+
+
 Event = TextEvent | ToolEvent | ToolResultEvent | ApprovalEvent | SecretRequestEvent | ErrorEvent
 
 Decision = Literal["approve", "reject"]
@@ -129,6 +142,8 @@ class Settings:
     # The harness version in use: a folder under harness_dir/versions. "" when none is set up.
     harness_version: str = ""
     harness_dir: Path = Path("~/.charm/harness")
+    # The agent's durable notes about the user, mounted at /memory/. Shared with charm_evals.
+    memory_dir: Path = Path("~/.charm/memory")
 
 
 __all__ = [
@@ -144,6 +159,7 @@ __all__ = [
     "SecretKind",
     "SecretNew",
     "SecretRequestEvent",
+    "SessionRecord",
     "Settings",
     "TextEvent",
     "ToolEvent",

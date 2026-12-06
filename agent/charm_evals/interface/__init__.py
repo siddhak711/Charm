@@ -10,6 +10,9 @@ from typing import Any
 from ..runtime import (
     ArmRunner,
     Backend,
+    E2ERunner,
+    ExamModels,
+    ExamOptions,
     Comparison,
     EvalError,
     Manifest,
@@ -20,13 +23,25 @@ from ..runtime import (
     active_version,
     agent_backend,
     compare,
+    director_status,
+    exam,
+    exam_models,
     init_harness,
+    is_unverified,
+    learn,
+    load_corpus,
+    made_up_share,
+    active_director,
+    read_director,
+    subprocess_exam_runner,
+    UNVERIFIED_ABOVE,
     list_versions,
     promote,
     read_log,
     read_patch,
     read_version,
     replay,
+    rebuild,
     reproduce,
     rollback,
     subprocess_runner,
@@ -41,6 +56,7 @@ from ..runtime import (
     summarize,
     transcript,
     validate,
+    validate_patch,
 )
 
 
@@ -118,6 +134,10 @@ def render_report(manifest: Manifest, trials: list[Trial], summary: Summary) -> 
         lines.append(f"time    {summary['mean_seconds']:.1f}s mean per trial")
     if summary["errors"] or summary["missing"]:
         lines.append(f"INCOMPLETE: the score leaves out errored and unrun trials. Finish with: run --resume {manifest['run_id']}")
+    shaky = [t for t in trials if is_unverified(t)]
+    if shaky:
+        lines.append(f"UNVERIFIED: {len(shaky)} replay trial(s) had over {100 * UNVERIFIED_ABOVE:.0f}% of tool answers made up by the stand-in, so they say little about the agent:")
+        lines += [f"  {t['task_id']} #{t['trial']}: {100 * (made_up_share(t) or 0):.0f}% made up ({t.get('made_up')} of {t.get('played', 0) + t.get('made_up', 0)})" for t in shaky]
     lines += _hints(manifest, summary)
     bad = [c for c in summary["tasks"] if c["failed"] or c["errors"]]
     if bad:
@@ -191,10 +211,27 @@ def render_gate(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_VERDICTS = {
+    "confirmed": "CONFIRMED: it fails on the current harness",
+    "flaky": "FLAKY: it fails some of the time",
+    "false_alarm": "FALSE ALARM: it never fails, and the director is certified",
+    "unverified": "UNVERIFIED: not enough to say",
+}
+
+
 def render_reproduce(report: dict[str, Any]) -> str:
-    lines = [f"reproduce  {report['id']} on harness {report['version']}", ""]
+    lines = [f"reproduce  {report['id']} on harness {report['version']}, director {report['director_version']} ({'certified' if report['director_certified'] else 'not certified: ' + report['director_certificate']})", ""]
     for s in report["scenarios"]:
-        lines.append(f"{s['task_id']}: {_counts(s['baseline'])} pass  {'REPRODUCED' if s['reproduced'] else 'not reproduced: the current harness handles it'}")
+        lines.append(f"{s['task_id']}: {_counts(s['baseline'])} pass  {_VERDICTS[s['verdict']]} ({s['reason']})")
+    return "\n".join(lines)
+
+
+def render_rebuild(result: dict[str, Any]) -> str:
+    lines = [f"rebuild  {result['issue']}: {len(result['kept'])} kept, {len(result['skipped'])} skipped"]
+    if result["file"]:
+        lines.append(f"file     {result['file']}")
+    lines += [f"kept     {task_id}" for task_id in result["kept"]]
+    lines += [f"skipped  {s['trace_id']}: {s['reason']}" for s in result["skipped"]]
     return "\n".join(lines)
 
 
@@ -241,17 +278,29 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--resume", metavar="RUN", help="finish an earlier run: redo its errored and unrun trials")
     run.add_argument("--min-score", type=float, help="exit 1 if the score is below this fraction, e.g. 0.9")
     run.add_argument("--harness-version", help="run this harness version instead of the active one")
+    run.add_argument("--director-version", help="replay with this director version instead of the active one")
     run.add_argument("--replay", action="store_true", help="answer every account tool from the task's recording or a stand-in model; never reach a real account")
 
     again = commands.add_parser("reproduce", help="run scenarios on the active harness and say which fail there")
     again.add_argument("scenario", nargs="+")
     again.add_argument("--model", help="agent model (default: .env.local)")
+    again.add_argument("--trials", type=int, help="trials per scenario (default 5, at least 5)")
+    again.add_argument("--json", action="store_true", help="print the report as JSON")
+
+    build = commands.add_parser("rebuild", help="turn an issue's evidence traces into replay scenarios")
+    build.add_argument("issue", nargs="?", help="issue id, read from the issues file")
+    build.add_argument("--issues", type=Path, help="issues file (default: where discover writes it, ~/.charm/improve/issues.json)")
+    build.add_argument("--issue-file", type=Path, help="one issue saved as JSON, instead of an id")
+    build.add_argument("--max", type=int, help="rebuild at most this many evidence traces")
+    build.add_argument("--json", action="store_true", help='print {"issue", "kept", "skipped"} as JSON')
 
     test = commands.add_parser("replay", help="test a proposed harness change on recorded conversations, and promote it if it passes")
     test.add_argument("patch", type=Path, help="the change, as a JSON patch file from propose")
     test.add_argument("--model", help="agent model (default: .env.local)")
     test.add_argument("--no-promote", action="store_true", help="gate it, but leave it for: promote")
     test.add_argument("--timeout", type=float, default=600, help="seconds allowed per trial (default 600)")
+    test.add_argument("--validate-only", action="store_true", help="check the change file without running anything: exit 0 if fit to replay, 1 if not")
+    test.add_argument("--json", action="store_true", help="print the result as JSON")
 
     ship = commands.add_parser("promote", help="make a replayed change the active harness")
     ship.add_argument("replay")
@@ -270,6 +319,17 @@ def _parser() -> argparse.ArgumentParser:
     diff.add_argument("a")
     diff.add_argument("b")
 
+    director = commands.add_parser("director", help="the director that plays the outside world in replays: exam, learn, status")
+    director.add_argument("action", choices=["exam", "learn", "status"])
+    director.add_argument("--traces", type=Path, help="folder of traces (default: the agent's trace folder)")
+    director.add_argument("--labels", type=Path, help="labels file (default: evals/director/labels.jsonl)")
+    director.add_argument("--limit", type=int, help="use only this many traces")
+    director.add_argument("--end-to-end", action="store_true", help="exam: also replay each exam trace from its first turn (expensive)")
+    director.add_argument("--trials", type=int, default=3, help="exam --end-to-end: replays per trace (default 3)")
+    director.add_argument("--concurrency", type=int, default=6, help="traces graded at once (default 6)")
+    director.add_argument("--version", help="exam: which director version (default: the active one)")
+    director.add_argument("--dry-run", action="store_true", help="learn: show what it would change; save nothing")
+
     commands.add_parser("list", help="list runs, oldest first")
     check = commands.add_parser("validate", help="check suite files without running them")
     check.add_argument("suite", nargs="*", help="default: every suite")
@@ -281,7 +341,7 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
         raise EvalError("give a suite, or --resume RUN, not both")
     if backend is None:
         prompt = args.system_prompt_file.read_text() if args.system_prompt_file else None
-        backend = agent_backend(args.model, prompt, accounts=not args.no_accounts, harness_version=args.harness_version, replay=args.replay)
+        backend = agent_backend(args.model, prompt, accounts=not args.no_accounts, harness_version=args.harness_version, replay=args.replay, director_version=args.director_version)
     if backend.max_concurrency and args.concurrency > backend.max_concurrency and not args.resume:
         print(f"note: running {backend.max_concurrency} trial(s) at a time, not {args.concurrency}: the agent has one files folder, shared by every conversation", file=sys.stderr)
     options = RunOptions(
@@ -312,20 +372,120 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, backend: Backend | None = None, runner: ArmRunner | None = None) -> int:
-    """backend and runner are for tests. The command line always uses the real agent."""
+def _score(part: dict[str, Any] | None) -> str:
+    if not part or part["score"] is None:
+        return "n/a"
+    ci = part.get("ci95")
+    return f"{_pct(part['score'])}  ({_range(tuple(ci) if ci else None)}; {part['yes']} agree, {part['no']} differ, {part['unknown']} unknown, {part['n']} traces)"
+
+
+def _cost_line(spend: dict[str, Any]) -> str:
+    if spend["total_usd"] is None:
+        return "cost       unknown: no price on file for " + ", ".join(spend["unpriced_models"])
+    return f"cost       ${spend['total_usd']:.2f} at list prices (stand-in ${spend['stand_in_usd']:.2f}, judge ${spend['judge_usd']:.2f}, end-to-end replays ${spend['replay_usd']:.2f})"
+
+
+def render_exam(report: dict[str, Any]) -> str:
+    lines = [f"exam       {report['id']}", f"director   {report['director_version']}  stand-in {report['model']}  judge {report['judge_model']}", f"traces     {report['traces']} ({report['wrong_labeled_traces']} labeled wrong)"]
+    lines += [f"WARNING: {w}" for w in report["warnings"] if w != "exam cannot tell directors apart"]
+    for part, score in report["parts"].items():
+        target = score["target"]
+        lines.append(f"{part:10} {_score(score)}  target {_pct(target)}: {'met' if score['met'] else 'NOT met'}")
+        control = report["controls"].get(part)
+        if control:
+            lines.append(f"  control  {_score(control)}  {'cleared' if report['clears_controls'].get(part) else 'NOT cleared'}")
+    if report.get("end_to_end_wrong_labeled"):
+        lines.append(f"  on wrong-labeled traces only: {_score(report['end_to_end_wrong_labeled'])}")
+    if report.get("unverified_trials"):
+        lines.append(f"  {report['unverified_trials']} replay trial(s) unverified (over {100 * UNVERIFIED_ABOVE:.0f}% of tool answers made up)")
+    if "exam cannot tell directors apart" in report["warnings"]:
+        lines.append(f"exam cannot tell directors apart (not cleared: {', '.join(report['cannot_tell'])})")
+    lines.append(f"result     {'CERTIFIED' if report['passed'] else 'not certified'}")
+    spend = report["cost"]
+    lines.append(_cost_line(spend))
+    for finding in report["findings"][:20]:
+        lines.append(f"miss       {finding['trace_id']} {finding['part']} {finding['kind']}: {finding['lesson']}")
+    if len(report["findings"]) > 20:
+        lines.append(f"           ... {len(report['findings']) - 20} more in the saved exam file")
+    return "\n".join(lines)
+
+
+def render_learn(report: dict[str, Any]) -> str:
+    lines = [f"active     {report['active']}", f"learn set  {report['learn_traces']} traces; misses {report['misses']}"]
+    lines += [f"lesson     {lesson['text']}" for lesson in report["new_lessons"]]
+    if report["world_changed"]:
+        lines.append("world instructions rewritten")
+    if report["note"]:
+        lines.append(f"note       {report['note']}")
+    lines += [f"gap        {g['trace_id']}: the recording lacked: {g['request']}" for g in report["gaps"]]
+    lines.append(f"candidate  {report['candidate'] or 'none'}: {'KEPT, now active' if report['kept'] else 'not kept'}")
+    lines += [f"           - {r}" for r in report["reasons"]]
+    lines.append(_cost_line(report["cost"]))
+    return "\n".join(lines)
+
+
+def render_status(info: dict[str, Any]) -> str:
+    cert = info["certificate"]
+    lines = [
+        f"active     {info['active']}  ({info['lessons']} lessons)",
+        f"certificate  {'valid: ' if info['certificate_valid'] else 'not valid: '}{info['certificate_why']}" + (f"  (issued {cert['at']})" if cert else ""),
+    ]
+    latest = info["latest_exam"]
+    if latest:
+        scores = ", ".join(f"{p} {_pct(s)}" for p, s in latest["scores"].items())
+        lines.append(f"last exam  {latest['id']}: {scores}; {'certified' if latest['passed'] else 'not certified'}")
+    for side in ("learn", "exam"):
+        c = info[side]
+        lines.append(f"{side:10} {c['total']} traces ({c['right']} right, {c['wrong']} wrong)")
+    if info["skipped"]:
+        lines.append(f"skipped    {info['skipped']} trace(s) without a session record (version 1)")
+    return "\n".join(lines)
+
+
+def _director(args: argparse.Namespace, models: ExamModels | None, runner: E2ERunner | None) -> int:
+    if args.action == "status":
+        print(render_status(director_status(args.traces, args.labels)))
+        return 0
+    corpus = load_corpus(args.traces, args.labels)
+    options = ExamOptions(limit=args.limit, end_to_end=args.end_to_end, trials=args.trials, concurrency=args.concurrency)
+    models = models or exam_models()
+    if args.action == "learn":
+        print(render_learn(asyncio.run(learn(models, corpus, options, dry_run=args.dry_run, runner=runner or subprocess_exam_runner()))))
+        return 0
+    version = active_director()
+    if args.version:
+        version = read_director(args.version)
+    print(f"{len(corpus.learn)} learn and {len(corpus.exam)} exam traces ({corpus.skipped} skipped: no session record)", file=sys.stderr)
+    report = asyncio.run(exam(models, corpus, version, options, runner or subprocess_exam_runner(), certify=version.version == active_director().version))
+    print(render_exam(report))
+    return 0 if report["passed"] else 1
+
+
+def main(argv: list[str] | None = None, backend: Backend | None = None, runner: ArmRunner | None = None, models: ExamModels | None = None, e2e: E2ERunner | None = None) -> int:
+    """backend, runner, models and e2e are for tests. The command line always uses the real agent."""
     args = _parser().parse_args(argv)
     try:
         if args.command == "run":
             return _run(args, backend)
         if args.command == "reproduce":
-            report = asyncio.run(reproduce(args.scenario, runner or subprocess_runner(args.model), model=args.model))
-            print(render_reproduce(report))
+            report = asyncio.run(reproduce(args.scenario, runner or subprocess_runner(args.model), model=args.model, trials=args.trials))
+            print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else render_reproduce(report))
             return 0
+        if args.command == "rebuild":
+            result = asyncio.run(rebuild(args.issue, args.issues, args.issue_file, args.max))
+            print(json.dumps({k: result[k] for k in ("issue", "kept", "skipped", "cost_usd", "cost_unpriced")}, indent=2, ensure_ascii=False) if args.json else render_rebuild(result))
+            return 0 if result["kept"] else 1
+        if args.command == "replay" and args.validate_only:
+            errors = validate_patch(args.patch)
+            if args.json:
+                print(json.dumps({"ok": not errors, "errors": errors}, indent=2, ensure_ascii=False))
+            else:
+                print("\n".join(errors) if errors else "ok: fit to replay")
+            return 1 if errors else 0
         if args.command == "replay":
             patch = read_patch(args.patch)
             report = asyncio.run(replay(patch, runner or subprocess_runner(args.model, args.timeout), model=args.model, auto_promote=not args.no_promote))
-            print(render_gate(report))
+            print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else render_gate(report))
             return {"promote": 0, "held": 3}.get(report["decision"], 1)
         if args.command == "promote":
             print(render_gate(promote(args.replay, approve=args.approve)))
@@ -333,6 +493,8 @@ def main(argv: list[str] | None = None, backend: Backend | None = None, runner: 
         if args.command == "harness":
             _harness(args)
             return 0
+        if args.command == "director":
+            return _director(args, models, e2e)
         if args.command == "report":
             manifest, trials, summary = _load(args.run)
             if args.task:

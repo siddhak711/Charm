@@ -128,7 +128,7 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
                             events = backend.resume(thread_id, [step["decision"] for step in waiting])
                         index += 1
                         if director:
-                            more = index < len(task.turns) + _EXTRA_TURNS
+                            more = index < len(task.turns) + (task.replay.extra_turns if task.replay else _EXTRA_TURNS)
                             message = await director.say(persona, task.turns, transcript(turns)) if more else None
                         else:
                             message = task.turns[index] if index < len(task.turns) else None
@@ -160,6 +160,7 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
             finally:
                 judge_usage = read_judge_usage()
     status = "error" if error else "pass" if passed else "fail"
+    answers = backend.answers() if backend.answers and task.replay else None
     return {
         "task_id": task.id,
         "trial": number,
@@ -175,6 +176,7 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
         "judge_usage": judge_usage,
         "web_searches": sum(s["kind"] == "tool" and s.get("name") == "web_search" for turn in turns for s in turn["steps"]),
         "earlier_attempts": [],
+        **({"played": answers[0], "made_up": answers[1]} if answers else {}),
     }
 
 
@@ -277,6 +279,8 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
     return run_id
 
 
+from .director import E2ERunner, ExamOptions, blank, director_status, exam, learn, subprocess_exam_runner  # noqa: E402
 from .improve import ArmRunner, init_harness, promote, replay, reproduce, rollback, subprocess_runner  # noqa: E402
+from .rebuild import rebuild, validate_patch  # noqa: E402
 
-__all__ = [*_service, "ArmRunner", "init_harness", "promote", "replay", "reproduce", "rollback", "run_suite", "stamp", "subprocess_runner"]
+__all__ = [*_service, "ArmRunner", "E2ERunner", "ExamOptions", "blank", "director_status", "exam", "learn", "subprocess_exam_runner", "init_harness", "promote", "rebuild", "replay", "reproduce", "rollback", "run_suite", "stamp", "subprocess_runner", "validate_patch"]

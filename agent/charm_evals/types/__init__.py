@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 
 class EvalError(Exception):
@@ -50,6 +50,9 @@ class Replay:
     persona: str = ""
     cassette: tuple[Recorded, ...] = ()  # Account tool calls answer from these first.
     memory: tuple[tuple[str, str], ...] = ()  # The agent's memory files when the conversation began.
+    # User turns a director may add after the recorded ones. Rebuilt scenarios use 0: the checks
+    # grade the reply to the turn where the problem happened, so the replay ends there.
+    extra_turns: int = 3
 
 
 @dataclass(frozen=True)
@@ -153,6 +156,8 @@ class Trial(TypedDict):
     judge_usage: Usage  # The judge's tokens for grading this trial.
     web_searches: int  # Billed per search, on top of tokens.
     earlier_attempts: list[Attempt]
+    played: NotRequired[int]  # Replay only: tool answers taken from the recording.
+    made_up: NotRequired[int]  # Replay only: tool answers the stand-in model wrote.
 
 
 class Manifest(TypedDict):
@@ -293,6 +298,7 @@ class Backend:
     max_concurrency: int | None = None  # Most trials the backend can keep apart at once. None: no limit.
     stage: Stage | None = None  # None: the backend cannot replay recorded conversations.
     director: Director | None = None  # None: recorded turns always play as written.
+    answers: Callable[[], tuple[int, int]] | None = None  # (played, made up) tool answers of the trial just run.
 
 
 @dataclass(frozen=True)
@@ -328,6 +334,7 @@ class EvalSettings:
     replays_dir: Path  # One folder per replay or reproduce, holding its suite and report.
     harness_dir: Path  # The versioned harness the agent runs. The agent reads the same folder.
     memory_dir: Path  # The agent's live memory files.
+    director_dir: Path  # The director's versions, exams, lessons and certificate.json (the exam's verdict).
 
 
 @dataclass(frozen=True)
@@ -377,6 +384,28 @@ class ScenarioResult(TypedDict):
     rechecked: bool
 
 
+Reproduction = Literal["confirmed", "false_alarm", "unverified", "flaky"]
+"""What reproduce concluded about one scenario. confirmed: it fails on the active harness.
+false_alarm: it never fails, and the director is certified, so the replay is trustworthy.
+unverified: it never fails, but the director is not certified, so that proves little.
+flaky: it fails sometimes."""
+
+Ask = Callable[[str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
+"""(system, user, JSON schema) -> the model's answer as an object that follows the schema."""
+
+
+@dataclass(frozen=True)
+class TraceView:
+    """A recorded live conversation, read for rebuild. Everything is index-aligned by turn."""
+
+    turns: tuple[Turn, ...]
+    at: tuple[str, ...]  # When each turn's user message arrived, as the trace wrote it (UTC).
+    sessions: tuple[dict[str, Any], ...]  # The session record in effect at the start of each turn.
+    calls: tuple[Recorded, ...]  # Every tool call that has a result, in order.
+    call_turns: tuple[int, ...]  # The turn each call was made in, aligned with calls.
+    reports: tuple[tuple[str, str], ...]  # (problem, wanted) of each user report.
+
+
 Decision = Literal["promote", "reject", "held", "inconclusive", "recheck"]
 
 
@@ -387,9 +416,16 @@ class GateDecision(TypedDict):
     scenarios: list[ScenarioResult]
 
 
+from .director import *  # noqa: E402,F403
+from .director import __all__ as _director  # noqa: E402
+
 __all__ = [
+    *_director,
+    "Ask",
+    "Reproduction",
     "Stage",
     "ScenarioResult",
+    "TraceView",
     "Replay",
     "Recorded",
     "Rates",

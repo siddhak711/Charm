@@ -17,6 +17,7 @@ settings = EvalSettings(
     # The same defaults the agent uses, so promote moves the harness the agent actually runs.
     harness_dir=Path(os.environ.get("CHARM_HARNESS_DIR", "~/.charm/harness")).expanduser(),
     memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
+    director_dir=Path(os.environ.get("CHARM_DIRECTOR_DIR", "~/.charm/director")).expanduser(),
 )
 
 GATE = GateRules()
@@ -27,16 +28,36 @@ def self_improve() -> bool:
     gate changes, but nothing is promoted, and the agent ignores the harness folder."""
     return os.environ.get("CHARM_SELF_IMPROVE", "") in ("1", "true", "on")
 
+# The tool groups whose prompt a harness version may replace. A test checks this list equals the
+# agent's TOOL_PROMPTS (charm_agent/service/harness.py): the agent is the single source.
+TOOL_GROUPS: tuple[str, ...] = ("time", "connect", "vault", "linkedin", "gmail", "drive", "calendar", "granola", "web", "documents", "browser")
+
 # Harness files the agent applies today. A patch touching anything else would replay as no
 # change at all, so replay refuses it. Add to this as the agent learns to read each one.
-# approvals.json: not read yet. memory/: needs the agent's memory in CHARM_MEMORY_DIR.
-AGENT_READS: tuple[str, ...] = ("prompt.md", "tools/", "skills/")
+AGENT_READS: tuple[str, ...] = ("prompt.md", "tools/", "skills/", "memory/", "approvals.json")
 
 
 def judge_model() -> str:
     """Read when asked, not at import: .env.local is loaded by the agent's own config,
     which runs after this module is imported. An import-time read would miss it."""
     return os.environ.get("CHARM_EVAL_JUDGE_MODEL", "openrouter:anthropic/claude-opus-5.5")
+
+
+def rebuild_model() -> str:
+    """Writes personas and checks when rebuild turns a problem into a scenario. Defaults to the
+    judge model: it has to judge what right looks like. Read when asked, for the same reason."""
+    return os.environ.get("CHARM_EVAL_REBUILD_MODEL") or judge_model()
+
+
+def traces_dir() -> Path | None:
+    """Where the agent writes live traces (the agent's own setting; empty means logging is off)."""
+    value = os.environ.get("CHARM_TRACES_DIR", "~/.charm/traces")
+    return Path(value).expanduser() if value else None
+
+
+def issues_path() -> Path:
+    """Where the improvement loop's discover step writes the issues it found."""
+    return Path(os.environ.get("CHARM_IMPROVE_DIR") or "~/.charm/improve").expanduser() / "issues.json"
 
 
 def stand_in_model() -> str:
@@ -68,4 +89,4 @@ def price_of(model: str) -> Price | None:
     return PRICES[max(known, key=len)] if known else None
 
 
-__all__ = [*_types, "AGENT_READS", "GATE", "self_improve", "stand_in_model", "PRICES", "WEB_SEARCH_USD", "judge_model", "price_of", "settings"]
+__all__ = [*_types, "AGENT_READS", "GATE", "TOOL_GROUPS", "issues_path", "rebuild_model", "self_improve", "stand_in_model", "traces_dir", "PRICES", "WEB_SEARCH_USD", "judge_model", "price_of", "settings"]

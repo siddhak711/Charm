@@ -263,8 +263,8 @@ class Replay(Isolated):
             asyncio.run(replay(self.patch(REVISED, base="v0", patch_id="p2"), fake_runner({}), GateRules(trials=2)))
 
     def test_unread_paths_are_refused(self):
-        patch = self.patch(REVISED, extra=(("approvals.json", "{}"), ("skills/ordering/SKILL.md", "x")))
-        self.assertEqual(unread(patch), ["approvals.json"])
+        patch = self.patch(REVISED, extra=(("config.yaml", "{}"), ("skills/ordering/SKILL.md", "x"), ("memory/rules.md", "x"), ("approvals.json", "{}")))
+        self.assertEqual(unread(patch), ["config.yaml"])
         with self.assertRaisesRegex(EvalError, "does not read"):
             asyncio.run(replay(patch, fake_runner({}), GateRules(trials=2)))
 
@@ -310,8 +310,7 @@ class Memory(Isolated):
         return self.patch(REVISED, extra=(("memory/rules.md", REVISED),), patch_id="m1")
 
     def test_promote_writes_memory_and_rollback_undoes_it(self):
-        with mock.patch.object(replay_impl, "unread", return_value=[]):
-            report = asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2)))
+        report = asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2)))
         self.assertTrue(report["promoted"], report["reasons"])
         self.assertEqual(read_memory(), {"people.md": "George approves suppliers.\n", "rules.md": REVISED})
         rollback()
@@ -319,8 +318,7 @@ class Memory(Isolated):
         self.assertEqual(active_version(), "v0")
 
     def test_promote_refuses_when_memory_moved_since_the_replay(self):
-        with mock.patch.object(replay_impl, "unread", return_value=[]):
-            report = asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2), auto_promote=False))
+        report = asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2), auto_promote=False))
         (settings.memory_dir / "rules.md").write_text("the agent wrote this meanwhile")
         with self.assertRaisesRegex(EvalError, "memory changed"):
             promote(report["id"])
@@ -328,8 +326,7 @@ class Memory(Isolated):
         self.assertEqual((settings.memory_dir / "rules.md").read_text(), "the agent wrote this meanwhile")
 
     def test_rollback_leaves_memory_changed_after_promote(self):
-        with mock.patch.object(replay_impl, "unread", return_value=[]):
-            asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2)))
+        asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2)))
         (settings.memory_dir / "rules.md").write_text("edited later")
         notes = rollback()
         self.assertTrue(any("changed after" in n for n in notes))
@@ -377,6 +374,40 @@ class Director(Isolated):
         self.assertEqual([t["user"] for t in trial["turns"]], [ORIGIN["turns"][0], "Yes, go ahead."])
         self.assertEqual((seen["decided"], seen["resumed"]), (["send_email"], ["reject"]))
         self.assertEqual(trial["status"], "pass")
+
+    def test_a_replay_with_no_extra_turns_ends_at_the_last_recorded_turn(self):
+        from charm_evals.runtime import Director as Play
+
+        task = {**ORIGIN, "id": "cut", "replay": {"persona": "Sam", "extra_turns": 0}}
+        self.write_scenarios([task], name="cut.jsonl")
+        asked = []
+
+        async def say(persona, recorded, conversation):
+            asked.append(1)
+            return "And another thing."
+
+        async def decide(persona, conversation, step):
+            return "approve"
+
+        async def target(thread_id, message):
+            yield {"type": "text", "text": "ask George"}
+
+        init_harness()
+        made = dataclasses.replace(fake_backend("v0", {}), target=target, director=Play(say=say, decide=decide))
+        run_id = asyncio.run(run_suite(RunOptions(suite=str(settings.scenarios_dir / "cut.jsonl")), made))
+        from charm_evals.runtime import read_trials
+
+        trial = read_trials(run_id)[0]
+        self.assertEqual([t["user"] for t in trial["turns"]], list(ORIGIN["turns"]))
+        self.assertEqual(asked, [])  # The director is never asked for a turn past the recorded one.
+
+    def test_extra_turns_must_be_a_small_whole_number(self):
+        from charm_evals.runtime import load_suite
+
+        for bad in (-1, 11, "2", True):
+            with self.assertRaises(EvalError):
+                self.write_scenarios([{**ORIGIN, "id": "bad", "replay": {"persona": "Sam", "extra_turns": bad}}], name="bad.jsonl")
+                load_suite(str(settings.scenarios_dir / "bad.jsonl"))
 
 
 class Recording(unittest.TestCase):

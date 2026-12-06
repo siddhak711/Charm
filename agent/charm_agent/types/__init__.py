@@ -111,6 +111,12 @@ class IssueReport(BaseModel):
     wanted: str = Field(default="", max_length=4000)
 
 
+class Preferences(BaseModel):
+    """The user's switches. bypass: approvals answer themselves, except the ones that always ask."""
+
+    bypass: bool = False
+
+
 class ResumeRequest(BaseModel):
     thread_id: str = Field(min_length=1, max_length=200)
     decisions: list[Decision] = Field(min_length=1)
@@ -144,6 +150,8 @@ class Settings:
     harness_dir: Path = Path("~/.charm/harness")
     # The agent's durable notes about the user, mounted at /memory/. Shared with charm_evals.
     memory_dir: Path = Path("~/.charm/memory")
+    # The user's switches, such as bypass mode. Outside the files folder, so no agent tool reaches it.
+    preferences_file: Path = Path("~/.charm/preferences.json")
 
 
 __all__ = [
@@ -153,6 +161,7 @@ __all__ = [
     "Decision",
     "ErrorEvent",
     "Event",
+    "Preferences",
     "ResumeRequest",
     "SecretEntry",
     "SecretFill",

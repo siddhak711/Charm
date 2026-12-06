@@ -57,9 +57,13 @@ from ..service import (
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
+    Preferences,
+    asks_anyway,
+    read_preferences,
     resume_input,
     save_secret,
     session_record,
+    write_preferences,
     settings,
     vault_delete,
     vault_entries,
@@ -413,6 +417,30 @@ async def _traced(events: AsyncIterator[Event], thread_id: str) -> AsyncIterator
 
 
 async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
+    """One turn, through to its end or to approvals the user has to answer. In bypass mode, a batch of
+    approvals that asks_anyway lets through is answered "approve" here and the turn goes on."""
+    while True:
+        pauses: list[Event] = []
+        async for event in _stream_once(graph_input, thread_id, pauses):
+            yield event
+        if not pauses:
+            return
+        auto = read_preferences().bypass and all(
+            p["type"] == "approval" and asks_anyway(p["name"], p["input"]) is None for p in pauses
+        )
+        if not auto:
+            for pause in pauses:
+                yield pause
+            return
+        # Logged as if the user had approved, so the trace replays the same turn, and marked as bypass.
+        for pause in pauses:
+            _trace(thread_id, {**pause, "args": _args(dict(pause))})
+        _trace(thread_id, {"type": "decisions", "decisions": ["approve"] * len(pauses), "bypass": True})
+        graph_input = resume_input(["approve"] * len(pauses))
+
+
+async def _stream_once(graph_input: Any, thread_id: str, pauses: list[Event]) -> AsyncIterator[Event]:
+    """Stream the graph until it ends or pauses. Approval requests are put in pauses, not yielded."""
     config = {"configurable": {"thread_id": thread_id}}
     searches: set[str] = set()
     calls: list[tuple[str, str]] = []  # (id, name) of every tool call this turn, for matching approvals
@@ -444,7 +472,7 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
                             }
                             form = _open_secret_request(request.get("args"), thread_id) if request["name"] == SECRET_TOOL else None
                             # An invalid secret request falls back to a plain approval; the tool then explains why.
-                            yield {"type": "secret_request", **pause, **form} if form else {"type": "approval", **pause}
+                            pauses.append({"type": "secret_request", **pause, **form} if form else {"type": "approval", **pause})
                     continue
                 for message in _messages(update):
                     if isinstance(message, AIMessage):
@@ -481,6 +509,9 @@ def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
 
 
 __all__ = [
+    "Preferences",
+    "read_preferences",
+    "write_preferences",
     "folder_file",
     "ChatRequest",
     "Event",

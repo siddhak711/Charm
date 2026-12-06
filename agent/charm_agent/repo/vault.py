@@ -9,11 +9,12 @@ synced entries file, not a machine someone else can already sign in to.
 import base64
 import json
 import os
+import re
 import secrets
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlsplit
 
 from cryptography.fernet import Fernet
 
@@ -122,3 +123,55 @@ def vault_redact(text: str) -> str:
         for shape in {value, quote(value, safe=""), quote_plus(value), base64.b64encode(value.encode()).decode()}:
             text = text.replace(shape, hidden)
     return text
+
+
+# --- which pages an entry may be filled on ---
+
+# Second-level labels under a country code that are not a site of their own: example.co.uk, uni.edu.au.
+_COUNTRY_SECOND = {"co", "com", "ac", "edu", "gov", "org", "net", "ne", "or", "go", "gob", "nic", "ltd", "plc", "sch"}
+# Hosts where anyone can get a subdomain. Each subdomain there is a different owner, so it is a site of its own.
+_SHARED_HOSTS = {
+    "github.io", "github.dev", "vercel.app", "netlify.app", "herokuapp.com", "pages.dev", "workers.dev", "web.app",
+    "firebaseapp.com", "appspot.com", "azurewebsites.net", "cloudfront.net", "amazonaws.com", "blogspot.com",
+    "wordpress.com", "glitch.me", "onrender.com", "fly.dev", "ngrok.io", "ngrok-free.app", "ngrok.app", "repl.co",
+    "replit.dev", "myshopify.com", "wixsite.com", "squarespace.com", "notion.site", "substack.com", "carrd.co",
+    "webflow.io", "framer.app", "surge.sh", "deno.dev", "railway.app", "up.railway.app", "streamlit.app",
+}
+# Sign-in services that sign people in for many organisations. A password saved for an organisation may be filled
+# here when its username is an email at that organisation, since that is the account the service signs in.
+_SIGN_IN_SERVICES = re.compile(
+    r"(?:^|\.)(?:login\.microsoftonline\.com|login\.microsoft\.com|login\.live\.com|accounts\.google\.com"
+    r"|okta\.com|oktapreview\.com|onelogin\.com|auth0\.com|pingone\.com|pingidentity\.com|jumpcloud\.com)$"
+)
+
+
+def site_host(address: str) -> str:
+    """The host of a web address or bare domain, lower case. Empty if there is none."""
+    text = address.strip().lower()
+    host = urlsplit(text if "//" in text else f"//{text}").hostname or ""
+    return host.rstrip(".")
+
+
+def site_family(host: str) -> str:
+    """The site a host belongs to: shibboleth.nyu.edu -> nyu.edu, www.bbc.co.uk -> bbc.co.uk. A subdomain of a
+    shared host is its own site: alice.github.io stays alice.github.io."""
+    labels = host.split(".")
+    for size in (3, 2):
+        if len(labels) > size and ".".join(labels[-size:]) in _SHARED_HOSTS:
+            return ".".join(labels[-size - 1 :])
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _COUNTRY_SECOND:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def fits_site(entry: SecretEntry, address: str) -> bool:
+    """Whether an entry may be filled on the page at this address: anywhere on the site it was saved for, or on a
+    sign-in service when its username is an email at that site."""
+    host = site_host(address)
+    if not host or not entry["domain"]:
+        return False
+    family = site_family(entry["domain"])
+    if site_family(host) == family:
+        return True
+    email_site = entry["username"].rpartition("@")[2].lower() if "@" in entry["username"] else ""
+    return bool(_SIGN_IN_SERVICES.search(host)) and bool(email_site) and site_family(email_site) == family

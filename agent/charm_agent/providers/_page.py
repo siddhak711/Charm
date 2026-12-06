@@ -382,3 +382,56 @@ def final_request(method: str, url: str, body: str | None = None, navigation: bo
         return None
     hit = _FINAL_WORDS.search(said) or _FINAL_ENDING.search(path)
     return f'the request reads as "{hit.group(0)}"' if hit else None
+
+
+# --- bypass mode's hard stops ---
+# In bypass mode nothing waits for the user except sending an email or message and submitting coursework.
+# These decide what counts as either. They lean toward stopping.
+
+# Sending to a person. Sign-in steps that "send" a code or a push to the user's own phone do not count.
+_SEND_WORDS = re.compile(
+    r"\b(?:re)?send(?:s|ing)?\b(?!\s+(?:me\s+)?(?:a\s+|an\s+|the\s+|another\s+|new\s+)*"
+    r"(?:push|code|verification|passcode|otp|one[- ]time|login|sign[- ]in|password reset|reset|magic link|security code))"
+    r"|\brepl(?:y|ies|ying)\b"
+    r"|\bforward(?:s|ing)?\s+(?:this\s+|the\s+|an?\s+)?(?:e-?mail|message|mail|text)\b"
+    r"|\b(?:e-?mail|text|sms|imessage|dm|direct message|whatsapp|message)\s+(?:to|him|her|them)\b"
+)
+_COURSEWORK_WORDS = re.compile(
+    r"\b(?:assignments?|homework|hw ?\d+|problem sets?|psets?|quiz(?:zes)?|exams?|midterms?|essays?|lab reports?"
+    r"|discussion posts?|coursework|worksheets?|projects? \d+)\b"
+)
+_HAND_IN = re.compile(r"\b(?:submit(?:s|ted|ting)?|submission|turn(?:ing)? in|hand(?:ing)? in|upload(?:s|ing)?|post(?:s|ing)?|finish(?:es|ing)?)\b")
+# Sites for mail and messages. There, pressing Enter in a text box sends what was typed.
+_MESSAGE_HOSTS = re.compile(
+    r"(?:^|\.)(?:mail\.google\.com|gmail\.googleapis\.com|outlook\.live\.com|outlook\.office\.com|outlook\.office365\.com"
+    r"|outlook\.cloud\.microsoft|mail\.yahoo\.com|mail\.proton\.me|fastmail\.com|messages\.google\.com|web\.whatsapp\.com"
+    r"|messenger\.com|discord\.com|slack\.com|teams\.microsoft\.com|teams\.live\.com|web\.telegram\.org|groupme\.com)$"
+)
+# Paths on big sites that are their messaging part.
+_MESSAGE_PATHS = re.compile(r"^(?:(?:www\.)?linkedin\.com/messaging|(?:www\.)?instagram\.com/direct|(?:x|twitter)\.com/messages|(?:www\.)?facebook\.com/messages)")
+# Sites where coursework is handed in. There, a submit or upload control hands it in.
+_COURSE_HOSTS = re.compile(
+    r"(?:^|\.)(?:gradescope\.com|instructure\.com|bcourses\.berkeley\.edu|turnitin\.com|blackboard\.com|edstem\.org|piazza\.com"
+    r"|classroom\.google\.com|schoology\.com|webassign\.net|pearson\.com|mathxl\.com|wileyplus\.com|macmillanlearning\.com"
+    r"|perusall\.com|codepost\.io|prairielearn\.(?:com|org)|brightspace\.com|desire2learn\.com)$"
+    r"|(?:^|[.-])(?:canvas|brightspace|d2l|moodle|blackboard|gradescope|prairielearn)[.-]"
+)
+
+
+def messaging_site(url: str) -> bool:
+    """Whether the page is a mail or messaging site, where Enter in a text box sends."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return bool(host) and bool(_MESSAGE_HOSTS.search(host) or _MESSAGE_PATHS.match(f"{host}{parts.path.lower()}"))
+
+
+def hard_stop(text: str, url: str = "") -> str | None:
+    """Why an action still needs the user in bypass mode, from what it says (a label, a description) and the
+    address it happens at. None if bypass mode may go ahead. Only sending and handing in coursework stop:
+    being on a mail or course site does not, by itself."""
+    said = text.lower()
+    if _SEND_WORDS.search(said):
+        return "it sends an email or a message"
+    if _HAND_IN.search(said) and (_COURSEWORK_WORDS.search(said) or _COURSE_HOSTS.search((urlsplit(url).hostname or "").lower())):
+        return "it hands in coursework"
+    return None

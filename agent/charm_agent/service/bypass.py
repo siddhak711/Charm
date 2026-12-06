@@ -1,0 +1,41 @@
+"""Bypass mode: which approvals still wait for the user when it is on. Imports: providers.
+
+With bypass mode on, an approval answers itself unless it sends an email or a message, hands in
+coursework, or asks for a secret (a form the user fills in, so nothing can answer it for them).
+"""
+
+import json
+from typing import Any
+
+from ..providers import GMAIL_NEEDS_APPROVAL, browser_page_url, hard_stop
+from .vault import SECRET_TOOL
+
+# LinkedIn tools that send a message to someone.
+_LINKEDIN_SENDS = {"send_message", "reply_to_conversation"}
+# Calendar tools that email the guests when the event has any.
+_CALENDAR_INVITES = {"GOOGLECALENDAR_CREATE_EVENT", "GOOGLECALENDAR_PATCH_EVENT"}
+
+
+def _args(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def asks_anyway(name: str, raw_args: Any) -> str | None:
+    """Why this approval waits for the user even in bypass mode, or None if it may answer itself."""
+    if name == SECRET_TOOL:
+        return "it asks the user to type a secret"
+    if name in GMAIL_NEEDS_APPROVAL or name in _LINKEDIN_SENDS:
+        return "it sends a message"
+    args = _args(raw_args)
+    if name in _CALENDAR_INVITES and args.get("attendees"):
+        return "it emails the event's guests"
+    if name == "browser_confirm_action":
+        said = f"{args.get('description', '')} {args.get('label', '')}"
+        return hard_stop(said, str(args.get("url") or "") or browser_page_url())
+    return None

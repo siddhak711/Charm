@@ -86,7 +86,7 @@ The agent has one files folder shared by every conversation, so trials run one a
 
 Each run is saved to `agent/evals/runs/<run id>/` (not committed): what was run (model, prompt, commit, suite hash), every transcript and outcome, token counts, and the summary. Read transcripts of failures before trusting a score: a fail should be the agent's fault, not the check's.
 
-`CHARM_EVAL_JUDGE_MODEL` in `.env.local` picks the judge model (default `anthropic:claude-opus-5-5`). `npm run test:evals` tests the harness itself with a fake agent; it needs no key.
+`CHARM_EVAL_JUDGE_MODEL` in `.env.local` picks the judge model (default `openrouter:anthropic/claude-opus-5.5`, Claude through OpenRouter). `npm run test:evals` tests the harness itself with a fake agent; it needs no key.
 
 ## Replay and promote
 

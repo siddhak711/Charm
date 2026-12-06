@@ -130,7 +130,8 @@ class LiveTraceTest(unittest.TestCase):
     def test_a_report_while_an_approval_waits_stays_in_that_turn(self):
         path = _TMP / "reported-paused.jsonl"
         report = {"type": "report", "problem": "Wrong shop.", "wanted": ""}
-        path.write_text("".join(json.dumps(r) + "\n" for r in [*REJECTED_CHAT[:4], report, *REJECTED_CHAT[4:7]]))
+        # Never answered: the report is still read, with the turn it is about.
+        path.write_text("".join(json.dumps(r) + "\n" for r in [*REJECTED_CHAT[:4], report]))
         [turn] = live_trace(path)["turns"]
         self.assertEqual([s["kind"] for s in turn["steps"]], ["text", "tool", "approval", "report"])
         self.assertIn("[user report] What went wrong: Wrong shop. | What they wanted instead: (not said)", render_trace(live_trace(path))[0])

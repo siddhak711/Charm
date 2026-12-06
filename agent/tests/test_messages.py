@@ -51,11 +51,11 @@ def build_messages(path: Path) -> None:
     )
     day = lambda h: apple_ns(datetime(2026, 12, 1, h, tzinfo=timezone.utc))  # noqa: E731
     rows = [
-        (1, "Dinner at 7?", None, day(10), 0, 1, 0, 0, 1),
+        (1, "Dinner\nat 7?", None, day(10), 0, 1, 0, 0, 1),
         (2, None, typedstream("Yes, see you there"), day(11), 1, 0, 0, 0, 1),
         (3, "Loved “Yes, see you there”", None, day(12), 0, 1, 2000, 0, 1),  # A tapback.
         (4, None, typedstream("Gym tomorrow? " + "x" * 200), day(13), 0, 2, 0, 0, 2),
-        (5, "￼", None, day(14), 0, 3, 0, 1, 2),  # A photo alone.
+        (5, "\ufffc", None, day(14), 0, 3, 0, 1, 2),  # A photo alone.
     ]
     for rowid, text, body, date, mine, handle, kind, attached, chat in rows:
         db.execute("INSERT INTO message VALUES (?,?,?,?,?,?,?,?)", (rowid, text, body, date, mine, handle, kind, attached))
@@ -105,7 +105,7 @@ class MessagesConnector(unittest.TestCase):
     def test_reads_a_chat_oldest_first_without_tapbacks(self):
         lines = messages.messages_read(1).splitlines()
         self.assertEqual(lines[0], "chat 1: Maya Patel (+15551234567)")
-        self.assertTrue(lines[1].endswith("Maya Patel (+15551234567): Dinner at 7?"))
+        self.assertTrue(lines[1].endswith("Maya Patel (+15551234567): Dinner / at 7?"))
         self.assertTrue(lines[2].endswith("Me: Yes, see you there"))
         self.assertEqual(len(lines), 3)
 

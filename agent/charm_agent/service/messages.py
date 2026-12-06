@@ -128,7 +128,8 @@ class _Reader:
     def rows(self, where: str = "", args: tuple = ()) -> Iterator[tuple[int, datetime, str, str]]:
         """Messages newest first, as (chat, when, sender, text)."""
         for chat, date, mine, handle, text, body, attached in self.db.execute(_ROWS.format(where=where), args):
-            words = (text or body_text(body)).replace("￼", "").strip()
+            # One line per message: line breaks inside a message become " / ". U+FFFC marks an attachment.
+            words = re.sub(r"\s*\n\s*", " / ", (text or body_text(body)).replace("\ufffc", "").strip())
             if attached:
                 words = f"{words} [attachment]".strip()
             if words:

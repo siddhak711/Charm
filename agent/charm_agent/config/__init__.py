@@ -44,7 +44,15 @@ def _harness(root: Path) -> tuple[str, str]:
 
 
 _HARNESS_DIR = Path(os.environ.get("CHARM_HARNESS_DIR", "~/.charm/harness")).expanduser()
-_HARNESS_VERSION, _OVERLAY = _harness(_HARNESS_DIR)
+
+
+def current_harness() -> tuple[str, str]:
+    """(version, prompt overlay) of the harness to run now, read fresh on every call: promote and
+    rollback move the active version while the agent runs, and the agent rebuilds on it."""
+    return _harness(_HARNESS_DIR)
+
+
+current_harness()  # A harness that names a missing version stops the agent at start, not mid-chat.
 _BASE_PROMPT = os.environ.get("CHARM_AGENT_SYSTEM_PROMPT", DEFAULT_PROMPT)
 
 # The agent works on Claude Haiku 5.5 through OpenRouter, as do grading and review (charm_evals, charm_improve).
@@ -54,7 +62,7 @@ _KEY_NAME = "OPENROUTER_API_KEY" if _MODEL.startswith("openrouter:") else "ANTHR
 
 settings = Settings(
     model=_MODEL,
-    system_prompt=f"{_BASE_PROMPT}\n\n{_OVERLAY}" if _OVERLAY else _BASE_PROMPT,
+    base_prompt=_BASE_PROMPT,
     files_dir=Path(os.environ.get("CHARM_AGENT_FILES_DIR", "~/Charm Files")).expanduser(),
     host=os.environ.get("CHARM_AGENT_HOST", "127.0.0.1"),
     port=int(os.environ.get("CHARM_AGENT_PORT", "8123")),
@@ -72,10 +80,9 @@ settings = Settings(
     composio_api_key=os.environ.get("COMPOSIO_API_KEY", ""),
     # Live conversations, one JSONL file each, read by charm_improve. Set to "" to turn logging off.
     traces_dir=Path(_traces).expanduser() if (_traces := os.environ.get("CHARM_TRACES_DIR", "~/.charm/traces")) else None,
-    harness_version=_HARNESS_VERSION,
     harness_dir=_HARNESS_DIR,
     memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
     preferences_file=Path(os.environ.get("CHARM_PREFERENCES_FILE", "~/.charm/preferences.json")).expanduser(),
 )
 
-__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "IssueReport", "Preferences", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "SessionRecord", "Settings", "settings"]
+__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "IssueReport", "Preferences", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "SessionRecord", "Settings", "current_harness", "settings"]

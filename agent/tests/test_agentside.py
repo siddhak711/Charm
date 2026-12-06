@@ -59,7 +59,6 @@ class Base(unittest.TestCase):
             memory_dir=self.memory,
             traces_dir=self.traces,
             harness_dir=self.root / "harness",
-            harness_version="",
         )
         for module in (runtime, session, harness):
             patch = mock.patch.object(module, "settings", self.settings)
@@ -67,16 +66,16 @@ class Base(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.addCleanup(self.tmp.cleanup)
         runtime._sessions.clear()
+        in_use = mock.patch.object(harness, "_in_use", "")
+        in_use.start()
+        self.addCleanup(in_use.stop)
 
     def version(self, **files: str) -> None:
         folder = self.root / "harness" / "versions" / "v1"
         folder.mkdir(parents=True, exist_ok=True)
         for name, text in files.items():
             (folder / name).write_text(text)
-        self.settings = dataclasses.replace(self.settings, harness_version="v1")
-        for module in (runtime, session, harness):
-            mock.patch.object(module, "settings", self.settings).start()
-            self.addCleanup(mock.patch.stopall)
+        harness.use_version("v1")
 
 
 class TraceVersion2(Base):
@@ -121,6 +120,46 @@ class TraceVersion2(Base):
         session.note_tools([lambda: None])  # The agent was rebuilt with another tool set.
         self.turn([])
         self.assertEqual([r["type"] for r in self.rows()].count("session"), 3)
+
+    def follow(self, active):
+        """The running agent, with the active version read from active() and builds counted."""
+        builds = []
+
+        def build(tools):
+            harness.use_version(active())
+            builds.append(harness.version_in_use())
+            return object()
+
+        def current():
+            return active(), ""
+
+        for name, value in (("build_agent", build), ("_agent", object()), ("current_harness", current)):
+            patch = mock.patch.object(runtime, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return builds
+
+    def test_a_promoted_version_takes_over_at_the_next_message(self):
+        active = [""]
+        builds = self.follow(lambda: active[0])
+        self.turn([])
+        self.assertEqual(builds, [])  # Nothing moved: no rebuild.
+        active[0] = "v1"  # promote, while the agent runs
+        self.turn([])
+        self.turn([])
+        self.assertEqual(builds, ["v1"])  # Rebuilt once, before the first message after the promote.
+        sessions = [r for r in self.rows() if r["type"] == "session"]
+        self.assertEqual([s["harness_version"] for s in sessions], [None, "v1"])
+
+    def test_a_broken_active_version_keeps_the_agent_it_has(self):
+        def broken():
+            raise RuntimeError("harness version 'v9' not found")
+
+        builds = self.follow(broken)
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            self.turn([{"type": "text", "text": "ok"}])
+        self.assertEqual(builds, [])
+        self.assertEqual([r["type"] for r in self.rows()], ["session", "user", "text"])
 
     def test_session_per_thread_and_off_when_traces_are_off(self):
         self.turn([], thread="a")

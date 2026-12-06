@@ -30,6 +30,7 @@ from ..service import (
     build_agent,
     close_browser,
     contained,
+    current_harness,
     calendar_available,
     calendar_connect_url,
     calendar_connected,
@@ -64,6 +65,7 @@ from ..service import (
     save_secret,
     harness_view,
     session_record,
+    version_in_use,
     write_preferences,
     settings,
     vault_delete,
@@ -514,8 +516,26 @@ async def _stream_once(graph_input: Any, thread_id: str, pauses: list[Event]) ->
         yield {"type": "error", "message": f"{type(error).__name__}: {error}", "detail": _cause_chain(error)}
 
 
+def _follow_harness() -> None:
+    """Rebuild the agent if promote or rollback moved the active harness version since it was built.
+    Turns already streaming finish on the old agent; the checkpointer is shared, so chats carry on."""
+    global _agent
+    if _agent is None:
+        return
+    try:
+        version, _ = current_harness()
+    except RuntimeError as error:  # Boundary: a broken active file must not stop chats. Keep the agent we have.
+        _log.error("harness not reloaded, staying on %r: %s", version_in_use(), error)
+        return
+    if version != version_in_use():
+        _log.info("harness %r is now active (was %r): rebuilding the agent", version, version_in_use())
+        _agent = build_agent(_tools())
+
+
 def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
-    """Stream one turn: text as it is written, each tool call and result, and any approval requests."""
+    """Stream one turn: text as it is written, each tool call and result, and any approval requests.
+    A new message is where a newly promoted harness version takes over."""
+    _follow_harness()
     _trace_session(request.thread_id)
     _trace(request.thread_id, {"type": "user", "text": request.message})
     return _traced(_stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id), request.thread_id)
@@ -534,6 +554,8 @@ def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
 
 
 __all__ = [
+    "current_harness",
+    "version_in_use",
     "Preferences",
     "read_preferences",
     "write_preferences",

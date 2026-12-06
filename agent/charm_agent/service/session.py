@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..providers import SessionRecord, session_clock, settings
+from .harness import version_in_use
 
 # All memory text in one record, at most this many bytes. Files that do not fit are left out and named.
 MEMORY_CAP = 200_000
@@ -65,7 +66,7 @@ def session_record() -> tuple[SessionRecord, list[str]]:
     memory, left_out = read_memory()
     return {
         "schema": 2,
-        "harness_version": settings.harness_version or None,
+        "harness_version": version_in_use() or None,
         "model": settings.model,
         "git_sha": _git_sha(),
         "timezone": zone,

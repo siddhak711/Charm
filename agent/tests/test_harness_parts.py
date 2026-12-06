@@ -58,8 +58,8 @@ class Parts(unittest.TestCase):
         self.tmp.cleanup()
 
     def using(self, version: str):
-        patched = dataclasses.replace(harness.settings, harness_version=version, harness_dir=Path(self.tmp.name) / "harness", memory_dir=Path(self.tmp.name) / "memory")
-        return mock.patch.object(harness, "settings", patched)
+        patched = dataclasses.replace(harness.settings, harness_dir=Path(self.tmp.name) / "harness", memory_dir=Path(self.tmp.name) / "memory")
+        return mock.patch.multiple(harness, settings=patched, _in_use=version)
 
     def test_no_version_keeps_everything_built_in(self):
         files = FilesystemBackend(root_dir=self.files, virtual_mode=True)

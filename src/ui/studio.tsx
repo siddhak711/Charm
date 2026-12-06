@@ -38,10 +38,17 @@ type Theme = "system" | "dark" | "light";
 const ICONS: Record<ActivityIcon, typeof Calendar> = { calendar: Calendar, search: Search, mail: Mail, globe: Globe, file: FileText };
 const stroke = 1.6;
 
+// A four-leaf clover: a lucky charm.
+const LEAF = "M12 11.1C9.3 9.5 7.3 7.8 7.8 5.8C8.2 4.1 10.4 3.5 12 5.1C13.6 3.5 15.8 4.1 16.2 5.8C16.7 7.8 14.7 9.5 12 11.1Z";
 function Mark() {
   return (
     <svg className="mark" viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="currentColor" fillRule="evenodd" d="M12 2a10 10 0 1 0 0 20a10 10 0 0 0 0-20Zm3.6 4.2a4.4 4.4 0 1 0 0 8.8a4.4 4.4 0 0 0 0-8.8Z" />
+      <g transform="translate(0 -1.2)">
+        {[45, 135, 225, 315].map((r) => (
+          <path key={r} fill="currentColor" transform={`rotate(${r} 12 12)`} d={LEAF} />
+        ))}
+        <path d="M12 13.4C12.1 16.4 12.9 19 14.6 21" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </g>
     </svg>
   );
 }

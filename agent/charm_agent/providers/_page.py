@@ -435,6 +435,13 @@ def messaging_site(url: str) -> bool:
     return bool(host) and bool(_MESSAGE_HOSTS.search(host) or _MESSAGE_PATHS.match(f"{host}{parts.path.lower()}"))
 
 
+def is_coursework(text: str) -> bool:
+    """Whether a file name or text reads as graded work. "Assignment5_Joy_List" counts: underscores and a
+    number run into a word are split first."""
+    said = re.sub(r"(?<=[a-z])(?=\d)", " ", text.lower().replace("_", " "))
+    return bool(_COURSEWORK_WORDS.search(said))
+
+
 def hard_stop(text: str, url: str = "") -> str | None:
     """Why an action still needs the user in bypass mode, from what it says (a label, a description) and the
     address it happens at. None if bypass mode may go ahead. Only sending and handing in coursework stop:

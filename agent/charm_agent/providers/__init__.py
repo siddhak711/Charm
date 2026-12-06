@@ -51,7 +51,7 @@ from .calendar import (
     calendar_tools,
 )
 from ._files import folder_file
-from ._page import hard_stop
+from ._page import hard_stop, is_coursework
 from .clock import StampTurns, clock_text, session_clock
 from .documents import document_tools
 from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_connect_url, drive_connected, drive_tools
@@ -124,6 +124,7 @@ __all__ = [
     "fits_site",
     "site_host",
     "hard_stop",
+    "is_coursework",
     "SecretEntry",
     "SecretFill",
     "SecretKind",

@@ -93,6 +93,14 @@ class AsksAnyway(unittest.TestCase):
             pay = {"description": "Pay $12 for one mug", "element": "4", "label": "Place order"}
             self.assertIsNone(bypass.asks_anyway("browser_confirm_action", json.dumps(pay), "t"))
 
+    def test_coursework_put_in_drive_waits_and_other_files_do_not(self):
+        essay = {"file_name": "Assignment5_Joy_List", "text_content": "Joy is a list of small things.", "parent_id": "f1"}
+        self.assertIsNotNone(bypass.asks_anyway("GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", json.dumps(essay), "t"))
+        draft = {"file_id": "x", "content": "WRM midterm essay draft, second pass"}
+        self.assertIsNotNone(bypass.asks_anyway("GOOGLEDRIVE_EDIT_FILE", json.dumps(draft), "t"))
+        notes = {"file_name": "Hone outreach shortlist", "text_content": "Five people to write to."}
+        self.assertIsNone(bypass.asks_anyway("GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", json.dumps(notes), "t"))
+
     def test_the_page_judged_is_the_one_in_the_chat_asking(self):
         pages = {"homework": "https://www.gradescope.com/courses/1", "shopping": "https://shop.example.com/cart"}
         with mock.patch.object(bypass, "browser_page_url", side_effect=lambda chat: pages.get(chat, "")):

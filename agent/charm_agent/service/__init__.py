@@ -136,8 +136,8 @@ GMAIL_PROMPT = (
 DRIVE_PROMPT = (
     " You also have Google Drive tools: find files and list folders, read file contents, read a Google Doc as"
     " text, and create files and folders. A file created in a shared or class folder is seen by everyone in"
-    " it. Trashing a file pauses for the user's approval automatically, so call"
-    " it directly rather than asking first. If a Drive tool reports no connected account, tell the user to"
+    " it. Creating, editing, and trashing a file pause for the user's approval automatically, so call"
+    " them directly rather than asking first. If a Drive tool reports no connected account, tell the user to"
     " click Connect Drive."
 )
 CALENDAR_PROMPT = (

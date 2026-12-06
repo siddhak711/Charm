@@ -12,8 +12,32 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..config import *  # noqa: F403
-from ..config import Check, EvalError, Manifest, Reference, Suite, Summary, Task, Trial, settings
+from ..config import Check, EvalError, Manifest, Recorded, Reference, Replay, Suite, Summary, Task, Trial, settings
 from ..config import __all__ as _config
+from .harness import (
+    active_version,
+    add_ratchet,
+    append_log,
+    apply_memory,
+    baseline_runs,
+    create_replay,
+    create_version,
+    list_replays,
+    list_versions,
+    memory_hash,
+    read_log,
+    read_memory,
+    read_patch,
+    read_ratchet,
+    read_replay,
+    read_version,
+    remember_baseline,
+    replay_folder,
+    scenario_lines,
+    set_active,
+    version_info,
+    write_replay,
+)
 
 
 def _texts(raw: Any, where: str, field: str) -> tuple[tuple[str, str], ...]:
@@ -37,6 +61,33 @@ def _reference(raw: Any, where: str) -> Reference:
         answer=raw.get("answer", ""),
         tool_calls=tuple((c["name"], c.get("input", {})) for c in calls),
         files=_texts(raw.get("files", {}), where, "reference.files"),
+    )
+
+
+def _replay(raw: Any, where: str) -> Replay:
+    """The recorded world of a scenario. See Replay for what each field means."""
+    known = {"trace_id", "harness_version", "persona", "cassette", "memory"}
+    if not isinstance(raw, dict) or set(raw) - known:
+        raise EvalError(f'{where}: "replay" takes only {sorted(known)}')
+    for field in ("trace_id", "harness_version", "persona"):
+        if not isinstance(raw.get(field, ""), str):
+            raise EvalError(f'{where}: replay "{field}" must be a string')
+    calls = raw.get("cassette", [])
+    good = lambda c: isinstance(c, dict) and set(c) == {"name", "input", "output"} and isinstance(c["name"], str) and isinstance(c["input"], dict) and isinstance(c["output"], str)  # noqa: E731
+    if not isinstance(calls, list) or not all(good(c) for c in calls):
+        raise EvalError(f'{where}: replay "cassette" must be a list of {{"name": ..., "input": {{...}}, "output": "..."}}')
+    memory = raw.get("memory", {})
+    if not isinstance(memory, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in memory.items()):
+        raise EvalError(f'{where}: replay "memory" must map memory file paths to their text')
+    for path in memory:
+        if not path or path.startswith("/") or ".." in path.split("/"):
+            raise EvalError(f'{where}: replay memory path {path!r} must be relative and stay inside the memory folder')
+    return Replay(
+        trace_id=raw.get("trace_id", ""),
+        harness_version=raw.get("harness_version", ""),
+        persona=raw.get("persona", ""),
+        cassette=tuple(Recorded(name=c["name"], input=c["input"], output=c["output"]) for c in calls),
+        memory=tuple(memory.items()),
     )
 
 
@@ -70,7 +121,7 @@ def _times(raw: dict[str, Any], turns: list[Any], where: str) -> tuple[str, ...]
 def _task(raw: Any, where: str) -> Task:
     if not isinstance(raw, dict):
         raise EvalError(f"{where}: a task must be a JSON object")
-    unknown = set(raw) - {"id", "turns", "checks", "tags", "files", "threshold", "reference", "approvals", "now", "timezone"}
+    unknown = set(raw) - {"id", "turns", "checks", "tags", "files", "threshold", "reference", "approvals", "now", "timezone", "replay"}
     if unknown:
         raise EvalError(f"{where}: unknown field(s) {sorted(unknown)}")
     task_id, turns, checks, tags = raw.get("id"), raw.get("turns"), raw.get("checks"), raw.get("tags", [])
@@ -115,6 +166,7 @@ def _task(raw: Any, where: str) -> Task:
         times=times,
         timezone=raw.get("timezone", "America/New_York"),
         reference=_reference(raw["reference"], where) if "reference" in raw else None,
+        replay=_replay(raw["replay"], where) if "replay" in raw else None,
     )
 
 
@@ -223,6 +275,28 @@ def write_summary(run_id: str, summary: Summary) -> None:
 
 __all__ = [
     *_config,
+    "active_version",
+    "add_ratchet",
+    "append_log",
+    "apply_memory",
+    "baseline_runs",
+    "create_replay",
+    "create_version",
+    "list_replays",
+    "list_versions",
+    "memory_hash",
+    "read_log",
+    "read_memory",
+    "read_patch",
+    "read_ratchet",
+    "read_replay",
+    "read_version",
+    "remember_baseline",
+    "replay_folder",
+    "scenario_lines",
+    "set_active",
+    "version_info",
+    "write_replay",
     "append_trial",
     "create_run",
     "list_runs",

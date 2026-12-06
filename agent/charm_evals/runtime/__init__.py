@@ -29,6 +29,7 @@ from ..service import (
     resolve_run,
     score,
     summarize,
+    transcript,
     validate,
     write_summary,
 )
@@ -71,6 +72,7 @@ def stamp(time: str, zone_name: str = "America/New_York") -> str:
 
 
 _MAX_PAUSES = 20  # Approval pauses allowed in one turn before the trial is called stuck.
+_EXTRA_TURNS = 3  # Turns a director may add beyond the recorded ones before the trial ends.
 
 
 async def _attempt(task: Task, number: int, backend: Backend, timeout: float) -> Trial:
@@ -89,12 +91,24 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
             try:
                 async with asyncio.timeout(timeout):
                     await backend.seed(thread_id, dict(task.files))
-                    for index, message in enumerate(task.turns):
+                    if backend.stage:
+                        await backend.stage(thread_id, task.replay)
+                    elif task.replay:
+                        raise EvalError("this task is a replay, and the backend cannot replay recordings")
+                    # A director plays the user when the scenario says who that is: once the agent
+                    # strays from the recording, the recorded next message may no longer fit.
+                    director = backend.director if task.replay and task.replay.persona else None
+                    persona = task.replay.persona if task.replay else ""
+                    message: str | None = task.turns[0]
+                    index = 0
+                    while message is not None:
                         if task.times:
                             # The agent reads the time off the message, and its clock tool agrees.
-                            message = f"{stamp(task.times[index], task.timezone)}\n{message}"
+                            # Turns the director adds happen at the time of the last recorded one.
+                            at = task.times[min(index, len(task.times) - 1)]
+                            message = f"{stamp(at, task.timezone)}\n{message}"
                             if backend.clock:
-                                backend.clock(task.times[index])
+                                backend.clock(at)
                         turn: Turn = {"user": message, "steps": []}
                         turns.append(turn)
                         events = backend.target(thread_id, message)
@@ -110,8 +124,14 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
                             if pause == _MAX_PAUSES:
                                 raise _AgentError(f"still asking for approval after {_MAX_PAUSES} answers")
                             for step in waiting:
-                                step["decision"] = task.approvals
-                            events = backend.resume(thread_id, [task.approvals] * len(waiting))
+                                step["decision"] = await director.decide(persona, transcript(turns), step) if director else task.approvals
+                            events = backend.resume(thread_id, [step["decision"] for step in waiting])
+                        index += 1
+                        if director:
+                            more = index < len(task.turns) + _EXTRA_TURNS
+                            message = await director.say(persona, task.turns, transcript(turns)) if more else None
+                        else:
+                            message = task.turns[index] if index < len(task.turns) else None
                     files = await backend.outcome(thread_id)
             finally:
                 usage = read_usage()
@@ -257,4 +277,6 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
     return run_id
 
 
-__all__ = [*_service, "run_suite", "stamp"]
+from .improve import ArmRunner, init_harness, promote, replay, reproduce, rollback, subprocess_runner  # noqa: E402
+
+__all__ = [*_service, "ArmRunner", "init_harness", "promote", "replay", "reproduce", "rollback", "run_suite", "stamp", "subprocess_runner"]

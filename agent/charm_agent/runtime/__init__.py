@@ -69,11 +69,16 @@ _browser_signing_in = False
 _browser_error: str | None = None
 # Set by evals: write tools report here instead of acting. None in normal use.
 _contain: Callable[[str, dict[str, Any]], str] | None = None
+# Set by replays: every account tool, reads included, answers from here instead of the account.
+_replay: Callable[[str, dict[str, Any]], str] | None = None
 
 
 def _tools() -> list[Any]:
-    """Every account tool now loaded. Under containment, the ones that change anything only record."""
+    """Every account tool now loaded. Under containment, the ones that change anything only record.
+    Under replay, none of them reach the outside world: each answers from the replay."""
     tools = [*_gmail, *_drive, *_calendar, *_granola, *_linkedin, *_browser]
+    if _replay:
+        return [contained(tool, _replay) for tool in tools]
     if _contain:
         tools = [contained(tool, _contain) if tool.name in WRITE_TOOLS else tool for tool in tools]
     return tools
@@ -102,16 +107,23 @@ async def _open_linkedin_tools() -> None:
         await previous.aclose()
 
 
-async def startup(accounts: bool = True, contain: Callable[[str, dict[str, Any]], str] | None = None) -> None:
+async def startup(
+    accounts: bool = True,
+    contain: Callable[[str, dict[str, Any]], str] | None = None,
+    replay: Callable[[str, dict[str, Any]], str] | None = None,
+) -> None:
     """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown().
 
     accounts=False builds the agent with no account tools at all, and a browser that is signed in nowhere.
 
     contain is for evals: every tool that would send, change or delete something in an account
     calls contain(name, arguments) instead and returns what it answers. Reading still works.
+
+    replay is for replays of recorded conversations: every account tool, reading ones too, calls
+    replay(name, arguments) and returns what it answers. Nothing reaches a real account.
     """
-    global _agent, _gmail, _drive, _calendar, _granola, _browser, _linkedin_state, _contain
-    _contain = contain
+    global _agent, _gmail, _drive, _calendar, _granola, _browser, _linkedin_state, _contain, _replay
+    _contain, _replay = contain, replay
     if browser_available():
         # With no accounts the browser keeps no profile either: the public web only, no sign-ins.
         _browser = browser_tools(saved_profile=accounts)
@@ -203,13 +215,13 @@ def connections() -> dict[str, dict[str, Any]]:
 
 async def shutdown() -> None:
     global _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin, _linkedin_state, _linkedin_error, _contain
-    global _browser, _browser_error
+    global _browser, _browser_error, _replay
     if _stack:
         await _stack.aclose()
     await close_browser()
     _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin = None, None, [], [], [], [], []
     _browser, _browser_error = [], None
-    _contain = None
+    _contain, _replay = None, None
     _linkedin_state, _linkedin_error = "disconnected", None
 
 

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from ..types import *  # noqa: F403
-from ..types import EvalSettings, Price
+from ..types import EvalSettings, GateRules, Price
 from ..types import __all__ as _types
 
 _EVALS = Path(__file__).resolve().parents[2] / "evals"
@@ -12,13 +12,32 @@ _EVALS = Path(__file__).resolve().parents[2] / "evals"
 settings = EvalSettings(
     suites_dir=_EVALS / "suites",
     runs_dir=Path(os.environ.get("CHARM_EVAL_RUNS_DIR", _EVALS / "runs")),
+    scenarios_dir=Path(os.environ.get("CHARM_EVAL_SCENARIOS_DIR", _EVALS / "scenarios")),
+    replays_dir=Path(os.environ.get("CHARM_EVAL_REPLAYS_DIR", _EVALS / "replays")),
+    # The same defaults the agent uses, so promote moves the harness the agent actually runs.
+    harness_dir=Path(os.environ.get("CHARM_HARNESS_DIR", "~/.charm/harness")).expanduser(),
+    memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
 )
+
+GATE = GateRules()
+
+# Harness files the agent applies today. A patch touching anything else would replay as no
+# change at all, so replay refuses it. Add to this as the agent learns to read each one:
+# tools/ and skills/ and approvals.json need build_agent to load them from the version folder,
+# and memory/ needs the agent's memory to live in CHARM_MEMORY_DIR.
+AGENT_READS: tuple[str, ...] = ("prompt.md",)
 
 
 def judge_model() -> str:
     """Read when asked, not at import: .env.local is loaded by the agent's own config,
     which runs after this module is imported. An import-time read would miss it."""
     return os.environ.get("CHARM_EVAL_JUDGE_MODEL", "anthropic:claude-opus-5-5")
+
+
+def stand_in_model() -> str:
+    """Plays the user (the director) and the accounts (tool calls a recording does not cover)
+    in a replay. Read when asked, for the same reason as judge_model."""
+    return os.environ.get("CHARM_EVAL_STAND_IN_MODEL", "anthropic:claude-sonnet-5-5")
 
 
 # Anthropic list prices, US dollars per million tokens. A model is matched by the start of
@@ -37,4 +56,4 @@ def price_of(model: str) -> Price | None:
     return PRICES[max(known, key=len)] if known else None
 
 
-__all__ = [*_types, "PRICES", "WEB_SEARCH_USD", "judge_model", "price_of", "settings"]
+__all__ = [*_types, "AGENT_READS", "GATE", "stand_in_model", "PRICES", "WEB_SEARCH_USD", "judge_model", "price_of", "settings"]

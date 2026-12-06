@@ -30,6 +30,29 @@ class Reference:
 
 
 @dataclass(frozen=True)
+class Recorded:
+    """One tool call from a recorded conversation: what was asked and what came back."""
+
+    name: str
+    input: dict[str, Any]
+    output: str
+
+
+@dataclass(frozen=True)
+class Replay:
+    """What a task needs to be a replay of a recorded conversation rather than a made-up one.
+    A suite line with a "replay" object is a scenario: discover writes these from real traces."""
+
+    trace_id: str = ""
+    harness_version: str = ""  # The harness the conversation ran on when it was recorded.
+    # Who the user is and what they wanted. Set: a director plays the user, reacting to what the
+    # agent does, with the recorded turns as its guide. Empty: the recorded turns play as written.
+    persona: str = ""
+    cassette: tuple[Recorded, ...] = ()  # Account tool calls answer from these first.
+    memory: tuple[tuple[str, str], ...] = ()  # The agent's memory files when the conversation began.
+
+
+@dataclass(frozen=True)
 class Task:
     id: str
     turns: tuple[str, ...]
@@ -44,6 +67,7 @@ class Task:
     # "today" and "tomorrow" mean something different on every run.
     times: tuple[str, ...] = ()
     timezone: str = "America/New_York"
+    replay: Replay | None = None
 
 
 # capability: tasks the agent struggles with; a low score is expected and gives room to climb.
@@ -238,6 +262,20 @@ Clock = Callable[[str | None], None]
 Meter = Callable[[], AbstractContextManager[Callable[[], Usage]]]
 """Context manager that counts tokens used inside it. Yields a reader: model name -> counts."""
 
+Stage = Callable[[str, Replay | None], Awaitable[None]]
+"""(thread_id, replay) -> the recorded world in place for that conversation: its tool answers
+and memory. Called after seed, with None for a task that is not a replay."""
+
+
+@dataclass(frozen=True)
+class Director:
+    """Plays the user in a replay. say(persona, recorded turns, transcript so far) -> the user's
+    next message, or None when the user would be done. decide(persona, transcript so far, the
+    request) -> "approve" or "reject" for one request the agent paused to ask about."""
+
+    say: Callable[[str, tuple[str, ...], str], Awaitable[str | None]]
+    decide: Callable[[str, str, "Step"], Awaitable[str]]
+
 
 @dataclass(frozen=True)
 class Backend:
@@ -253,6 +291,8 @@ class Backend:
     clock: Clock | None = None  # None: the backend has no clock to set.
     prepare: Callable[[], Awaitable[None]] | None = None  # Run once before the first trial; may fill in info.
     max_concurrency: int | None = None  # Most trials the backend can keep apart at once. None: no limit.
+    stage: Stage | None = None  # None: the backend cannot replay recorded conversations.
+    director: Director | None = None  # None: recorded turns always play as written.
 
 
 @dataclass(frozen=True)
@@ -284,9 +324,81 @@ class Price:
 class EvalSettings:
     suites_dir: Path
     runs_dir: Path
+    scenarios_dir: Path  # Scenario files from discover: suites whose tasks carry a "replay".
+    replays_dir: Path  # One folder per replay or reproduce, holding its suite and report.
+    harness_dir: Path  # The versioned harness the agent runs. The agent reads the same folder.
+    memory_dir: Path  # The agent's live memory files.
+
+
+@dataclass(frozen=True)
+class HarnessPatch:
+    """A proposed change to the harness, from propose. Paths are relative to a version folder
+    (prompt.md, tools/<name>.md, skills/<name>.md, approvals.json) or start with memory/ for a
+    file in the agent's memory. A None write deletes the file."""
+
+    id: str
+    base_version: str  # The version the change was written against. Promote refuses any other.
+    writes: tuple[tuple[str, str | None], ...]
+    # Memory paths the change read or writes -> their sha256 when it was written, None if absent.
+    memory_base: tuple[tuple[str, str | None], ...] = ()
+    rationale: str = ""
+    origin: tuple[str, ...] = ()  # Scenario ids the change is meant to fix.
+
+
+@dataclass(frozen=True)
+class GateRules:
+    """When a replayed change may be promoted. Rates are pass shares over scored trials."""
+
+    trials: int = 5  # Per scenario per arm.
+    recheck_trials: int = 10  # Added to both arms for a scenario that looks like a regression.
+    reproduced_at_most: float = 0.4  # The origin must fail on the current harness: 2 of 5 or fewer.
+    fixed_at_least: float = 0.8  # And pass on the candidate: 4 of 5 or more.
+    tolerance: float = 0.2  # A scenario may drop this much below the current harness, no more.
+    max_error_share: float = 0.1  # More errored trials than this: no verdict.
+    max_token_ratio: float = 1.25  # Candidate tokens per trial over the current harness's.
+    max_scenarios: int = 40  # Neighbours sampled on top of the origin and ratchet scenarios.
+
+
+Arm = Literal["baseline", "candidate"]
+
+
+class Rates(TypedDict):
+    passed: int
+    scored: int
+    errors: int
+
+
+class ScenarioResult(TypedDict):
+    task_id: str
+    role: Literal["origin", "ratchet", "neighbour"]
+    baseline: Rates
+    candidate: Rates
+    verdict: Literal["fixed", "not_fixed", "not_reproduced", "kept", "regressed", "unclear"]
+    rechecked: bool
+
+
+Decision = Literal["promote", "reject", "held", "inconclusive", "recheck"]
+
+
+class GateDecision(TypedDict):
+    decision: Decision
+    reasons: list[str]
+    recheck: list[str]  # Scenarios to run again on both arms before deciding. Only with "recheck".
+    scenarios: list[ScenarioResult]
 
 
 __all__ = [
+    "Stage",
+    "ScenarioResult",
+    "Replay",
+    "Recorded",
+    "Rates",
+    "HarnessPatch",
+    "GateRules",
+    "GateDecision",
+    "Director",
+    "Decision",
+    "Arm",
     "Attempt",
     "Backend",
     "Task",

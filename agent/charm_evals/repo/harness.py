@@ -5,7 +5,7 @@ The harness folder, shared with the agent (charm_agent.config reads it):
 
     active                 the version the agent runs, one line
     versions/<v>/          that version's files, never changed once written:
-                           prompt.md, tools/<name>.md, skills/<name>.md, approvals.json
+                           prompt.md, tools/<group>.md, skills/<name>/SKILL.md, approvals.json
     meta/<v>.json          where it came from: parent, patch, replay, memory it wrote
     log.jsonl              every promote and rollback, appended
     ratchet.json           scenario ids every later change must keep passing
@@ -31,7 +31,10 @@ from typing import Any
 from ..config import EvalError, HarnessPatch, settings
 
 JOURNAL = ".journal.jsonl"
-_VERSION_PATH = re.compile(r"^(prompt\.md|approvals\.json|(tools|skills)/[A-Za-z0-9_.-]+\.md)$")
+# Tool groups must match TOOL_PROMPTS in charm_agent/service/harness.py. Skill names follow the
+# Agent Skills rules: lowercase letters, digits and hyphens, at most 64.
+_TOOLS = "vault|linkedin|gmail|drive|calendar|granola|web|documents|browser"
+_VERSION_PATH = re.compile(rf"^(prompt\.md|approvals\.json|tools/({_TOOLS})\.md|skills/[a-z0-9][a-z0-9-]{{0,63}}/SKILL\.md)$")
 
 
 def _now() -> str:
@@ -111,7 +114,7 @@ def create_version(parent: str | None, writes: dict[str, str | None], info: dict
     made active; set_active does that. Returns its name, v<n>."""
     for path in writes:
         if not _VERSION_PATH.match(path):
-            raise EvalError(f"{path!r} is not a harness file (prompt.md, approvals.json, tools/<name>.md, skills/<name>.md)")
+            raise EvalError(f"{path!r} is not a harness file (prompt.md, approvals.json, tools/<group>.md, skills/<name>/SKILL.md)")
     with _locked():
         files = read_version(parent) if parent else {}
         for path, text in writes.items():

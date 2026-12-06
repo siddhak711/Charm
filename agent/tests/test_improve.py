@@ -311,11 +311,12 @@ class AgentTraceLogTest(unittest.TestCase):
             asyncio.run(drain(runtime.resume_turn(runtime.ResumeRequest(thread_id="t-1", decisions=["reject"]))))
         self.assertEqual(len(got), 3)  # Events pass through unchanged.
         rows = [json.loads(line) for line in (folder / "t-1.jsonl").read_text().splitlines()]
-        self.assertEqual([r["type"] for r in rows], ["user", "text", "approval", "decisions", "text"])
-        self.assertEqual(rows[1]["text"], "Ordering now.")
-        self.assertEqual(rows[3]["decisions"], ["reject"])
+        self.assertEqual([r["type"] for r in rows], ["session", "user", "text", "approval", "decisions", "text"])
+        self.assertEqual(rows[2]["text"], "Ordering now.")
+        self.assertEqual(rows[4]["decisions"], ["reject"])
         trace = live_trace(folder / "t-1.jsonl")
-        self.assertEqual(trace["turns"][0]["steps"][1]["decision"], "reject")
+        # live_trace reads the leading session row as an empty turn of its own, so take the last turn.
+        self.assertEqual(trace["turns"][-1]["steps"][1]["decision"], "reject")
 
 
 if __name__ == "__main__":

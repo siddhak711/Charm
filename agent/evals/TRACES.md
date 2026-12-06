@@ -26,6 +26,8 @@ A version 2 trace starts with a `session` record and writes one again whenever a
 | --- | --- | --- |
 | `session` | `schema` (2), `harness_version` (string or null when the loop is off), `model`, `git_sha` (or null), `timezone` (IANA, e.g. `America/New_York`), `started_local` (ISO 8601 with offset), `tools` (names available to the agent), `memory` (object: path relative to the memory folder → text, at the moment the record is written) | the starting state |
 
+Two optional additions to `session`: `memory` holds at most 200 KB of text, and `memory_omitted` (list of paths) appears when files were left out for size. Hidden files and non-text files are never in `memory`. The agent writes a `session` record at the start of each turn when its content, ignoring `started_local`, differs from the last one written since the agent started.
+
 Version 2 also adds `args` to `tool` and `approval` records: the arguments as a JSON object (`{"query": "..."}` for `web_search`). `input` stays for readers of version 1.
 
 A reader must accept both versions. A version 1 trace has no `session` record; tools that need one (rebuild, the director exam's end-to-end part) treat it as unreplayable and say so instead of guessing.

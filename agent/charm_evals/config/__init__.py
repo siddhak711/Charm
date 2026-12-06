@@ -34,8 +34,7 @@ TOOL_GROUPS: tuple[str, ...] = ("time", "connect", "vault", "linkedin", "gmail",
 
 # Harness files the agent applies today. A patch touching anything else would replay as no
 # change at all, so replay refuses it. Add to this as the agent learns to read each one.
-# approvals.json: not read yet. memory/: needs the agent's memory in CHARM_MEMORY_DIR.
-AGENT_READS: tuple[str, ...] = ("prompt.md", "tools/", "skills/")
+AGENT_READS: tuple[str, ...] = ("prompt.md", "tools/", "skills/", "memory/", "approvals.json")
 
 
 def judge_model() -> str:

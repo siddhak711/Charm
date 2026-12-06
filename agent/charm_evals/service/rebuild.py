@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ..providers import Ask, EvalError, Evidence, Judge, Recorded, Step, Suite, TraceView, Turn, parse_task
+from ..providers import Ask, EvalError, args_of, Evidence, Judge, Recorded, Step, Suite, TraceView, Turn, parse_task
 from .checks import Undecided, grade, score, validate
 
 CHECK_TYPES = (
@@ -44,9 +44,9 @@ def read_trace(records: list[dict[str, Any]]) -> TraceView:
     at: list[str] = []
     sessions: list[dict[str, Any]] = []
     current: dict[str, Any] = first
-    steps_by_id: dict[str, Step] = {}
-    args_by_id: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
+    steps_by_id: dict[tuple[int, str], Step] = {}  # A call id is only unique within its user turn.
+    args_by_id: dict[tuple[int, str], dict[str, Any]] = {}
+    order: list[tuple[int, str]] = []
     unanswered: list[Step] = []
     reports: list[tuple[str, str]] = []
     for record in records:
@@ -66,25 +66,21 @@ def read_trace(records: list[dict[str, Any]]) -> TraceView:
             turns[-1]["steps"].append({"kind": "text", "text": str(record.get("text", ""))})
         elif kind == "tool":
             call_id = str(record.get("id", ""))
-            args = record.get("args")
-            if not isinstance(args, dict):
-                try:
-                    args = json.loads(str(record.get("input", "")))
-                except json.JSONDecodeError:
-                    args = None
-            if isinstance(args, dict):
-                args_by_id[call_id] = args
-            known = steps_by_id.get(call_id)
-            text = record["input"] if isinstance(record.get("input"), str) else json.dumps(args or {}, ensure_ascii=False)
+            key = (len(turns) - 1, call_id)
+            args = args_of(record)
+            known = steps_by_id.get(key)
+            if known is None or isinstance(record.get("args"), dict) or str(record.get("input") or "").strip():
+                args_by_id[key] = args
+            text = record["input"] if isinstance(record.get("input"), str) else json.dumps(args, ensure_ascii=False)
             if known is not None:  # Sent again when resumed, or once a web search's query is known.
                 known["input"] = text or known.get("input", "")
                 continue
             step: Step = {"kind": "tool", "id": call_id, "name": str(record.get("name", "")), "input": text, "output": None}
-            steps_by_id[call_id] = step
-            order.append(call_id)
+            steps_by_id[key] = step
+            order.append(key)
             turns[-1]["steps"].append(step)
         elif kind == "tool_result":
-            step = steps_by_id.get(str(record.get("id", "")))
+            step = steps_by_id.get((len(turns) - 1, str(record.get("id", ""))))
             if step is not None:
                 step["output"] = str(record.get("output", ""))
         elif kind in ("approval", "secret_request"):
@@ -97,12 +93,9 @@ def read_trace(records: list[dict[str, Any]]) -> TraceView:
             unanswered = []
     if not turns:
         raise Unreplayable("the trace holds no user turn")
-    calls = tuple(
-        Recorded(name=str(steps_by_id[i]["name"]), input=args_by_id[i], output=str(steps_by_id[i]["output"]))
-        for i in order
-        if i in args_by_id and steps_by_id[i].get("output") is not None
-    )
-    return TraceView(turns=tuple(turns), at=tuple(at), sessions=tuple(sessions), calls=calls, reports=tuple(reports))
+    answered = [i for i in order if steps_by_id[i].get("output") is not None]
+    calls = tuple(Recorded(name=str(steps_by_id[i]["name"]), input=args_by_id[i], output=str(steps_by_id[i]["output"])) for i in answered)
+    return TraceView(turns=tuple(turns), at=tuple(at), sessions=tuple(sessions), calls=calls, call_turns=tuple(i[0] for i in answered), reports=tuple(reports))
 
 
 # --- finding the turn -----------------------------------------------------------------------
@@ -370,7 +363,7 @@ async def scenario(issue: dict[str, Any], trace_id: str, quote: str, number: int
             "trace_id": trace_id,
             "harness_version": str(session.get("harness_version") or ""),
             "persona": persona,
-            "cassette": [{"name": c.name, "input": c.input, "output": c.output} for c in view.calls],
+            "cassette": [{"name": c.name, "input": c.input, "output": c.output} for c, made_in in zip(view.calls, view.call_turns) if made_in <= stop],
             "memory": memory,
         },
     }

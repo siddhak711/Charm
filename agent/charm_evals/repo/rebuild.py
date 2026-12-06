@@ -1,5 +1,5 @@
 """Stored data rebuild reads and writes: live traces, the issues found in them, the director's
-certificate, and the scenario files. Imports: config."""
+and the scenario files. Imports: config."""
 
 import json
 import re
@@ -63,16 +63,6 @@ def read_issue_file(path: Path) -> dict[str, Any]:
     return _issue(raw, str(path))
 
 
-def director_certified() -> bool:
-    """The director has passed its exam: certificate.json in the director folder, "passed": true.
-    Another part of the loop writes it. Missing or unreadable means not certified."""
-    try:
-        certificate = json.loads((settings.director_dir / "certificate.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    return isinstance(certificate, dict) and certificate.get("passed") is True
-
-
 def write_scenarios(issue_id: str, lines: list[str]) -> Path:
     """Scenario file for an issue: scenarios_dir/<issue id>.jsonl, replacing an earlier rebuild."""
     name = re.sub(r"[^A-Za-z0-9_.-]+", "-", issue_id).strip("-.") or "issue"
@@ -82,4 +72,4 @@ def write_scenarios(issue_id: str, lines: list[str]) -> Path:
     return path
 
 
-__all__ = ["director_certified", "read_issue", "read_issue_file", "read_records", "trace_file", "write_scenarios"]
+__all__ = ["read_issue", "read_issue_file", "read_records", "trace_file", "write_scenarios"]

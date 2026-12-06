@@ -44,7 +44,8 @@ def _records(path: Path) -> list[dict[str, Any]]:
     return found
 
 
-def _args(record: dict[str, Any]) -> dict[str, Any]:
+def args_of(record: dict[str, Any]) -> dict[str, Any]:
+    """A tool record's arguments: its "args", else its "input" as JSON, else {"query": input}."""
     if isinstance(record.get("args"), dict):
         return record["args"]
     try:
@@ -71,7 +72,7 @@ def parse_trace(trace_id: str, records: list[dict[str, Any]]) -> tuple[Trace | N
         elif kind == "text":
             steps.append({"kind": "text", "text": str(record.get("text", ""))})
         elif kind in ("tool", "approval"):
-            args = _args(record)
+            args = args_of(record)
             steps.append({"kind": "tool" if kind == "tool" else "approval", "id": record.get("id", ""), "name": record.get("name", ""), "input": json.dumps(args, ensure_ascii=False), "args": args, "output": None})
         elif kind == "tool_result":
             for step in steps:
@@ -146,4 +147,4 @@ def similar(query: tuple[str, ...], pool: tuple[Trace, ...], k: int) -> tuple[Tr
     return tuple(t for score, _, t in scored[:k] if score > 0)
 
 
-__all__ = ["LEARN_SHARE", "calls_of", "labels_path", "load_corpus", "parse_trace", "read_labels", "side_of", "similar", "traces_dir", "user_turns"]
+__all__ = ["LEARN_SHARE", "args_of", "calls_of", "labels_path", "load_corpus", "parse_trace", "read_labels", "side_of", "similar", "traces_dir", "user_turns"]

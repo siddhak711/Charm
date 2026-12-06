@@ -399,6 +399,7 @@ class TraceView:
     at: tuple[str, ...]  # When each turn's user message arrived, as the trace wrote it (UTC).
     sessions: tuple[dict[str, Any], ...]  # The session record in effect at the start of each turn.
     calls: tuple[Recorded, ...]  # Every tool call that has a result, in order.
+    call_turns: tuple[int, ...]  # The turn each call was made in, aligned with calls.
     reports: tuple[tuple[str, str], ...]  # (problem, wanted) of each user report.
 
 

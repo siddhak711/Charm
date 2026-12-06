@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..service import (
+    MIN_TRACES,
     MISS_KINDS,
     TARGETS,
     Corpus,
@@ -36,10 +37,13 @@ from ..service import (
     cassette_text,
     certificate,
     certificate_status,
+    clear_certificate,
     clears,
     cost,
     create_director,
+    exam_hash,
     is_unverified,
+    judge_model,
     keep,
     list_runs,
     load_corpus,
@@ -52,8 +56,10 @@ from ..service import (
     read_trials,
     set_active_director,
     stand_in_model,
+    summarize,
     transcript,
     usable,
+    usage_delta,
     user_questions,
     exam_verdict,
     world_questions,
@@ -76,6 +82,7 @@ class ExamOptions:
     trials: int = 3
     concurrency: int = 6
     timeout: float = 600.0
+    min_traces: int = MIN_TRACES  # Fewer exam traces never certify. Tests lower it.
 
 
 def _now() -> str:
@@ -186,6 +193,7 @@ async def _end_to_end(models: ExamModels, traces: list[Trace], version: Director
     by_id = {t.trace_id: t for t in traces}
     rows: list[tuple[str, str, str]] = []
     findings: list[Finding] = []
+    replays: list[dict[str, Any]] = []
     unverified = errors = 0
     gate = asyncio.Semaphore(options.concurrency)
     with tempfile.TemporaryDirectory() as folder:
@@ -194,6 +202,8 @@ async def _end_to_end(models: ExamModels, traces: list[Trace], version: Director
             suite.write_text("\n".join(json.dumps(_suite_line(t)) for t in group) + "\n")
             run_id = await runner(harness, model, suite, options.trials, [t.trace_id for t in group], f"director-exam-{stamp}-{number}", version.version)
             trials = read_trials(run_id)
+            report = summarize(trials, [t.trace_id for t in group], options.trials)
+            replays.append({"run_id": run_id, "cost_usd": report["cost_usd"], "unpriced_models": report["unpriced_models"]})
 
             async def judge(trial: Any) -> None:
                 nonlocal unverified, errors
@@ -211,7 +221,7 @@ async def _end_to_end(models: ExamModels, traces: list[Trace], version: Director
                         findings.append({"trace_id": trace.trace_id, "part": "end_to_end", "kind": kind, "lesson": lesson, "real": trace.label, "got": said})
 
             await asyncio.gather(*(judge(t) for t in trials))
-    return {"rows": rows, "findings": findings, "unverified": unverified, "errors": errors}
+    return {"rows": rows, "findings": findings, "unverified": unverified, "errors": errors, "replays": replays}
 
 
 def _jsonable(score: Any) -> Any:
@@ -234,6 +244,8 @@ async def exam(
     if not traces:
         raise EvalError("no exam traces: the exam needs version 2 traces with at least two user turns, and labels (see agent/evals/TRACES.md)")
     stamp = _now()
+    spent_before = models.spend()
+    replays: list[dict[str, Any]] = []
     world_rows, user_rows, findings = await _parts(models, version, corpus.learn, traces, options.concurrency, True)
     parts = {"world": part_score(world_rows, TARGETS["world"]), "user": part_score(user_rows, TARGETS["user"])}
     reference: dict[str, Any] = {}
@@ -249,10 +261,11 @@ async def exam(
         parts["end_to_end"] = agreement_score(rows, TARGETS["end_to_end"])
         extra = {"end_to_end_wrong_labeled": _jsonable(agreement_score(rows, None, only="wrong")), "unverified_trials": done["unverified"], "errored_trials": done["errors"]}
         findings += done["findings"]
+        replays = done["replays"]
         if controls:
             reference["end_to_end"] = always_wrong(rows)
-    result = exam_verdict(parts, reference, len(traces)) if controls else {"passed": False, "unmet": [p for p, s in parts.items() if not s["met"]], "cannot_tell": [], "warnings": ["no controls were run; not certifiable"]}
-    stand_in_usage, judge_usage = models.spend()
+    result = exam_verdict(parts, reference, len(traces), options.min_traces) if controls else {"passed": False, "unmet": [p for p, s in parts.items() if not s["met"]], "cannot_tell": [], "missing": [p for p in TARGETS if p not in parts], "warnings": ["no controls were run; not certifiable"]}
+    spent_after = models.spend()
     report = {
         "id": f"{stamp}-{version.version}",
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -267,11 +280,12 @@ async def exam(
         **result,
         **extra,
         "findings": findings,
-        "cost": cost(stand_in_usage, judge_usage),
+        "cost": cost(usage_delta(spent_before[0], spent_after[0]), usage_delta(spent_before[1], spent_after[1]), replays),
+        "replay_runs": replays,
     }
     write_exam(report["id"], report)
     if certify and options.limit is None and controls:
-        write_certificate(certificate(version.version, report["model"], result["passed"]))
+        write_certificate(certificate(version.version, report["model"], report["judge_model"], report["id"], len(traces), exam_hash(traces), result["passed"]))
     return report
 
 
@@ -282,6 +296,7 @@ def _cap(text: str) -> bool:
 async def learn(models: ExamModels, corpus: Corpus, options: ExamOptions = ExamOptions(), dry_run: bool = False) -> dict[str, Any]:
     """Learn from the learn set; keep the new version only if the exam set says it is better."""
     active = active_director()
+    spent_before = models.spend()
     exam_ids = {t.trace_id for t in corpus.exam}
     traces = _chosen(corpus.learn, options.limit)
     if not traces:
@@ -312,37 +327,54 @@ async def learn(models: ExamModels, corpus: Corpus, options: ExamOptions = ExamO
         "kept": False,
         "reasons": [],
     }
+    replays: list[dict[str, Any]] = []
+
+    def done() -> dict[str, Any]:
+        """The report with what the whole learn run spent: model calls since it began, plus the exams' replays."""
+        after = models.spend()
+        report["cost"] = cost(usage_delta(spent_before[0], after[0]), usage_delta(spent_before[1], after[1]), replays)
+        return report
+
     if dry_run:
         report["reasons"] = ["dry run: nothing saved"]
-        return report
+        return done()
     if gaps:
         append_gaps(gaps)
     if tuple(dict(x) for x in lessons) == tuple(dict(x) for x in active.lessons) and world == active.world:
         report["reasons"] = ["nothing to change"]
-        return report
+        return done()
     name = create_director(active.user, world, lessons, note="learn")  # type: ignore[arg-type]
     report["candidate"] = name
     candidate = read_director(name)
     before = await exam(models, corpus, active, options, controls=False, certify=False)
     after = await exam(models, corpus, candidate, options, controls=False, certify=False)
+    replays += [*before["replay_runs"], *after["replay_runs"]]
     # Paired traces: reread the per-trace rates saved with each exam.
     ok, reasons = keep({k: _unjson(v) for k, v in before["parts"].items()}, {k: _unjson(v) for k, v in after["parts"].items()})
     report.update(kept=ok, reasons=reasons, exams={"active": before["id"], "candidate": after["id"]})
     if ok:
         set_active_director(name, "; ".join(reasons))
+        clear_certificate()  # It was earned on the director that was just replaced.
     else:
         append_director_log({"event": "discarded", "version": name, "reasons": reasons})
-    return report
+    return done()
 
 
 def _unjson(score: Any) -> Any:
     return {**score, "ci95": tuple(score["ci95"]) if score["ci95"] else None}
 
 
-def director_status(traces: Path | None = None, labels: Path | None = None, model: str | None = None) -> dict[str, Any]:
+def certification(traces: Path | None = None, labels: Path | None = None, model: str | None = None, judge: str | None = None, corpus: Corpus | None = None) -> tuple[bool, str]:
+    """(certified, why) for the active director, against the stand-in model, the judge model and
+    the exam set as they are now."""
+    exam_set = _chosen((corpus or load_corpus(traces, labels)).exam, None)
+    return certificate_status(read_certificate(), active_director().version, model or stand_in_model(), judge or judge_model(), (len(exam_set), exam_hash(exam_set)), read_exams())
+
+
+def director_status(traces: Path | None = None, labels: Path | None = None, model: str | None = None, judge: str | None = None) -> dict[str, Any]:
     active = active_director()
     corpus = load_corpus(traces, labels)
-    valid, why = certificate_status(read_certificate(), active.version, model or stand_in_model())
+    valid, why = certification(model=model, judge=judge, corpus=corpus)
     latest = read_exams()[-1] if read_exams() else None
     split = lambda ts: {"total": len(ts), "right": sum(t.label == "right" for t in ts), "wrong": sum(t.label == "wrong" for t in ts)}  # noqa: E731
     return {
@@ -358,4 +390,4 @@ def director_status(traces: Path | None = None, labels: Path | None = None, mode
     }
 
 
-__all__ = ["E2ERunner", "ExamOptions", "blank", "director_status", "exam", "learn", "subprocess_exam_runner"]
+__all__ = ["E2ERunner", "ExamOptions", "blank", "certification", "director_status", "exam", "learn", "subprocess_exam_runner"]

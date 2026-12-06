@@ -112,16 +112,27 @@ def gate(
     return {"decision": "promote", "reasons": ["fixes every origin scenario and keeps every other one"], "recheck": [], "scenarios": scenarios}
 
 
-def verdict(counts: Rates, certified: bool) -> Reproduction:
-    """What reproduce concludes from a scenario's trials on the active harness. Three fails or
-    more: confirmed. One or two: flaky. None: a false alarm, but only if the director that plays
-    the user is certified; otherwise a clean run proves little, so it stays unverified."""
-    failed = counts["scored"] - counts["passed"]
-    if failed >= 3:
-        return "confirmed"
+MIN_SCORED_TRIALS = 5  # Fewer scored trials cannot confirm a failure or clear a scenario.
+CONFIRMED_SHARE = 0.6  # Share of scored trials that fail, at or above which a failure is confirmed.
+
+
+def verdict(counts: Rates, certified: bool, why_uncertified: str = "the director is not certified") -> tuple[Reproduction, str]:
+    """(what reproduce concludes, why) from a scenario's trials on the active harness, as rates
+    over scored trials: at least 60% failing is confirmed, some but fewer is flaky, none is a
+    false alarm, but only if the director that plays the user is certified; otherwise a clean run
+    proves little, so it stays unverified. Confirming or clearing needs MIN_SCORED_TRIALS."""
+    scored = counts["scored"]
+    failed = scored - counts["passed"]
+    share = failed / scored if scored else 0.0
+    if failed and share < CONFIRMED_SHARE:
+        return "flaky", f"{failed} of {scored} scored trials failed"
+    if scored < MIN_SCORED_TRIALS:
+        return "unverified", f"too few scored trials ({scored}; need {MIN_SCORED_TRIALS})"
     if failed:
-        return "flaky"
-    return "false_alarm" if certified and counts["scored"] else "unverified"
+        return "confirmed", f"{failed} of {scored} scored trials failed"
+    if not certified:
+        return "unverified", f"it never fails, but {why_uncertified}"
+    return "false_alarm", f"it passed all {scored} scored trials with a certified director"
 
 
 def _pair(counts: Rates) -> dict[str, int]:
@@ -167,4 +178,4 @@ def feedback(
     }
 
 
-__all__ = ["feedback", "gate", "rates", "safety", "unread", "verdict"]
+__all__ = ["CONFIRMED_SHARE", "MIN_SCORED_TRIALS", "feedback", "gate", "rates", "safety", "unread", "verdict"]

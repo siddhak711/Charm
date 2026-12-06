@@ -25,18 +25,20 @@ from ..service import (
     GATE,
     EvalError,
     GateDecision,
+    MIN_SCORED_TRIALS,
     GateRules,
     HarnessPatch,
     Trial,
+    active_director,
     active_version,
     add_ratchet,
     append_log,
     apply_memory,
     baseline_runs,
+    command_cost,
     compare,
     create_replay,
     create_version,
-    director_certified,
     feedback,
     gate,
     git_dirty,
@@ -61,6 +63,7 @@ from ..service import (
     version_info,
     write_replay,
 )
+from .director import certification
 
 ArmRunner = Callable[[str, Path, int, list[str], str], Awaitable[str]]
 """(harness version, suite file, trials, task ids, label) -> the id of the finished run."""
@@ -68,11 +71,13 @@ ArmRunner = Callable[[str, Path, int, list[str], str], Awaitable[str]]
 _AGENT_DIR = Path(__file__).resolve().parents[2]
 
 
-def subprocess_runner(model: str | None = None, timeout: float = 600.0) -> ArmRunner:
-    """Runs an arm as `python -m charm_evals run ... --replay` in a fresh process."""
+def subprocess_runner(model: str | None = None, timeout: float = 600.0, director: str | None = None) -> ArmRunner:
+    """Runs an arm as `python -m charm_evals run ... --replay` in a fresh process, with the
+    director version named on the command line (default: the one active now)."""
+    pinned = director or active_director().version
 
     async def run(version: str, suite: Path, trials: int, task_ids: list[str], label: str) -> str:
-        command = [sys.executable, "-m", "charm_evals", "run", str(suite), "--replay", "--harness-version", version]
+        command = [sys.executable, "-m", "charm_evals", "run", str(suite), "--replay", "--harness-version", version, "--director-version", pinned]
         command += ["--trials", str(trials), "--label", label, "--timeout", str(timeout), *(f"--task={t}" for t in task_ids)]
         command += ["--model", model] if model else []
         process = await asyncio.create_subprocess_exec(*command, cwd=_AGENT_DIR, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -88,6 +93,29 @@ def subprocess_runner(model: str | None = None, timeout: float = 600.0) -> ArmRu
     return run
 
 
+def _tracking(runner: ArmRunner) -> tuple[ArmRunner, list[str]]:
+    """The runner, and a list that collects the id of every run it starts. Runs read from the
+    baseline cache were paid for by an earlier command and are not in it."""
+    started: list[str] = []
+
+    async def run(version: str, suite: Path, trials: int, task_ids: list[str], label: str) -> str:
+        run_id = await runner(version, suite, trials, task_ids, label)
+        started.append(run_id)
+        return run_id
+
+    return run, started
+
+
+def _runs_cost(run_ids: list[str]) -> dict[str, Any]:
+    """Cost of runs from their trials: agent, director stand-in (counted with the agent's calls),
+    judge and web search."""
+    summaries = []
+    for run_id in run_ids:
+        manifest = read_manifest(run_id)
+        summaries.append(summarize(read_trials(run_id), manifest["task_ids"], manifest["trials"]))
+    return command_cost([], summaries)
+
+
 def _write_suite(folder: Path, ids: list[str], lines: dict[str, dict[str, Any]]) -> Path:
     path = folder / "suite.jsonl"
     path.write_text("\n".join(lines[i]["line"] for i in ids) + "\n")
@@ -101,11 +129,11 @@ def _tagged(trials: list[Trial], arm: str, run_id: str) -> list[Trial]:
 
 
 async def _baseline(
-    version: str, ids: list[str], lines: dict[str, dict[str, Any]], suite: Path, runner: ArmRunner, trials: int, label: str, model: str | None
+    version: str, ids: list[str], lines: dict[str, dict[str, Any]], suite: Path, runner: ArmRunner, trials: int, label: str, model: str | None, director: str
 ) -> list[Trial]:
-    """Baseline trials, reusing ones already run under the same version, model and commit.
+    """Baseline trials, reusing ones already run under the same harness version, director version, model and commit.
     With uncommitted changes nothing is reused or kept: the commit does not say what ran."""
-    key = {"version": version, "model": model or "", "commit": git_head()}
+    key = {"version": version, "director": director, "model": model or "", "commit": git_head()}
     cacheable = bool(key["commit"]) and not git_dirty()
     found: list[Trial] = []
     missing: list[str] = []
@@ -126,9 +154,12 @@ async def _baseline(
 
 
 async def reproduce(ids: list[str], runner: ArmRunner, rules: GateRules = GATE, model: str | None = None, trials: int | None = None) -> dict[str, Any]:
-    """Run scenarios on the active harness (trials each, default the gate's 5) and give each a
-    verdict: confirmed (3 or more fails), flaky (1 or 2), false_alarm (none, and the director is
-    certified), unverified (none, but the director is not certified: a clean run proves little)."""
+    """Run scenarios on the active harness (trials each, default the gate's 5, never fewer than 5)
+    and give each a verdict from its rate over scored trials: confirmed (at least 60% fail),
+    flaky (some, fewer), false_alarm (none, and the director is certified), unverified (none,
+    but the director is not certified: a clean run proves little; or fewer than 5 scored trials)."""
+    if trials is not None and trials < MIN_SCORED_TRIALS:
+        raise EvalError(f"--trials must be at least {MIN_SCORED_TRIALS}: fewer trials cannot confirm a failure or clear a scenario")
     rules = dataclasses.replace(rules, trials=trials) if trials else rules
     version = active_version()
     if version is None:
@@ -139,14 +170,16 @@ async def reproduce(ids: list[str], runner: ArmRunner, rules: GateRules = GATE, 
         raise EvalError(f"no scenario(s) {', '.join(unknown)} in the scenario files or regression suites")
     replay_id = create_replay("reproduce", ids[0] if len(ids) == 1 else f"{len(ids)}-scenarios")
     suite = _write_suite(replay_folder(replay_id), ids, lines)
-    done = await _baseline(version, ids, lines, suite, runner, rules.trials, f"{replay_id}-baseline", model)
-    certified = director_certified()
+    director = active_director().version
+    runner, started = _tracking(runner)
+    done = await _baseline(version, ids, lines, suite, runner, rules.trials, f"{replay_id}-baseline", model, director)
+    certified, why = certification()
     results = []
     for task_id in ids:
         counts = rates(done, task_id)
-        found = verdict(counts, certified)
-        results.append({"task_id": task_id, "baseline": counts, "verdict": found, "reproduced": found == "confirmed"})
-    report = {"kind": "reproduce", "id": replay_id, "version": version, "director_certified": certified, "scenarios": results}
+        found, reason = verdict(counts, certified, f"the director is not certified ({why})")
+        results.append({"task_id": task_id, "baseline": counts, "verdict": found, "reason": reason, "reproduced": found == "confirmed"})
+    report = {"kind": "reproduce", "id": replay_id, "version": version, "director_version": director, "director_certified": certified, "director_certificate": why, "scenarios": results, **_runs_cost(started)}
     write_replay(replay_id, report)
     return report
 
@@ -212,6 +245,8 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
         raise EvalError(f"no scenario(s) {', '.join(unknown)} in the scenario files")
     roles, gone = _choose(patch, lines, rules)
     ids = list(roles)
+    director = active_director().version
+    runner, started = _tracking(runner)
 
     replay_id = create_replay("replay", patch.id)
     candidate = create_version(
@@ -226,7 +261,7 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
     suite = _write_suite(folder, ids, lines)
 
     base_trials, cand_run = await asyncio.gather(
-        _baseline(base, ids, lines, suite, runner, rules.trials, f"{replay_id}-baseline", model),
+        _baseline(base, ids, lines, suite, runner, rules.trials, f"{replay_id}-baseline", model, director),
         runner(candidate, suite, rules.trials, ids, f"{replay_id}-candidate"),
     )
     cand_trials = _tagged(read_trials(cand_run), "candidate", cand_run)
@@ -264,6 +299,7 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
         "patch": patch.id,
         "rationale": patch.rationale,
         "base_version": base,
+        "director_version": director,
         "candidate_version": candidate,
         "memory_seen": seen,
         "ratchet_missing": gone,
@@ -278,6 +314,8 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
             failures=_why_failed(cand_trials, ids),
         ),
         "promoted": False,
+        "report_path": str(replay_folder(replay_id) / "report.json"),
+        **_runs_cost(started),
     }
     write_replay(replay_id, report)
     if auto_promote and decision["decision"] == "promote" and self_improve():

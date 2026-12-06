@@ -306,6 +306,7 @@ def agent_backend(
     )
 
 
-__all__ = [*_repo, "agent_backend", "ask_model", "exam_models", "git_dirty", "git_head", "model_judge"]
+__all__ = [*_repo, "agent_backend", "ask_model", "exam_models", "git_dirty", "git_head", "meter", "model_judge"]
 
+meter = _meter  # Token counter for model calls made outside a backend (rebuild's).
 model_judge = _judge  # The judge model, for code outside a backend (rebuild's sanity check).

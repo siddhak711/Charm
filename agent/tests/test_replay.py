@@ -263,8 +263,8 @@ class Replay(Isolated):
             asyncio.run(replay(self.patch(REVISED, base="v0", patch_id="p2"), fake_runner({}), GateRules(trials=2)))
 
     def test_unread_paths_are_refused(self):
-        patch = self.patch(REVISED, extra=(("approvals.json", "{}"), ("skills/ordering/SKILL.md", "x")))
-        self.assertEqual(unread(patch), ["approvals.json"])
+        patch = self.patch(REVISED, extra=(("config.yaml", "{}"), ("skills/ordering/SKILL.md", "x"), ("memory/rules.md", "x"), ("approvals.json", "{}")))
+        self.assertEqual(unread(patch), ["config.yaml"])
         with self.assertRaisesRegex(EvalError, "does not read"):
             asyncio.run(replay(patch, fake_runner({}), GateRules(trials=2)))
 
@@ -310,8 +310,7 @@ class Memory(Isolated):
         return self.patch(REVISED, extra=(("memory/rules.md", REVISED),), patch_id="m1")
 
     def test_promote_writes_memory_and_rollback_undoes_it(self):
-        with mock.patch.object(replay_impl, "unread", return_value=[]):
-            report = asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2)))
+        report = asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2)))
         self.assertTrue(report["promoted"], report["reasons"])
         self.assertEqual(read_memory(), {"people.md": "George approves suppliers.\n", "rules.md": REVISED})
         rollback()
@@ -319,8 +318,7 @@ class Memory(Isolated):
         self.assertEqual(active_version(), "v0")
 
     def test_promote_refuses_when_memory_moved_since_the_replay(self):
-        with mock.patch.object(replay_impl, "unread", return_value=[]):
-            report = asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2), auto_promote=False))
+        report = asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2), auto_promote=False))
         (settings.memory_dir / "rules.md").write_text("the agent wrote this meanwhile")
         with self.assertRaisesRegex(EvalError, "memory changed"):
             promote(report["id"])
@@ -328,8 +326,7 @@ class Memory(Isolated):
         self.assertEqual((settings.memory_dir / "rules.md").read_text(), "the agent wrote this meanwhile")
 
     def test_rollback_leaves_memory_changed_after_promote(self):
-        with mock.patch.object(replay_impl, "unread", return_value=[]):
-            asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2)))
+        asyncio.run(replay(self.memory_patch(None), fake_runner({}), GateRules(trials=2)))
         (settings.memory_dir / "rules.md").write_text("edited later")
         notes = rollback()
         self.assertTrue(any("changed after" in n for n in notes))

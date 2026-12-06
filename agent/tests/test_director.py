@@ -50,6 +50,7 @@ from charm_evals.runtime import (
     run_suite,
     set_active_director,
     settings,
+    write_certificate,
     side_of,
     similar,
     split_prompt,
@@ -57,6 +58,7 @@ from charm_evals.runtime import (
     world_questions,
 )
 from charm_evals.repo import join_prompt
+from charm_evals.service import MIN_TRACES, TARGETS, certificate, exam_hash, exam_verdict, usage_delta
 
 MODEL = "fake:standin"
 
@@ -139,6 +141,36 @@ def fake_models(seen=None, good_world=lambda v: "careful" in v.world, good_user=
         return world_text + " Be careful to match the recording."
 
     return ExamModels(world, user, judge_world, judge_user, judge_replay, classify, propose, lambda: ({}, {}), MODEL, "fake:judge")
+
+
+def make_runner(made: dict, usage=None):
+    """The end-to-end replays, run in process with a fake agent that echoes each message."""
+
+    async def runner(harness, model, suite, trials, task_ids, label, director):
+        made.setdefault("calls", []).append((harness, model, trials, sorted(task_ids), director))
+        lines = [json.loads(line) for line in suite.read_text().splitlines()]
+
+        async def target(thread_id, message):
+            yield {"type": "text", "text": f"I read: {message}"}
+
+        async def nothing(*_):
+            return {}
+
+        async def judge(rubric, transcript):
+            return "pass", ""
+
+        async def stage(thread_id, replay):
+            made["replay"] = replay
+
+        @contextlib.contextmanager
+        def meter():
+            yield lambda: usage or {}
+
+        backend = Backend(target=target, resume=nothing, seed=nothing, outcome=nothing, judge=judge, meter=meter, info={"model": model}, stage=stage, answers=lambda: (1, 0))
+        made["lines"] = lines
+        return await run_suite(RunOptions(suite=str(suite), trials=trials, label=label, retries=0, task_ids=tuple(task_ids)), backend)
+
+    return runner
 
 
 class Store(Isolated):
@@ -295,17 +327,51 @@ class Exam(Isolated):
     def run_exam(self, models, version=None, **kwargs):
         return asyncio.run(exam(models, self.corpus(), version or active_director(), kwargs.pop("options", ExamOptions()), **kwargs))
 
+    def certified_exam(self, models=None, **more):
+        """A full exam with every part graded. Six traces stand in for thirty (min_traces=1, tests only)."""
+        options = ExamOptions(end_to_end=True, trials=2, min_traces=1, **more)
+        return self.run_exam(models or fake_models(good_world=lambda v: True, good_user=lambda v: True), options=options, runner=make_runner({}))
+
     def test_a_good_director_is_certified_a_blank_one_is_not(self):
-        report = self.run_exam(fake_models(good_world=lambda v: True, good_user=lambda v: True))
-        self.assertEqual((report["parts"]["world"]["score"], report["parts"]["user"]["score"]), (1.0, 1.0))
-        self.assertTrue(report["passed"])
+        report = self.certified_exam()
+        self.assertEqual((report["parts"]["world"]["score"], report["parts"]["user"]["score"], report["parts"]["end_to_end"]["score"]), (1.0, 1.0, 1.0))
+        self.assertTrue(report["passed"], report["warnings"])
         cert = read_certificate()
-        self.assertEqual((cert["director_version"], cert["model"], cert["passed"]), ("v0", MODEL, True))
+        self.assertEqual((cert["director_version"], cert["model"], cert["judge_model"], cert["passed"]), ("v0", MODEL, "fake:judge", True))
+        self.assertEqual((cert["exam_id"], cert["exam_traces"]), (report["id"], 6))
+        self.assertEqual(cert["exam_hash"], exam_hash(self.corpus().exam))
         self.assertEqual(len(read_exams()), 1)
-        weak = self.run_exam(fake_models())
+        weak = self.certified_exam(fake_models())
         self.assertFalse(weak["passed"])
         self.assertEqual(set(weak["unmet"]), {"world", "user"})
         self.assertFalse(read_certificate()["passed"])
+
+    def test_an_exam_without_end_to_end_never_certifies_and_says_why(self):
+        report = self.run_exam(fake_models(good_world=lambda v: True, good_user=lambda v: True), options=ExamOptions(min_traces=1))
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["missing"], ["end_to_end"])
+        self.assertTrue(any("end_to_end not run" in w and "--end-to-end" in w for w in report["warnings"]))
+        self.assertFalse(read_certificate()["passed"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["director", "exam", "--traces", str(self.traces), "--labels", str(self.labels)], models=fake_models(good_world=lambda v: True, good_user=lambda v: True), e2e=None)
+        self.assertIn("end_to_end not run", out.getvalue())
+
+    def test_fewer_than_thirty_exam_traces_never_certify(self):
+        self.assertEqual(MIN_TRACES, 30)
+        report = self.run_exam(fake_models(good_world=lambda v: True, good_user=lambda v: True), options=ExamOptions(end_to_end=True, trials=2), runner=make_runner({}))
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("scores are noise" in w for w in report["warnings"]))
+        self.assertFalse(read_certificate()["passed"])
+
+    def test_the_verdict_needs_enough_traces_even_when_every_part_is_met_and_clear(self):
+        yes = part_score([(f"t{n}", "yes") for n in range(8)], 0.5)
+        no = part_score([(f"t{n}", "no") for n in range(8)])
+        parts = {p: yes for p in TARGETS}
+        controls = {p: no for p in TARGETS}
+        self.assertFalse(exam_verdict(parts, controls, MIN_TRACES - 1)["passed"])
+        self.assertTrue(exam_verdict(parts, controls, MIN_TRACES)["passed"])
+        self.assertFalse(exam_verdict({k: v for k, v in parts.items() if k != "end_to_end"}, controls, 99)["passed"])
 
     def test_an_exam_that_cannot_beat_the_blank_director_certifies_nothing(self):
         report = self.run_exam(fake_models(judged="always"))  # A judge that says yes to everything.
@@ -340,17 +406,57 @@ class Exam(Isolated):
         self.assertTrue(all(any(i in c for i in exam_ids) for c in seen["conversations"]))
 
     def test_certificate_is_void_for_another_director_or_model(self):
-        self.run_exam(fake_models(good_world=lambda v: True, good_user=lambda v: True))
-        cert = read_certificate()
-        self.assertTrue(certificate_status(cert, "v0", MODEL)[0])
-        self.assertFalse(certificate_status(cert, "v1", MODEL)[0])
-        self.assertFalse(certificate_status(cert, "v0", "other:model")[0])
-        self.assertFalse(certificate_status(None, "v0", MODEL)[0])
-        info = director_status(self.traces, self.labels, MODEL)
-        self.assertTrue(info["certificate_valid"])
+        self.certified_exam()
+        info = director_status(self.traces, self.labels, MODEL, "fake:judge")
+        self.assertTrue(info["certificate_valid"], info["certificate_why"])
+        self.assertFalse(director_status(self.traces, self.labels, "other:model", "fake:judge")["certificate_valid"])
+        self.assertIn("judge model", director_status(self.traces, self.labels, MODEL, "other:judge")["certificate_why"])
         create_director("u", "w", ())
         set_active_director("v1")
-        self.assertFalse(director_status(self.traces, self.labels, MODEL)["certificate_valid"])
+        self.assertFalse(director_status(self.traces, self.labels, MODEL, "fake:judge")["certificate_valid"])
+
+    def test_certificate_status_names_each_mismatch(self):
+        good = {"id": "e1", "passed": True, "parts": {p: {"met": True} for p in TARGETS}}
+        cert = certificate("v0", "m", "j", "e1", 6, "h", True)
+        check = lambda cert=cert, version="v0", model="m", judge="j", exam_set=(6, "h"), exams=(good,): certificate_status(cert, version, model, judge, exam_set, list(exams))  # noqa: E731
+        self.assertTrue(check()[0])
+        self.assertIn("is for v0", check(version="v1")[1])
+        self.assertIn("stand-in model", check(model="x")[1])
+        self.assertIn("judge model", check(judge="x")[1])
+        self.assertIn("6 exam traces; the exam set now has 7", check(exam_set=(7, "h"))[1])
+        self.assertIn("traces or labels changed", check(exam_set=(6, "other"))[1])
+        self.assertIn("not on file", check(exams=())[1])
+        self.assertIn("end_to_end", check(exams=({**good, "parts": {"world": {"met": True}, "user": {"met": True}}},))[1])
+        self.assertFalse(check(cert={**cert, "passed": False})[0])
+        self.assertFalse(certificate_status(None, "v0", "m", "j", (6, "h"), [])[0])
+
+    def test_changing_a_label_in_the_exam_set_voids_the_certificate(self):
+        self.certified_exam()
+        trace_id = sorted(t.trace_id for t in self.corpus().exam)[0]
+        self.labels.write_text(json.dumps({"trace_id": trace_id, "outcome": "wrong"}) + "\n")
+        info = director_status(self.traces, self.labels, MODEL, "fake:judge")
+        self.assertFalse(info["certificate_valid"])
+        self.assertIn("traces or labels changed", info["certificate_why"])
+
+    def test_exam_cost_is_what_was_spent_during_it_plus_the_replay_runs(self):
+        spent = {"tokens": 5_000_000, "calls": 0}  # Models used long before the exam count for nothing.
+
+        async def world(version, cassette, given, name, args):
+            spent["tokens"] += 10_000
+            spent["calls"] += 1
+            return "out-" + args["q"]
+
+        models = dataclasses.replace(fake_models(good_world=lambda v: True, good_user=lambda v: True), world=world, spend=lambda: ({"claude-sonnet-5-5": {"input_tokens": spent["tokens"], "output_tokens": 0}}, {}))
+        priced = {"claude-sonnet-5-5": {"input_tokens": 1_000_000, "output_tokens": 0}}
+        report = self.run_exam(models, options=ExamOptions(end_to_end=True, trials=2, min_traces=1), runner=make_runner({}, priced))
+        self.assertAlmostEqual(report["cost"]["stand_in_usd"], spent["calls"] * 10_000 * 2.0 / 1e6)
+        self.assertAlmostEqual(report["cost"]["replay_usd"], 12 * 4.0)  # Six traces, two trials each; the fake meter bills $2 to the agent and $2 to the judge.
+        self.assertAlmostEqual(report["cost"]["total_usd"], report["cost"]["stand_in_usd"] + 48.0)
+
+    def test_usage_delta_subtracts_nested_counts(self):
+        before = {"m": {"input_tokens": 10, "input_token_details": {"cache_read": 4}}}
+        after = {"m": {"input_tokens": 25, "input_token_details": {"cache_read": 9}}, "n": {"input_tokens": 3}}
+        self.assertEqual(usage_delta(before, after), {"m": {"input_tokens": 15, "input_token_details": {"cache_read": 5}}, "n": {"input_tokens": 3}})
 
     def test_limit_exams_are_not_certified(self):
         self.run_exam(fake_models(good_world=lambda v: True, good_user=lambda v: True), options=ExamOptions(limit=2))
@@ -362,31 +468,7 @@ class Exam(Isolated):
         for trace_id in wrong:
             write_trace(self.traces, trace_id, bad=True, report="it was wrong")
         made: dict = {"calls": []}
-
-        async def runner(harness, model, suite, trials, task_ids, label, director):
-            made["calls"].append((harness, model, trials, sorted(task_ids), director))
-            lines = [json.loads(line) for line in suite.read_text().splitlines()]
-
-            async def target(thread_id, message):
-                yield {"type": "text", "text": f"I read: {message}"}
-
-            async def nothing(*_):
-                return {}
-
-            async def judge(rubric, transcript):
-                return "pass", ""
-
-            async def stage(thread_id, replay):
-                made["replay"] = replay
-
-            @contextlib.contextmanager
-            def meter():
-                yield lambda: {}
-
-            backend = Backend(target=target, resume=nothing, seed=nothing, outcome=nothing, judge=judge, meter=meter, info={"model": model}, stage=stage, answers=lambda: (1, 0))
-            made["lines"] = lines
-            return await run_suite(RunOptions(suite=str(suite), trials=trials, label=label, retries=0, task_ids=tuple(task_ids)), backend)
-
+        runner = make_runner(made)
         report = self.run_exam(fake_models(good_world=lambda v: True, good_user=lambda v: True), options=ExamOptions(end_to_end=True, trials=2), runner=runner)
         self.assertEqual(made["calls"][0][:3], ("v1", "fake:agent", 2))  # Pinned to the recorded harness and model.
         self.assertEqual(len(made["calls"][0][3]), len(report["parts"]["end_to_end"]["per_trace"]))
@@ -415,6 +497,33 @@ class Learn(Isolated):
         self.assertEqual(len(read_exams()), 2)  # Active and candidate, on the exam set.
         learn_ids = {t.trace_id for t in self.corpus().learn}
         self.assertTrue(all(lesson["trace_id"] in learn_ids for lesson in kept.lessons))  # Nothing learned from the exam set.
+
+    def test_a_kept_version_voids_the_certificate_of_the_one_it_replaced(self):
+        write_certificate(certificate("v0", MODEL, "fake:judge", "e1", 6, "h", True))
+        self.assertTrue(self.run_learn(fake_models())["kept"])
+        self.assertIsNone(read_certificate())
+
+    def test_a_discarded_version_leaves_the_certificate(self):
+        write_certificate(certificate("v0", MODEL, "fake:judge", "e1", 6, "h", True))
+        models = fake_models(good_world=lambda v: not v.lessons, good_user=lambda v: bool(v.lessons))
+        self.assertFalse(self.run_learn(models)["kept"])
+        self.assertTrue(read_certificate()["passed"])
+
+    def test_the_report_totals_everything_spent(self):
+        spent = {"tokens": 7_000_000, "calls": 0}
+        base = fake_models()
+
+        async def world(version, cassette, given, name, args):
+            spent["tokens"] += 10_000
+            spent["calls"] += 1
+            return await base.world(version, cassette, given, name, args)
+
+        models = dataclasses.replace(base, world=world, spend=lambda: ({"claude-sonnet-5-5": {"input_tokens": spent["tokens"], "output_tokens": 0}}, {}))
+        report = self.run_learn(models)
+        self.assertGreater(spent["calls"], 0)
+        self.assertAlmostEqual(report["cost"]["stand_in_usd"], spent["calls"] * 10_000 * 2.0 / 1e6)
+        self.assertIsNotNone(report["cost"]["total_usd"])
+        self.assertIn("cost", self.run_learn(fake_models(), dry_run=True))
 
     def test_a_candidate_that_drops_a_part_is_discarded_and_the_old_version_stays(self):
         # The world part is already perfect; the candidate makes it worse while the user part improves.

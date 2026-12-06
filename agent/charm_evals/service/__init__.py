@@ -5,16 +5,19 @@ from ..providers import __all__ as _providers
 from .checks import CHECKS, Undecided, answer, grade, score, tool_calls, transcript, validate
 from .director import *  # noqa: F403
 from .director import __all__ as _director
-from .gate import feedback, gate, rates, safety, unread, verdict
+from .gate import CONFIRMED_SHARE, MIN_SCORED_TRIALS, feedback, gate, rates, safety, unread, verdict
 from .rebuild import UNREPLAYABLE_V1, Unreplayable, locate, read_trace, rebuild_issue, scenario
-from .stats import compare, interval, pass_all, pass_any, summarize, wilson
+from .stats import command_cost, compare, interval, pass_all, pass_any, summarize, wilson
 
 __all__ = [
     *_providers,
     *_director,
     "CHECKS",
+    "CONFIRMED_SHARE",
+    "MIN_SCORED_TRIALS",
     "Undecided",
     "answer",
+    "command_cost",
     "compare",
     "feedback",
     "gate",

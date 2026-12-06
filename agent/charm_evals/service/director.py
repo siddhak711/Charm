@@ -9,8 +9,10 @@ says "ok") is graded the same way: if the real director cannot beat it, the exam
 directors apart and certifies nothing.
 """
 
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from collections.abc import Iterable
 from typing import Any
 
 from ..providers import PartScore, Recorded, Trace, Turn, calls_of
@@ -104,21 +106,45 @@ def clears(real: PartScore, control: PartScore) -> bool:
     return bool(real["ci95"] and control["ci95"] and real["ci95"][0] > control["ci95"][1])
 
 
-def exam_verdict(parts: dict[str, PartScore], controls: dict[str, PartScore], exam_traces: int) -> dict[str, Any]:
+def exam_verdict(parts: dict[str, PartScore], controls: dict[str, PartScore], exam_traces: int, min_traces: int = MIN_TRACES) -> dict[str, Any]:
+    """passed needs every part in TARGETS (end to end included) present, met and clear of its
+    control, on at least min_traces exam traces."""
+    missing = [p for p in TARGETS if p not in parts]
     unmet = [p for p, s in parts.items() if not s["met"]]
     unclear = [p for p in parts if p not in controls or not clears(parts[p], controls[p])]
-    warnings = [f"only {exam_traces} exam traces (fewer than {MIN_TRACES}): scores are noise"] if exam_traces < MIN_TRACES else []
+    few = exam_traces < min_traces
+    warnings = [f"only {exam_traces} exam traces (fewer than {min_traces}): scores are noise, so nothing is certified"] if few else []
+    if missing:
+        warnings.append(f"{', '.join(missing)} not run (end to end needs --end-to-end): a director is certified only when every part is graded")
     if unclear:
         warnings.append("exam cannot tell directors apart")
-    return {"passed": bool(parts) and not unmet and not unclear, "unmet": unmet, "cannot_tell": unclear, "warnings": warnings}
+    return {"passed": not missing and not few and bool(parts) and not unmet and not unclear, "unmet": unmet, "cannot_tell": unclear, "missing": missing, "warnings": warnings}
 
 
-def certificate(version: str, model: str, passed: bool) -> dict[str, Any]:
-    return {"director_version": version, "model": model, "passed": passed, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+def exam_hash(traces: Iterable[Trace]) -> str:
+    """Fingerprint of an exam set: its trace ids and their labels."""
+    return hashlib.sha256("\n".join(sorted(f"{t.trace_id}\t{t.label}" for t in traces)).encode()).hexdigest()
 
 
-def certificate_status(cert: dict[str, Any] | None, version: str, model: str) -> tuple[bool, str]:
-    """(valid, why). A different director or stand-in model than the one examined voids it."""
+def certificate(version: str, model: str, judge: str, exam_id: str, exam_traces: int, traces_hash: str, passed: bool) -> dict[str, Any]:
+    return {
+        "director_version": version,
+        "model": model,
+        "judge_model": judge,
+        "exam_id": exam_id,
+        "exam_traces": exam_traces,
+        "exam_hash": traces_hash,
+        "passed": passed,
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+def certificate_status(
+    cert: dict[str, Any] | None, version: str, model: str, judge: str, exam_set: tuple[int, str], exams: list[dict[str, Any]]
+) -> tuple[bool, str]:
+    """(valid, why). The certificate holds only for the director version, stand-in model and judge
+    model it was earned on, on the same exam set (count, then ids and labels), and only while the
+    exam it names is still on file and shows every part graded and met. exam_set: (traces, hash)."""
     if cert is None:
         return False, "no exam has certified a director"
     if not cert.get("passed"):
@@ -127,7 +153,33 @@ def certificate_status(cert: dict[str, Any] | None, version: str, model: str) ->
         return False, f"certificate is for {cert.get('director_version')}; the active director is {version}"
     if cert.get("model") != model:
         return False, f"certificate is for stand-in model {cert.get('model')}; now {model}"
-    return True, f"{version} on {model}"
+    if cert.get("judge_model") != judge:
+        return False, f"certificate is for judge model {cert.get('judge_model')}; now {judge}"
+    report = next((e for e in exams if e.get("id") == cert.get("exam_id")), None)
+    if report is None or not report.get("passed"):
+        return False, f"the exam it names ({cert.get('exam_id')}) is not on file as passed"
+    ungraded = [p for p in TARGETS if p not in report.get("parts", {}) or not report["parts"][p].get("met")]
+    if ungraded:
+        return False, f"the exam {cert.get('exam_id')} did not grade and meet every part ({', '.join(ungraded)})"
+    if cert.get("exam_traces") != exam_set[0]:
+        return False, f"certified on {cert.get('exam_traces')} exam traces; the exam set now has {exam_set[0]}"
+    if cert.get("exam_hash") != exam_set[1]:
+        return False, "the exam set's traces or labels changed since the exam"
+    return True, f"{version} on {model}, exam {cert['exam_id']}"
+
+
+def usage_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """What was spent between two snapshots of a model-usage record (model -> counts, nested counts too)."""
+    out: dict[str, Any] = {}
+    for key, value in after.items():
+        was = before.get(key, 0 if not isinstance(value, dict) else {})
+        if isinstance(value, dict):
+            out[key] = usage_delta(was if isinstance(was, dict) else {}, value)
+        elif isinstance(value, (int, float)):
+            out[key] = value - (was if isinstance(was, (int, float)) else 0)
+        else:
+            out[key] = value
+    return out
 
 
 def paired(a: PartScore, b: PartScore) -> dict[str, Any]:
@@ -172,11 +224,22 @@ def merge_lessons(old: tuple[Any, ...], new: list[dict[str, str]], cap: int = LE
     return tuple(list(merged.values())[-cap:])
 
 
-def cost(stand_in_usage: dict[str, Any], judge_usage: dict[str, Any]) -> dict[str, Any]:
+def cost(stand_in_usage: dict[str, Any], judge_usage: dict[str, Any], replays: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """What an exam spent: stand-in and judge model calls (usage during the exam only) plus the
+    end-to-end replay runs, each given as its run summary's {"cost_usd", "unpriced_models"}."""
     _, stand_in, unpriced_a = _spend([stand_in_usage])
     _, judge, unpriced_b = _spend([judge_usage])
-    unpriced = sorted({*unpriced_a, *unpriced_b})
-    return {"stand_in_usd": None if unpriced_a else stand_in, "judge_usd": None if unpriced_b else judge, "total_usd": None if unpriced else stand_in + judge, "unpriced_models": unpriced}
+    replays = replays or []
+    unpriced = sorted({*unpriced_a, *unpriced_b, *(m for r in replays for m in r.get("unpriced_models", []))})
+    replay_unknown = any(r.get("cost_usd") is None for r in replays)
+    replay = sum(r["cost_usd"] or 0.0 for r in replays)
+    return {
+        "stand_in_usd": None if unpriced_a else stand_in,
+        "judge_usd": None if unpriced_b else judge,
+        "replay_usd": None if replay_unknown else replay,
+        "total_usd": None if unpriced or replay_unknown else stand_in + judge + replay,
+        "unpriced_models": unpriced,
+    }
 
 
 __all__ = [
@@ -192,6 +255,7 @@ __all__ = [
     "certificate_status",
     "clears",
     "cost",
+    "exam_hash",
     "half",
     "is_unverified",
     "keep",
@@ -200,6 +264,7 @@ __all__ = [
     "paired",
     "part_score",
     "usable",
+    "usage_delta",
     "user_questions",
     "exam_verdict",
     "world_questions",

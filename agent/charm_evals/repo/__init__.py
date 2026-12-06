@@ -42,7 +42,7 @@ from .harness import (
     version_info,
     write_replay,
 )
-from .rebuild import director_certified, read_issue, read_issue_file, read_records, trace_file, write_scenarios
+from .rebuild import read_issue, read_issue_file, read_records, trace_file, write_scenarios
 
 
 def _texts(raw: Any, where: str, field: str) -> tuple[tuple[str, str], ...]:
@@ -307,7 +307,6 @@ __all__ = [
     "set_active",
     "version_info",
     "write_replay",
-    "director_certified",
     "parse_task",
     "read_issue",
     "read_issue_file",

@@ -7,6 +7,7 @@ task scores (Miller, "Adding Error Bars to Evals", arXiv 2411.00640, sections 2.
 """
 
 from math import comb, sqrt
+from typing import Any
 
 from ..providers import WEB_SEARCH_USD, Comparison, Summary, TaskSummary, Tokens, Trial, Usage, price_of
 
@@ -162,6 +163,21 @@ def summarize(trials: list[Trial], task_ids: list[str], trials_per_task: int) ->
         "mean_seconds": _mean([t["seconds"] for t in done]),
         "tasks": tasks,
     }
+
+
+def command_cost(usages: list[dict[str, Any]], runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Dollars a command spent at list prices: model calls it made itself (usage records, model ->
+    counts) plus the run summaries of the runs it started (each {"cost_usd", "unpriced_models"}).
+    cost_usd is None, with the reasons in cost_unpriced, when any part has no price."""
+    _, dollars, unpriced = _spend(usages)
+    reasons = [f"no price on file for {m}" for m in unpriced]
+    for run in runs:
+        if run["cost_usd"] is None:
+            reasons += [f"no price on file for {m}" for m in run.get("unpriced_models", [])] or ["a run's cost is unknown"]
+        else:
+            dollars += run["cost_usd"]
+    reasons = sorted(set(reasons))
+    return {"cost_usd": None if reasons else dollars, "cost_unpriced": reasons}
 
 
 def compare(a: Summary, b: Summary) -> Comparison:

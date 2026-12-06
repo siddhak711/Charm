@@ -12,7 +12,9 @@ from ..service import (
     EvalError,
     Judge,
     active_version,
+    command_cost,
     ask_model,
+    meter,
     model_judge,
     read_issue,
     read_issue_file,
@@ -41,14 +43,16 @@ async def rebuild(
     judge: Judge | None = None,
 ) -> dict[str, Any]:
     """Scenarios for one issue, written to <scenarios>/<issue id>.jsonl. Returns
-    {"issue", "kept": [scenario ids], "skipped": [{"trace_id", "reason"}], "file"}.
+    {"issue", "kept": [scenario ids], "skipped": [{"trace_id", "reason"}], "file", "cost_usd", "cost_unpriced"}.
     Nothing is written when no scenario is kept, so an earlier rebuild's file stays."""
     if bool(issue_id) == bool(issue_file):
         raise EvalError("give an issue id (with --issues PATH to read another issues file), or --issue-file PATH, not both")
     issue = read_issue_file(issue_file) if issue_file else read_issue(issue_id or "", issues)
-    found = await rebuild_issue(issue, _load, ask or ask_model, judge or model_judge, limit)
+    with meter() as spent:  # Every model call the rebuild makes, the judge's included.
+        found = await rebuild_issue(issue, _load, ask or ask_model, judge or model_judge, limit)
+        usage = spent()
     path = write_scenarios(found["issue"], found["lines"]) if found["lines"] else None
-    return {"issue": found["issue"], "kept": found["kept"], "skipped": found["skipped"], "file": str(path) if path else None}
+    return {"issue": found["issue"], "kept": found["kept"], "skipped": found["skipped"], "file": str(path) if path else None, **command_cost([usage], [])}
 
 
 def validate_patch(path: Path) -> list[str]:

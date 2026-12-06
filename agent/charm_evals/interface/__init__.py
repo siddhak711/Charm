@@ -215,14 +215,14 @@ _VERDICTS = {
     "confirmed": "CONFIRMED: it fails on the current harness",
     "flaky": "FLAKY: it fails some of the time",
     "false_alarm": "FALSE ALARM: it never fails, and the director is certified",
-    "unverified": "UNVERIFIED: it never fails, but the director is not certified, so that proves little",
+    "unverified": "UNVERIFIED: not enough to say",
 }
 
 
 def render_reproduce(report: dict[str, Any]) -> str:
-    lines = [f"reproduce  {report['id']} on harness {report['version']}", ""]
+    lines = [f"reproduce  {report['id']} on harness {report['version']}, director {report['director_version']} ({'certified' if report['director_certified'] else 'not certified: ' + report['director_certificate']})", ""]
     for s in report["scenarios"]:
-        lines.append(f"{s['task_id']}: {_counts(s['baseline'])} pass  {_VERDICTS[s['verdict']]}")
+        lines.append(f"{s['task_id']}: {_counts(s['baseline'])} pass  {_VERDICTS[s['verdict']]} ({s['reason']})")
     return "\n".join(lines)
 
 
@@ -284,7 +284,7 @@ def _parser() -> argparse.ArgumentParser:
     again = commands.add_parser("reproduce", help="run scenarios on the active harness and say which fail there")
     again.add_argument("scenario", nargs="+")
     again.add_argument("--model", help="agent model (default: .env.local)")
-    again.add_argument("--trials", type=int, help="trials per scenario (default 5)")
+    again.add_argument("--trials", type=int, help="trials per scenario (default 5, at least 5)")
     again.add_argument("--json", action="store_true", help="print the report as JSON")
 
     build = commands.add_parser("rebuild", help="turn an issue's evidence traces into replay scenarios")
@@ -379,9 +379,15 @@ def _score(part: dict[str, Any] | None) -> str:
     return f"{_pct(part['score'])}  ({_range(tuple(ci) if ci else None)}; {part['yes']} agree, {part['no']} differ, {part['unknown']} unknown, {part['n']} traces)"
 
 
+def _cost_line(spend: dict[str, Any]) -> str:
+    if spend["total_usd"] is None:
+        return "cost       unknown: no price on file for " + ", ".join(spend["unpriced_models"])
+    return f"cost       ${spend['total_usd']:.2f} at list prices (stand-in ${spend['stand_in_usd']:.2f}, judge ${spend['judge_usd']:.2f}, end-to-end replays ${spend['replay_usd']:.2f})"
+
+
 def render_exam(report: dict[str, Any]) -> str:
     lines = [f"exam       {report['id']}", f"director   {report['director_version']}  stand-in {report['model']}  judge {report['judge_model']}", f"traces     {report['traces']} ({report['wrong_labeled_traces']} labeled wrong)"]
-    lines += [f"WARNING: {w}" for w in report["warnings"] if "noise" in w]
+    lines += [f"WARNING: {w}" for w in report["warnings"] if w != "exam cannot tell directors apart"]
     for part, score in report["parts"].items():
         target = score["target"]
         lines.append(f"{part:10} {_score(score)}  target {_pct(target)}: {'met' if score['met'] else 'NOT met'}")
@@ -396,7 +402,7 @@ def render_exam(report: dict[str, Any]) -> str:
         lines.append(f"exam cannot tell directors apart (not cleared: {', '.join(report['cannot_tell'])})")
     lines.append(f"result     {'CERTIFIED' if report['passed'] else 'not certified'}")
     spend = report["cost"]
-    lines.append("cost       unknown: no price on file for " + ", ".join(spend["unpriced_models"]) if spend["total_usd"] is None else f"cost       ${spend['total_usd']:.2f} at list prices (stand-in ${spend['stand_in_usd']:.2f}, judge ${spend['judge_usd']:.2f})")
+    lines.append(_cost_line(spend))
     for finding in report["findings"][:20]:
         lines.append(f"miss       {finding['trace_id']} {finding['part']} {finding['kind']}: {finding['lesson']}")
     if len(report["findings"]) > 20:
@@ -414,6 +420,7 @@ def render_learn(report: dict[str, Any]) -> str:
     lines += [f"gap        {g['trace_id']}: the recording lacked: {g['request']}" for g in report["gaps"]]
     lines.append(f"candidate  {report['candidate'] or 'none'}: {'KEPT, now active' if report['kept'] else 'not kept'}")
     lines += [f"           - {r}" for r in report["reasons"]]
+    lines.append(_cost_line(report["cost"]))
     return "\n".join(lines)
 
 
@@ -466,7 +473,7 @@ def main(argv: list[str] | None = None, backend: Backend | None = None, runner: 
             return 0
         if args.command == "rebuild":
             result = asyncio.run(rebuild(args.issue, args.issues, args.issue_file, args.max))
-            print(json.dumps({k: result[k] for k in ("issue", "kept", "skipped")}, indent=2, ensure_ascii=False) if args.json else render_rebuild(result))
+            print(json.dumps({k: result[k] for k in ("issue", "kept", "skipped", "cost_usd", "cost_unpriced")}, indent=2, ensure_ascii=False) if args.json else render_rebuild(result))
             return 0 if result["kept"] else 1
         if args.command == "replay" and args.validate_only:
             errors = validate_patch(args.patch)

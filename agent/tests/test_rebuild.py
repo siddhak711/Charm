@@ -13,7 +13,30 @@ from unittest import mock
 
 from charm_evals.config import TOOL_GROUPS
 from charm_evals.interface import main
-from charm_evals.runtime import GateRules, init_harness, load_suite, rebuild, replay, reproduce, scenario_lines, settings, validate_patch, verdict
+from charm_evals.runtime import (
+    EvalError,
+    GateRules,
+    TARGETS,
+    active_director,
+    create_director,
+    exam_hash,
+    init_harness,
+    judge_model,
+    load_suite,
+    read_trace,
+    rebuild,
+    replay,
+    reproduce,
+    scenario_lines,
+    set_active_director,
+    settings,
+    stand_in_model,
+    validate_patch,
+    verdict,
+    write_certificate,
+    write_exam,
+)
+import charm_evals.runtime.improve as improve_impl
 from tests.test_replay import LINE_DOWN, NAIVE, ORIGIN, REVISED, Isolated, fake_runner
 
 try:
@@ -181,25 +204,58 @@ class Rebuild(Isolated):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), mock.patch("charm_evals.runtime.rebuild.ask_model", fake_ask()), mock.patch("charm_evals.runtime.rebuild.model_judge", fake_judge):
             code = main(["rebuild", "--issue-file", str(path), "--json"])
-        self.assertEqual((code, json.loads(out.getvalue())), (0, {"issue": "no-george", "kept": ["no-george-1"], "skipped": []}))
+        self.assertEqual((code, json.loads(out.getvalue())), (0, {"issue": "no-george", "kept": ["no-george-1"], "skipped": [], "cost_usd": 0.0, "cost_unpriced": []}))
 
 
 class Verdicts(Isolated):
     def setUp(self):
         super().setUp()
         object.__setattr__(settings, "director_dir", Path(self.tmp.name) / "director")
+        self.traces = Path(self.tmp.name) / "no-traces"
+        self.traces.mkdir()
+        self.env = mock.patch.dict(os.environ, {"CHARM_TRACES_DIR": str(self.traces)})
+        self.env.start()
         init_harness()
 
-    def certify(self, passed=True):
-        settings.director_dir.mkdir(exist_ok=True)
-        (settings.director_dir / "certificate.json").write_text(json.dumps({"director_version": "d1", "model": "m", "passed": passed, "at": "2026-12-06T00:00:00Z"}))
+    def tearDown(self):
+        self.env.stop()
+        super().tearDown()
+
+    def certify(self, passed=True, **override):
+        """A certificate that holds for the active director, models and (empty) exam set now."""
+        parts = {p: {"met": True} for p in TARGETS}
+        write_exam("e1", {"id": "e1", "passed": passed, "parts": parts})
+        write_certificate(
+            {"director_version": active_director().version, "model": stand_in_model(), "judge_model": judge_model(), "exam_id": "e1", "exam_traces": 0,
+             "exam_hash": exam_hash(()), "passed": passed, "at": "2026-12-06T00:00:00Z", **override}
+        )  # fmt: skip
 
     def test_mapping(self):
         counts = lambda passed, scored=5: {"passed": passed, "scored": scored, "errors": 0}  # noqa: E731
-        self.assertEqual([verdict(counts(p), False) for p in (5, 4, 3, 2, 0)], ["unverified", "flaky", "flaky", "confirmed", "confirmed"])
-        self.assertEqual(verdict(counts(5), True), "false_alarm")
-        self.assertEqual(verdict(counts(2), True), "confirmed")
-        self.assertEqual(verdict(counts(0, 0), True), "unverified")
+        kinds = lambda certified, *args: [verdict(counts(p, *args), certified)[0] for p in (5, 4, 3, 2, 0)]  # noqa: E731
+        self.assertEqual(kinds(False), ["unverified", "flaky", "flaky", "confirmed", "confirmed"])
+        self.assertEqual(kinds(True), ["false_alarm", "flaky", "flaky", "confirmed", "confirmed"])
+        self.assertEqual(verdict(counts(0, 0), True)[0], "unverified")
+
+    def test_rates_over_scored_trials_decide_not_a_count_of_fails(self):
+        counts = lambda passed, scored: {"passed": passed, "scored": scored, "errors": 0}  # noqa: E731
+        self.assertEqual(verdict(counts(4, 10), True)[0], "confirmed")  # 60% fail.
+        self.assertEqual(verdict(counts(5, 10), True)[0], "flaky")  # 50%: not confirmed, though 5 fails.
+        self.assertEqual(verdict(counts(14, 20), True)[0], "flaky")  # 30%.
+        self.assertEqual(verdict(counts(0, 10), True)[0], "confirmed")
+
+    def test_too_few_scored_trials_confirm_and_clear_nothing(self):
+        counts = lambda passed, scored: {"passed": passed, "scored": scored, "errors": 0}  # noqa: E731
+        self.assertEqual(verdict(counts(0, 4), True), ("unverified", "too few scored trials (4; need 5)"))
+        self.assertEqual(verdict(counts(4, 4), True)[0], "unverified")  # Cannot be a false alarm on 4.
+        self.assertEqual(verdict(counts(1, 4), True)[0], "unverified")  # 75% fail on 4: not confirmed.
+
+    def test_fewer_than_five_trials_are_refused(self):
+        with self.assertRaisesRegex(EvalError, "at least 5"):
+            asyncio.run(reproduce(["new-supplier"], fake_runner({}), trials=3))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["reproduce", "new-supplier", "--trials", "4"], runner=fake_runner({})), 2)
 
     def run_reproduce(self):
         report = asyncio.run(reproduce(["new-supplier", "line-down"], fake_runner({})))
@@ -209,6 +265,7 @@ class Verdicts(Isolated):
         found, report = self.run_reproduce()
         self.assertEqual(found, {"new-supplier": "confirmed", "line-down": "unverified"})
         self.assertFalse(report["director_certified"])
+        self.assertIn("no exam has certified", report["scenarios"][1]["reason"])
 
     def test_with_a_certificate_a_clean_scenario_is_a_false_alarm(self):
         self.certify()
@@ -218,11 +275,164 @@ class Verdicts(Isolated):
         self.certify(passed=False)
         self.assertEqual(self.run_reproduce()[0]["line-down"], "unverified")
 
+    def test_a_director_changed_after_certification_is_not_certified(self):
+        self.certify()
+        create_director("u", "w", ())
+        set_active_director("v1")
+        found, report = self.run_reproduce()
+        self.assertEqual(found["line-down"], "unverified")
+        self.assertIn("certificate is for v0; the active director is v1", report["director_certificate"])
+
+    def test_a_certificate_for_another_model_or_exam_set_is_not_certified(self):
+        for override, why in (
+            ({"model": "other:model"}, "stand-in model"),
+            ({"judge_model": "other:judge"}, "judge model"),
+            ({"exam_traces": 3}, "exam traces"),
+            ({"exam_hash": "x"}, "traces or labels changed"),
+            ({"exam_id": "gone"}, "not on file"),
+        ):
+            self.certify(**override)
+            found, report = self.run_reproduce()
+            self.assertEqual(found["line-down"], "unverified", override)
+            self.assertIn(why, report["director_certificate"])
+
+    def test_the_baseline_cache_is_kept_apart_by_director_version(self):
+        calls = {}
+        asyncio.run(reproduce(["new-supplier"], fake_runner(calls)))
+        asyncio.run(reproduce(["new-supplier"], fake_runner(calls)))
+        self.assertEqual(len(calls["arms"]), 1)  # Same director: reused.
+        create_director("u", "w", ())
+        set_active_director("v1")
+        asyncio.run(reproduce(["new-supplier"], fake_runner(calls)))
+        self.assertEqual(len(calls["arms"]), 2)  # Another director: the old trials say nothing.
+
+    def test_arms_run_with_the_active_director_named(self):
+        seen = []
+
+        async def fake_exec(*command, **_):
+            seen.append(command)
+            raise EvalError("stop here")
+
+        create_director("u", "w", ())
+        set_active_director("v1")
+        with mock.patch("asyncio.create_subprocess_exec", fake_exec), self.assertRaises(EvalError):
+            asyncio.run(improve_impl.subprocess_runner()("v0", Path("suite.jsonl"), 5, ["new-supplier"], "label"))
+        command = list(seen[0])
+        self.assertEqual(command[command.index("--director-version") + 1], "v1")
+
     def test_cli_json(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            main(["reproduce", "new-supplier", "--json", "--trials", "3"], runner=fake_runner({}))
+            main(["reproduce", "new-supplier", "--json", "--trials", "5"], runner=fake_runner({}))
         self.assertEqual(json.loads(out.getvalue())["scenarios"][0]["verdict"], "confirmed")
+
+
+class Cost(Isolated):
+    """--json output carries the dollars a command spent, for a budget kept elsewhere."""
+
+    def setUp(self):
+        super().setUp()
+        object.__setattr__(settings, "director_dir", Path(self.tmp.name) / "director")
+        init_harness()
+
+    def test_reproduce_and_replay_report_cost_with_the_reason_when_unpriced(self):
+        # The fake backend's one model has no price on file.
+        report = asyncio.run(reproduce(["new-supplier"], fake_runner({})))
+        self.assertIsNone(report["cost_usd"])
+        self.assertEqual(report["cost_unpriced"], ["no price on file for fake"])
+        replayed = asyncio.run(replay(self.patch(REVISED), fake_runner({}), GateRules(trials=2)))
+        self.assertIsNone(replayed["cost_usd"])
+        self.assertEqual(replayed["cost_unpriced"], ["no price on file for fake"])
+
+    def test_cost_adds_every_arm_and_recheck_run(self):
+        priced = {"claude-sonnet-5-5": {"input_tokens": 1_000_000, "output_tokens": 0}}  # $2.00 at list price.
+
+        def runner(calls):
+            async def run(version, suite, trials, task_ids, label):
+                calls.append(label)
+                return await fake_runner({})(version, suite, trials, task_ids, label)
+
+            return run
+
+        calls = []
+        with mock.patch.object(improve_impl, "command_cost", wraps=improve_impl.command_cost) as spy:
+            asyncio.run(replay(self.patch(NAIVE), runner(calls), GateRules(trials=2, recheck_trials=1)))
+        summaries = spy.call_args.args[1]
+        self.assertEqual(len(summaries), len(calls))  # One run summary per run started: baseline, candidate, rechecks.
+        self.assertTrue(len(calls) >= 2)
+        self.assertEqual(improve_impl.command_cost([priced], [])["cost_usd"], 2.0)
+        total = improve_impl.command_cost([priced], [{"cost_usd": 0.5, "unpriced_models": []}])
+        self.assertEqual((total["cost_usd"], total["cost_unpriced"]), (2.5, []))
+
+    def test_replay_names_its_report_file(self):
+        report = asyncio.run(replay(self.patch(REVISED), fake_runner({}), GateRules(trials=2), auto_promote=False))
+        self.assertEqual(report["report_path"], str(settings.replays_dir / report["id"] / "report.json"))
+        self.assertEqual(json.loads(Path(report["report_path"]).read_text())["id"], report["id"])
+
+    def test_rebuild_cli_json_has_cost(self):
+        # Covered by Rebuild.test_cli_json_and_issue_file; here the metered usage is priced.
+        usage = {"claude-sonnet-5-5": {"input_tokens": 500_000, "output_tokens": 0}}
+
+        @contextlib.contextmanager
+        def meter():
+            yield lambda: usage
+
+        with mock.patch("charm_evals.runtime.rebuild.meter", meter):
+            traces = Path(self.tmp.name) / "traces"
+            traces.mkdir()
+            (traces / "t1.jsonl").write_text("\n".join(json.dumps(r) for r in V2) + "\n")
+            path = Path(self.tmp.name) / "issue.json"
+            path.write_text(json.dumps(ISSUE))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"CHARM_TRACES_DIR": str(traces)}), mock.patch("charm_evals.runtime.rebuild.ask_model", fake_ask()), mock.patch("charm_evals.runtime.rebuild.model_judge", fake_judge):
+                main(["rebuild", "--issue-file", str(path), "--json"])
+        self.assertEqual(json.loads(out.getvalue())["cost_usd"], 1.0)
+
+
+class Cassette(unittest.TestCase):
+    def trace(self, *records):
+        return read_trace([session(), *records])
+
+    def test_calls_after_the_stop_turn_stay_out_of_the_scenario(self):
+        view = read_trace(V2[:4] + [row("text", "2026-12-06T15:00:09Z", text="x")] + V2[5:6] + [
+            row("tool", "2026-12-06T15:30:01Z", id="c2", name="LATER", input="{}", args={}),
+            row("tool_result", "2026-12-06T15:30:02Z", id="c2", output="late"),
+        ])  # fmt: skip
+        self.assertEqual(view.call_turns, (0, 1))
+
+    def test_a_reused_call_id_in_another_turn_does_not_overwrite_the_first(self):
+        view = self.trace(
+            row("user", "2026-12-06T15:00:00Z", text="one"),
+            row("tool", "2026-12-06T15:00:01Z", id="c1", name="A", input='{"q": 1}', args={"q": 1}),
+            row("tool_result", "2026-12-06T15:00:02Z", id="c1", output="first"),
+            row("user", "2026-12-06T15:30:00Z", text="two"),
+            row("tool", "2026-12-06T15:30:01Z", id="c1", name="A", input='{"q": 2}', args={"q": 2}),
+            row("tool_result", "2026-12-06T15:30:02Z", id="c1", output="second"),
+        )
+        self.assertEqual([(c.input, c.output) for c in view.calls], [({"q": 1}, "first"), ({"q": 2}, "second")])
+        self.assertEqual(view.call_turns, (0, 1))
+
+    def test_input_that_is_not_json_becomes_a_query_like_the_corpus_does(self):
+        view = self.trace(
+            row("user", "2026-12-06T15:00:00Z", text="one"),
+            row("tool", "2026-12-06T15:00:01Z", id="c1", name="WEB", input="best bearings"),
+            row("tool_result", "2026-12-06T15:00:02Z", id="c1", output="found"),
+        )
+        self.assertEqual(view.calls[0].input, {"query": "best bearings"})
+
+    def test_the_cassette_of_a_rebuilt_scenario_stops_at_the_problem_turn(self):
+        records = V2[:4] + [row("text", "2026-12-06T15:00:09Z", text=BAD_QUOTE)] + V2[5:6] + [
+            row("tool", "2026-12-06T15:30:01Z", id="c2", name="LATER", input="{}", args={}),
+            row("tool_result", "2026-12-06T15:30:02Z", id="c2", output="late"),
+        ]  # fmt: skip
+        line = json.loads(asyncio.run(_scenario_for(records)))
+        self.assertEqual([c["name"] for c in line["replay"]["cassette"]], ["GMAIL_FETCH_EMAILS"])
+
+
+async def _scenario_for(records):
+    from charm_evals.runtime import scenario
+
+    return await scenario(ISSUE, "live:t1", BAD_QUOTE, 1, read_trace(records), fake_ask(), fake_judge)
 
 
 class ValidateOnly(Isolated):
@@ -239,7 +449,6 @@ class ValidateOnly(Isolated):
         self.assertEqual(validate_patch(self.write()), [])
 
     def test_each_problem_is_named(self):
-        self.assertIn("does not read approvals.json", validate_patch(self.write(writes={"approvals.json": "{}"}))[0])
         self.assertIn("'v9' is not a harness version", validate_patch(self.write(base_version="v9"))[0])
         self.assertIn("no scenario(s) nope", validate_patch(self.write(origin=["nope"]))[0])
         self.assertIn("is not a harness file", validate_patch(self.write(writes={"tools/nope.md": "x"}))[0])

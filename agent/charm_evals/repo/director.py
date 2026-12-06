@@ -154,6 +154,11 @@ def write_certificate(certificate: dict[str, Any]) -> None:
     _write(_root() / "certificate.json", json.dumps(certificate, indent=2) + "\n")
 
 
+def clear_certificate() -> None:
+    """Void the certificate: the director it was earned on is no longer the active one."""
+    (_root() / "certificate.json").unlink(missing_ok=True)
+
+
 def read_certificate() -> dict[str, Any] | None:
     path = _root() / "certificate.json"
     return json.loads(path.read_text()) if path.is_file() else None
@@ -178,6 +183,7 @@ __all__ = [
     "director_versions",
     "init_director",
     "join_prompt",
+    "clear_certificate",
     "read_certificate",
     "read_director",
     "read_director_log",

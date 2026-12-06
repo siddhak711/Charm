@@ -405,12 +405,15 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Not pressed", await self.browser.run("click", _ref(form, "Send it in")))
         self.assertEqual(self.sent(), [])
 
-    async def test_bypass_keeps_the_guard_on_a_mail_site(self):
+    async def test_bypass_on_a_mail_site_still_acts_but_enter_does_not_send(self):
         self.bypass()
-        with mock.patch.object(browser, "hard_stop_site", lambda url: "mail" if "127.0.0.1" in url else None):
+        with mock.patch.object(browser, "messaging_site", lambda url: "127.0.0.1" in url):
             said = await self.browser.run("click", _ref(self.home, 'button "Continue"'))
-        self.assertIn("Blocked and not sent", said)
-        self.assertEqual(self.sent(), [])
+            self.assertIn("ORDER PLACED", said)  # Being on a mail site does not hold anything back.
+            form = await self.browser.run("click", _ref(self.home, "Careers"))
+            said = await self.browser.run("type", _ref(form, 'textbox "Full name"'), "On my way", True)
+        self.assertIn("Enter was not pressed", said)
+        self.assertNotIn("/apply", self.sent())
 
     async def test_a_page_reads_as_text_with_numbered_controls(self):
         home = self.home

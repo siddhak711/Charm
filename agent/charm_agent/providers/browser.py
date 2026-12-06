@@ -7,8 +7,8 @@ reading, drafting or researching. A click has no name to go by, so:
 - while no approved action is under way, requests that carry a final action are refused on the wire,
   so a control that was not recognised still cannot complete one.
 
-In bypass mode (the user's switch) none of that holds back the agent, except on mail, messaging and
-coursework sites and for controls that send a message or hand in coursework (see _page.hard_stop).
+In bypass mode (the user's switch) none of that holds back the agent, except a control that sends a
+message or hands in coursework (see _page.hard_stop), and Enter in a text box on a messaging site.
 """
 
 import asyncio
@@ -25,10 +25,10 @@ from urllib.parse import urldefrag, urlsplit
 
 from langchain.tools import tool
 
-from ..repo import read_preferences, settings, vault_entries
+from ..repo import fits_site, read_preferences, settings, vault_entries
 from ._files import inside, shown
 from ._net import Gatekeeper, refuse_url
-from ._page import DESCRIBE_JS, FINAL_LABEL, SNAPSHOT_JS, final_request, hard_stop, hard_stop_site
+from ._page import DESCRIBE_JS, FINAL_LABEL, SNAPSHOT_JS, final_request, hard_stop, messaging_site
 
 BROWSER_TOOLS = [
     "browser_open",
@@ -308,11 +308,9 @@ class Browser:
     def _page_url(self) -> str:
         return self._page.url if self._page is not None and not self._page.is_closed() else ""
 
-    def _bypassed(self, url: str = "") -> bool:
-        """Bypass mode is on and neither this address nor the page's own is a mail, messaging or coursework site."""
-        if not read_preferences().bypass:
-            return False
-        return not any(hard_stop_site(u) for u in (url, self._page_url()) if u)
+    @staticmethod
+    def _bypassed() -> bool:
+        return read_preferences().bypass
 
     def _bypass_stop(self, label: str) -> str | None:
         """Why bypass mode does not cover pressing this control, or None if it does."""
@@ -345,7 +343,7 @@ class Browser:
                     self._notes.append(f"Blocked {url[:200]}: {why}.")
                 await route.abort("blockedbyclient")
                 return
-            if not self._gate_open() and not self._bypassed(url):
+            if not self._gate_open() and not self._bypassed():
                 try:
                     body = request.post_data
                 except Exception:  # Not text.
@@ -464,13 +462,17 @@ class Browser:
     def _host_note(host: str) -> str:
         if "." not in host:
             return ""
-        saved = [e for e in vault_entries() if e["domain"] == host and e["kind"] == "password"]
+        # Exact-site entries first: they are the likeliest match when one site has several.
+        saved = sorted(
+            (e for e in vault_entries() if e["kind"] == "password" and fits_site(e, f"https://{host}/")),
+            key=lambda e: e["domain"] != host,
+        )
         if saved:
             listed = "; ".join(
                 f'"{e["label"]}" ({e["id"]}' + (f', username {e["username"]}' if e["username"] else "") + ")" for e in saved
             )
             return (
-                f"\n\n[Sign-in page for {host}. Saved in the vault for this site: {listed}. If the task needs this"
+                f"\n\n[Sign-in page for {host}. Saved in the vault that may be used here: {listed}. If the task needs this"
                 " sign-in, sign in now without asking: browser_fill_secret the username, then the password, then press"
                 " the sign-in button.]"
             )
@@ -615,7 +617,12 @@ class Browser:
         else:
             await control.fill(text, timeout=6_000)
         did = f'Typed into "{info["label"][:80]}".'
-        bypass = bool(info["enterFinal"]) and self._bypass_stop(f'{info["label"]} {text}') is None
+        searching = info["type"] == "search" or "search" in info["label"].lower()
+        # On a mail or chat site, Enter in a text box sends what was typed, often with no sign of it on the page.
+        sends = press_enter and not searching and self._bypassed() and messaging_site(self._page_url())
+        if sends:
+            info["enterFinal"] = "here Enter sends the message"
+        bypass = bool(info["enterFinal"]) and not sends and self._bypass_stop(f'{info["label"]} {text}') is None
         if press_enter and info["enterFinal"] and not bypass:
             did += (
                 f" Enter was not pressed: here it would submit the form ({info['enterFinal']}), which needs the user's"

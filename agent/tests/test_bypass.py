@@ -48,26 +48,27 @@ class HardStops(unittest.TestCase):
         ):
             self.assertIsNone(_page.hard_stop(text), text)
 
-    def test_mail_messaging_and_course_sites_stop(self):
+    def test_a_course_site_stops_only_handing_in(self):
         for url in (
-            "https://mail.google.com/mail/u/0/",
-            "https://outlook.office.com/mail/",
-            "https://www.linkedin.com/messaging/thread/1",
             "https://www.gradescope.com/courses/1/assignments/2",
             "https://bcourses.berkeley.edu/courses/1",
             "https://brightspace.nyu.edu/d2l/home",
             "https://nyu.instructure.com/courses/1",
             "https://canvas.mit.edu/",
         ):
-            self.assertIsNotNone(_page.hard_stop_site(url), url)
-        for url in (
-            "https://login.microsoftonline.com/common/login",
-            "https://api-123.duosecurity.com/frame/prompt",
-            "https://shibboleth.nyu.edu/idp/profile/SAML2/POST/SSO",
-            "https://www.amazon.com/checkout",
-            "https://www.linkedin.com/jobs/",
-        ):
-            self.assertIsNone(_page.hard_stop_site(url), url)
+            self.assertIsNotNone(_page.hard_stop("Submit", url), url)
+            self.assertIsNotNone(_page.hard_stop("Upload PDF", url), url)
+            self.assertIsNone(_page.hard_stop("Delete draft", url), url)
+            self.assertIsNone(_page.hard_stop("Accept", url), url)
+
+    def test_a_mail_site_stops_only_sending(self):
+        self.assertIsNotNone(_page.hard_stop("Send", "https://mail.google.com/mail/u/0/"))
+        self.assertIsNone(_page.hard_stop("Delete", "https://mail.google.com/mail/u/0/"))
+        self.assertIsNone(_page.hard_stop("Archive", "https://outlook.office.com/mail/"))
+        self.assertTrue(_page.messaging_site("https://www.linkedin.com/messaging/thread/1"))
+        self.assertTrue(_page.messaging_site("https://app.slack.com/client/T1"))
+        for url in ("https://www.linkedin.com/jobs/", "https://login.microsoftonline.com/common/login", "https://shibboleth.nyu.edu/idp"):
+            self.assertFalse(_page.messaging_site(url), url)
 
 
 class AsksAnyway(unittest.TestCase):
@@ -79,8 +80,10 @@ class AsksAnyway(unittest.TestCase):
         self.assertIsNotNone(bypass.asks_anyway("GOOGLECALENDAR_CREATE_EVENT", json.dumps(invite)))
         confirm = {"description": "Submit HW 4 on Gradescope", "element": "3", "label": "Submit"}
         self.assertIsNotNone(bypass.asks_anyway("browser_confirm_action", json.dumps(confirm)))
-        on_mail = {"description": "Press it", "url": "https://mail.google.com/x"}
-        self.assertIsNotNone(bypass.asks_anyway("browser_confirm_action", json.dumps(on_mail)))
+        on_course = {"description": "Press it", "label": "Submit", "url": "https://www.gradescope.com/x"}
+        self.assertIsNotNone(bypass.asks_anyway("browser_confirm_action", json.dumps(on_course)))
+        on_mail = {"description": "Delete the spam thread", "label": "Delete", "url": "https://mail.google.com/x"}
+        self.assertIsNone(bypass.asks_anyway("browser_confirm_action", json.dumps(on_mail)))
 
     def test_what_answers_itself(self):
         self.assertIsNone(bypass.asks_anyway("GOOGLEDRIVE_TRASH_FILE", "{}"))
@@ -115,6 +118,38 @@ class SavedSwitch(unittest.TestCase):
         self.path.write_text("{not json")
         with self.assertLogs("uvicorn.error", level="WARNING"):
             self.assertFalse(repo.read_preferences().bypass)
+
+
+class VaultSites(unittest.TestCase):
+    """A saved password works across its whole site, and on a sign-in service for an account at that site."""
+
+    @staticmethod
+    def entry(domain: str, username: str = "") -> dict:
+        return {"id": "s", "label": "x", "kind": "password", "domain": domain, "username": username, "created_at": ""}
+
+    def test_one_entry_covers_the_whole_site(self):
+        nyu = self.entry("nyu.edu")
+        for url in ("https://nyu.edu/", "https://shibboleth.nyu.edu/idp", "https://brightspace.nyu.edu/d2l", "https://sis.portal.nyu.edu/"):
+            self.assertTrue(repo.fits_site(nyu, url), url)
+        self.assertTrue(repo.fits_site(self.entry("brightspace.nyu.edu"), "https://shibboleth.nyu.edu/"))
+        self.assertTrue(repo.fits_site(self.entry("www.bbc.co.uk"), "https://account.bbc.co.uk/"))
+
+    def test_other_sites_never_get_it(self):
+        nyu = self.entry("nyu.edu")
+        for url in ("https://nyu.edu.evil.com/", "https://notnyu.edu/", "https://evil.com/nyu.edu", "https://login.microsoftonline.com/"):
+            self.assertFalse(repo.fits_site(nyu, url), url)
+        self.assertFalse(repo.fits_site(self.entry("bbc.co.uk"), "https://evil.co.uk/"))
+        # Anyone can own a subdomain of a shared host, so each one is its own site.
+        self.assertFalse(repo.fits_site(self.entry("alice.github.io"), "https://mallory.github.io/"))
+        self.assertTrue(repo.fits_site(self.entry("alice.github.io"), "https://alice.github.io/login"))
+
+    def test_a_sign_in_service_gets_it_for_an_account_at_the_site(self):
+        nyu = self.entry("nyu.edu", "sk1234@nyu.edu")
+        self.assertTrue(repo.fits_site(nyu, "https://login.microsoftonline.com/common/oauth2"))
+        self.assertTrue(repo.fits_site(nyu, "https://accounts.google.com/signin"))
+        self.assertFalse(repo.fits_site(self.entry("nyu.edu", "sk1234"), "https://login.microsoftonline.com/"))
+        self.assertFalse(repo.fits_site(self.entry("nyu.edu", "me@gmail.com"), "https://login.microsoftonline.com/"))
+        self.assertFalse(repo.fits_site(nyu, "https://microsoftonline.com.evil.io/"))
 
 
 class AutoApprove(unittest.TestCase):

@@ -1,9 +1,9 @@
 // Layer 8: interface. The entry point that starts the app. Imports: ui.
-// The design mockup shows by default; add ?classic to the address for the wired chat.
+// Add ?preview to the address for the design preview, which shows every state from made-up content.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App, Studio } from "../ui";
+import { Charm, Studio } from "../ui";
 
-const classic = new URLSearchParams(location.search).has("classic");
+const preview = new URLSearchParams(location.search).has("preview");
 
-createRoot(document.getElementById("root")!).render(<StrictMode>{classic ? <App /> : <Studio />}</StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode>{preview ? <Studio /> : <Charm />}</StrictMode>);

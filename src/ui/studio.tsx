@@ -1,90 +1,16 @@
-// The design mockup: the single persistent conversation, drawn from hardcoded data.
-// Nothing here is wired to the agent yet. Press "?" to flip between design states.
-import "@fontsource-variable/geist";
-import "@fontsource-variable/geist-mono";
+// The design preview (?preview): every state of the chat, drawn from made-up content.
+// Nothing here reaches the agent. Press "?" to flip between states.
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent, ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import {
-  ArrowUp,
-  Calendar,
-  Check,
-  ChevronDown,
-  Eye,
-  EyeOff,
-  FileText,
-  Globe,
-  KeyRound,
-  Loader,
-  Lock,
-  Mail,
-  Monitor,
-  Moon,
-  Paperclip,
-  Plug,
-  Plus,
-  Search,
-  Square,
-  Sun,
-  X,
-} from "lucide-react";
+import { Check, Eye, EyeOff, KeyRound, Lock, Mail, Monitor, Moon, Plug, Plus, Sun, X } from "lucide-react";
 import { Markdown } from "./markdown";
-import { CONNECTIONS, STATES, STREAM_TEXT, SUGGESTIONS, VAULT, turnsFor } from "./studio-data";
-import type { Activity, ActivityIcon, DesignState, EmailApproval, SecretAsk, Turn } from "./studio-data";
-import { collapse, ease, pop, rise, soft, spring } from "./studio-motion";
-import "./studio.css";
+import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
+import { CONNECTIONS, STATES, STREAM_TEXT, VAULT, turnsFor } from "./studio-data";
+import type { DesignState, EmailApproval, SecretAsk, Turn } from "./studio-data";
+import { pop, rise, spring } from "./studio-motion";
 
 type Theme = "system" | "dark" | "light";
-const ICONS: Record<ActivityIcon, typeof Calendar> = { calendar: Calendar, search: Search, mail: Mail, globe: Globe, file: FileText };
-const stroke = 1.6;
-
-// A four-leaf clover: a lucky charm.
-const LEAF = "M12 11.1C9.3 9.5 7.3 7.8 7.8 5.8C8.2 4.1 10.4 3.5 12 5.1C13.6 3.5 15.8 4.1 16.2 5.8C16.7 7.8 14.7 9.5 12 11.1Z";
-function Mark() {
-  return (
-    <svg className="mark" viewBox="0 0 24 24" aria-hidden="true">
-      <g transform="translate(0 -1.2)">
-        {[45, 135, 225, 315].map((r) => (
-          <path key={r} fill="currentColor" transform={`rotate(${r} 12 12)`} d={LEAF} />
-        ))}
-        <path d="M12 13.4C12.1 16.4 12.9 19 14.6 21" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      </g>
-    </svg>
-  );
-}
-
-// A small popover anchored under its button. Closes on outside click or Escape.
-function Popover(props: { label: string; icon: ReactNode; meta?: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const key = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", down);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("mousedown", down);
-      document.removeEventListener("keydown", key);
-    };
-  }, [open]);
-  return (
-    <div className="pop-anchor" ref={ref}>
-      <button type="button" className="top-btn" aria-label={props.label} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {props.icon}
-        <span className="top-btn-label">{props.label}</span>
-        {props.meta && <span className="top-btn-meta">{props.meta}</span>}
-      </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div className="popover" role="dialog" aria-label={props.label} {...pop} style={{ transformOrigin: "top right" }}>
-            {props.children}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
 
 function TopBar({ scrolled }: { scrolled: boolean }) {
   const connected = CONNECTIONS.filter((c) => c.connected).length;
@@ -142,35 +68,6 @@ function TopBar({ scrolled }: { scrolled: boolean }) {
         </Popover>
       </div>
     </header>
-  );
-}
-
-function ActivityRow({ activity }: { activity: Activity }) {
-  const [open, setOpen] = useState(false);
-  const Icon = ICONS[activity.icon];
-  const expandable = Boolean(activity.detail);
-  return (
-    <motion.div className={`activity ${activity.status}`} layout="position" {...rise}>
-      <button type="button" className="activity-head" onClick={() => expandable && setOpen(!open)} aria-expanded={expandable ? open : undefined} disabled={!expandable}>
-        <span className="activity-icon">
-          {activity.status === "running" ? <Loader size={14} strokeWidth={stroke} className="spin" /> : <Icon size={14} strokeWidth={stroke} />}
-        </span>
-        <span className={activity.status === "running" ? "activity-title shimmer" : "activity-title"}>{activity.title}</span>
-        {activity.status === "done" && <Check size={13} strokeWidth={2} className="activity-check" />}
-        {expandable && (
-          <motion.span className="chev" animate={{ rotate: open ? 180 : 0 }} transition={soft}>
-            <ChevronDown size={14} strokeWidth={stroke} />
-          </motion.span>
-        )}
-      </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div className="activity-detail" {...collapse}>
-            <p>{activity.detail}</p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </motion.div>
   );
 }
 
@@ -296,7 +193,7 @@ function TurnView({ turn }: { turn: Turn }) {
       {turn.activities.length > 0 && (
         <div className="activities">
           {turn.activities.map((a) => (
-            <ActivityRow key={a.id} activity={a} />
+            <ActivityRow key={a.id} icon={a.icon} title={a.title} status={a.status} detail={a.detail && <p>{a.detail}</p>} />
           ))}
         </div>
       )}
@@ -308,55 +205,21 @@ function TurnView({ turn }: { turn: Turn }) {
   );
 }
 
-function Composer(props: { busy: boolean; onSend: (text: string) => void; onStop: () => void; hero: boolean }) {
+// The preview keeps its own draft: nothing it sends reaches the agent.
+function PreviewComposer(props: { busy: boolean; lifted?: boolean; onSend: (text: string) => void; onStop: () => void }) {
   const [draft, setDraft] = useState("");
-  const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [draft]);
-  useEffect(() => {
-    const key = (e: globalThis.KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        area.current?.focus();
-      }
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, []);
-  const submit = (e?: FormEvent) => {
-    e?.preventDefault();
-    if (props.busy || !draft.trim()) return;
-    props.onSend(draft.trim());
-    setDraft("");
-  };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      submit();
-    }
-  };
   return (
-    <motion.form layoutId="composer" transition={spring} className={props.hero ? "s-composer lifted" : "s-composer"} onSubmit={submit}>
-      <textarea ref={area} rows={1} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} placeholder="Ask Charm anything" aria-label="Message" />
-      <div className="composer-row">
-        <button type="button" className="icon-btn" aria-label="Attach a file" title="Attach a file">
-          <Paperclip size={16} strokeWidth={stroke} />
-        </button>
-        {props.busy ? (
-          <button type="button" className="send" aria-label="Stop" onClick={props.onStop}>
-            <Square size={11} fill="currentColor" strokeWidth={0} />
-          </button>
-        ) : (
-          <motion.button type="submit" className="send" aria-label="Send" disabled={!draft.trim()} whileTap={{ scale: 0.92 }}>
-            <ArrowUp size={16} strokeWidth={2} />
-          </motion.button>
-        )}
-      </div>
-    </motion.form>
+    <Composer
+      value={draft}
+      onChange={setDraft}
+      onSubmit={() => {
+        props.onSend(draft.trim());
+        setDraft("");
+      }}
+      onStop={props.onStop}
+      busy={props.busy}
+      lifted={props.lifted}
+    />
   );
 }
 
@@ -446,19 +309,9 @@ export function Studio() {
         <TopBar scrolled={scrolled && !empty} />
         <LayoutGroup>
           {empty ? (
-            <main className="hero-wrap">
-              <motion.section className="hero" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={ease}>
-                <motion.h1 {...rise}>What should we work on?</motion.h1>
-                <Composer hero busy={false} onSend={send} onStop={stop} />
-                <motion.div className="chips" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.05, delayChildren: 0.1 } } }}>
-                  {SUGGESTIONS.map((s) => (
-                    <motion.button key={s} className="chip" onClick={() => send(s)} variants={{ hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }} transition={ease}>
-                      {s}
-                    </motion.button>
-                  ))}
-                </motion.div>
-              </motion.section>
-            </main>
+            <Hero suggestions={SUGGESTIONS} onPick={send}>
+              <PreviewComposer lifted busy={false} onSend={send} onStop={stop} />
+            </Hero>
           ) : (
             <main className="thread-wrap">
               <div className="scroll" ref={scroller} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
@@ -471,7 +324,7 @@ export function Studio() {
                 </ul>
               </div>
               <div className="dock">
-                <Composer hero={false} busy={busy} onSend={send} onStop={stop} />
+                <PreviewComposer busy={busy} onSend={send} onStop={stop} />
                 <p className="fine">Charm can act for you. It asks before anything that sends, pays, or deletes.</p>
               </div>
             </main>

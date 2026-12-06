@@ -1,4 +1,5 @@
 // Hardcoded content for the design mockup. Nothing here talks to the agent.
+import type { ActivityIcon } from "./tools";
 
 export type DesignState = "empty" | "conversation" | "thinking" | "streaming" | "approval" | "secret";
 
@@ -11,7 +12,6 @@ export const STATES: { key: DesignState; label: string }[] = [
   { key: "secret", label: "Secret" },
 ];
 
-export type ActivityIcon = "calendar" | "search" | "mail" | "globe" | "file";
 
 export interface Activity {
   id: string;
@@ -46,8 +46,6 @@ export type Turn =
       approval?: EmailApproval;
       secret?: SecretAsk;
     };
-
-export const SUGGESTIONS = ["Plan my week from my calendar", "Catch me up on unread email", "Find a flight to Lisbon"];
 
 export const CONNECTIONS = [
   { key: "gmail", label: "Gmail", connected: true },

@@ -450,7 +450,7 @@ def _director(args: argparse.Namespace, models: ExamModels | None, runner: E2ERu
     options = ExamOptions(limit=args.limit, end_to_end=args.end_to_end, trials=args.trials, concurrency=args.concurrency)
     models = models or exam_models()
     if args.action == "learn":
-        print(render_learn(asyncio.run(learn(models, corpus, options, dry_run=args.dry_run))))
+        print(render_learn(asyncio.run(learn(models, corpus, options, dry_run=args.dry_run, runner=runner or subprocess_exam_runner()))))
         return 0
     version = active_director()
     if args.version:

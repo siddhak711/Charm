@@ -57,7 +57,7 @@ from charm_evals.runtime import (
     user_questions,
     world_questions,
 )
-from charm_evals.repo import join_prompt
+from charm_evals.repo import configured_traces_dir, join_prompt, without
 from charm_evals.service import MIN_TRACES, TARGETS, certificate, exam_hash, exam_verdict, usage_delta
 
 MODEL = "fake:standin"
@@ -559,6 +559,37 @@ class Learn(Isolated):
         both = Corpus(learn=corpus.learn, exam=(*corpus.exam, corpus.learn[0]))
         with self.assertRaises(EvalError):
             asyncio.run(learn(fake_models(), both, ExamOptions()))
+
+    def test_learning_with_end_to_end_runs_the_replays_through_the_runner(self):
+        out = io.StringIO()
+        made: dict = {}
+        with contextlib.redirect_stdout(out):
+            main(["director", "learn", "--end-to-end", "--traces", str(self.traces), "--labels", str(self.labels)], models=fake_models(), e2e=make_runner(made))
+        self.assertTrue(made["calls"])
+
+    def test_an_exam_that_fails_after_the_candidate_exists_is_logged_as_discarded(self):
+        with self.assertRaises(EvalError):
+            asyncio.run(learn(fake_models(), self.corpus(), ExamOptions(end_to_end=True)))
+        last = read_director_log()[-1]
+        self.assertEqual((last["event"], last["version"]), ("discarded", "v1"))
+        self.assertIn("runner", last["reasons"][0])
+        self.assertEqual(active_director().version, "v0")
+
+    def test_a_replayed_chat_is_never_its_own_example(self):
+        pool = self.corpus().learn
+        own = pool[0].trace_id
+        for given in (own, f"live:{own}"):
+            self.assertNotIn(own, {t.trace_id for t in without(pool, given)})
+            self.assertEqual(len(without(pool, given)), len(pool) - 1)
+        self.assertEqual(without(pool, ""), pool)
+
+    def test_the_configured_traces_folder_is_read_as_the_agent_reads_it(self):
+        from unittest import mock
+
+        with mock.patch.dict("os.environ", {"CHARM_TRACES_DIR": str(self.traces)}):
+            self.assertEqual(configured_traces_dir(), self.traces)
+        with mock.patch.dict("os.environ", {"CHARM_TRACES_DIR": ""}):
+            self.assertIsNone(configured_traces_dir())
 
 
 class Status(Isolated):

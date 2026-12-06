@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Corpus, Recorded, Trace
+from ..config import traces_dir as configured_traces_dir
 
 _EVALS = Path(__file__).resolve().parents[2] / "evals"
 LEARN_SHARE = 80  # Percent of traces that go to the learn set.
@@ -135,6 +136,12 @@ def _words(texts: tuple[str, ...]) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9']+", " ".join(texts).lower()) if len(w) > 2}
 
 
+def without(pool: tuple[Trace, ...], trace_id: str) -> tuple[Trace, ...]:
+    """The pool minus one chat. "live:<thread>" and the bare file name are the same chat."""
+    own = trace_id.removeprefix("live:")
+    return tuple(t for t in pool if not own or t.trace_id.removeprefix("live:") != own)
+
+
 def similar(query: tuple[str, ...], pool: tuple[Trace, ...], k: int) -> tuple[Trace, ...]:
     """The k traces whose user messages share the most words with the query (Jaccard), best first."""
     wanted = _words(query)
@@ -147,4 +154,4 @@ def similar(query: tuple[str, ...], pool: tuple[Trace, ...], k: int) -> tuple[Tr
     return tuple(t for score, _, t in scored[:k] if score > 0)
 
 
-__all__ = ["LEARN_SHARE", "args_of", "calls_of", "labels_path", "load_corpus", "parse_trace", "read_labels", "side_of", "similar", "traces_dir", "user_turns"]
+__all__ = ["LEARN_SHARE", "args_of", "calls_of", "labels_path", "load_corpus", "parse_trace", "read_labels", "side_of", "similar", "configured_traces_dir", "traces_dir", "user_turns", "without"]

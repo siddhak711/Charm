@@ -293,7 +293,7 @@ def _cap(text: str) -> bool:
     return 0 < len(text) <= _WORLD_CAP
 
 
-async def learn(models: ExamModels, corpus: Corpus, options: ExamOptions = ExamOptions(), dry_run: bool = False) -> dict[str, Any]:
+async def learn(models: ExamModels, corpus: Corpus, options: ExamOptions = ExamOptions(), dry_run: bool = False, runner: E2ERunner | None = None) -> dict[str, Any]:
     """Learn from the learn set; keep the new version only if the exam set says it is better."""
     active = active_director()
     spent_before = models.spend()
@@ -346,8 +346,13 @@ async def learn(models: ExamModels, corpus: Corpus, options: ExamOptions = ExamO
     name = create_director(active.user, world, lessons, note="learn")  # type: ignore[arg-type]
     report["candidate"] = name
     candidate = read_director(name)
-    before = await exam(models, corpus, active, options, controls=False, certify=False)
-    after = await exam(models, corpus, candidate, options, controls=False, certify=False)
+    try:
+        before = await exam(models, corpus, active, options, runner, controls=False, certify=False)
+        after = await exam(models, corpus, candidate, options, runner, controls=False, certify=False)
+    except Exception as error:
+        # The candidate exists on disk; leave a record of why it was never used.
+        append_director_log({"event": "discarded", "version": name, "reasons": [f"the exam failed: {error}"]})
+        raise
     replays += [*before["replay_runs"], *after["replay_runs"]]
     # Paired traces: reread the per-trace rates saved with each exam.
     ok, reasons = keep({k: _unjson(v) for k, v in before["parts"].items()}, {k: _unjson(v) for k, v in after["parts"].items()})

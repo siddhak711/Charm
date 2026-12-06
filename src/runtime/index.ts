@@ -37,6 +37,9 @@ export function useChat(): Chat {
   const latest = useRef(messages);
   const abort = useRef<AbortController | null>(null);
   const decided = useRef(new Map<string, Decision>());
+  // Chats left while idle, kept as they were on screen: a request still waiting for approval stays
+  // open, with its secret form, for when the user comes back. Storage alone would show it declined.
+  const parked = useRef(new Map<string, { messages: Message[]; decided: Map<string, Decision> }>());
   const awaitingApproval = messages.at(-1)?.tools.some((t) => t.status === "pending-approval") ?? false;
 
   const update = useCallback((next: Message[]) => {
@@ -96,22 +99,35 @@ export function useChat(): Chat {
 
   const show = useCallback(
     (switchTo: () => void) => {
-      abort.current?.abort();
-      abort.current = null;
-      setBusy(false);
-      decided.current.clear();
+      if (abort.current) {
+        abort.current.abort();
+        abort.current = null;
+        setBusy(false);
+      } else if (latest.current.length) {
+        parked.current.set(shown.current, { messages: latest.current, decided: decided.current });
+      }
       switchTo();
       shown.current = threadId();
+      const kept = parked.current.get(shown.current);
+      parked.current.delete(shown.current);
+      decided.current = kept?.decided ?? new Map();
       setChatId(shown.current);
       setChats(listChats());
-      update(loadMessages(shown.current));
+      update(kept?.messages ?? loadMessages(shown.current));
     },
     [update],
   );
 
   const startNew = useCallback(() => show(newChat), [show]);
-  const open = useCallback((id: string) => show(() => openChat(id)), [show]);
-  const remove = useCallback(() => show(() => deleteChat(shown.current)), [show]);
+  const open = useCallback((id: string) => id !== shown.current && show(() => openChat(id)), [show]);
+  const remove = useCallback(() => {
+    const id = shown.current;
+    abort.current?.abort();
+    abort.current = null;
+    setBusy(false);
+    latest.current = [];
+    show(() => deleteChat(id));
+  }, [show]);
 
   return { messages, busy, awaitingApproval, send, decide, secretSaved, stop, chats, chatId, newChat: startNew, open, remove };
 }

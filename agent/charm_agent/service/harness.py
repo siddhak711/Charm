@@ -21,7 +21,7 @@ from deepagents.backends import CompositeBackend, FilesystemBackend
 from ..providers import settings
 
 # The tool groups whose prompt a version may replace, by file name under tools/.
-TOOL_PROMPTS = ("time", "vault", "linkedin", "gmail", "drive", "calendar", "granola", "web", "documents", "browser")
+TOOL_PROMPTS = ("time", "connect", "vault", "linkedin", "gmail", "drive", "calendar", "granola", "web", "documents", "browser")
 # Where the version's skills appear in the agent's file system. Read-only.
 SKILLS_ROUTE = "/charm-skills/"
 

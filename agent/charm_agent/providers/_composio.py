@@ -33,6 +33,11 @@ def report_errors(tool: Any) -> Any:
         try:
             return run(**kwargs)
         except Exception as error:  # Boundary: an outside service.
+            if "no connected account" in str(error).lower():
+                return (
+                    f"Error: {error}. The user has not linked this account. Do not say the task ran: tell them "
+                    "to connect it with the Connect button on this step or in the Connections menu, then ask again."
+                )
             return f"Error: {error}"
 
     tool.func = guarded

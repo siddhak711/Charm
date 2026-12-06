@@ -34,7 +34,7 @@ from .vault import SECRET_TOOL
 _log = logging.getLogger("uvicorn.error")
 
 # The tool groups whose prompt a version may replace, by file name under tools/.
-TOOL_PROMPTS = ("time", "connect", "vault", "linkedin", "gmail", "drive", "calendar", "granola", "web", "documents", "browser")
+TOOL_PROMPTS = ("time", "connect", "vault", "linkedin", "gmail", "drive", "calendar", "granola", "messages", "web", "documents", "browser")
 # Where the version's skills appear in the agent's file system. Read-only.
 SKILLS_ROUTE = "/charm-skills/"
 # Where the agent's memory folder appears in its file system. Writable.

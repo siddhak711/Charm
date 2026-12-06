@@ -16,6 +16,7 @@ import {
   Loader,
   Lock,
   Mail,
+  MessageCircle,
   Paperclip,
   Search,
   Square,
@@ -42,6 +43,7 @@ const ICONS: Record<ActivityIcon, typeof Calendar> = {
   tool: Wrench,
   video: Video,
   user: User,
+  message: MessageCircle,
 };
 
 // A four-leaf clover: a lucky charm.

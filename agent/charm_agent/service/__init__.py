@@ -66,6 +66,7 @@ from ..providers import (
 )
 from .harness import BUILT_IN_NEEDS_APPROVAL, approval_rules, harness_parts, tool_prompt
 from .session import note_tools, session_record
+from .messages import MESSAGES_TOOLS, messages_available
 from .tools import NEEDS_APPROVAL, TOOLS
 from .vault import SECRET_TOOL, VaultError, check_request, fill_value, save_secret, secret_for_site
 
@@ -127,6 +128,12 @@ GRANOLA_PROMPT = (
     " You also have Granola tools for the user's meeting and class notes: list, search, and read notes and"
     " transcripts. If a Granola tool reports no connected account, tell the user to click Connect Granola."
 )
+MESSAGES_PROMPT = (
+    " You also have Messages tools for the user's iMessage and SMS history on this Mac: list conversations,"
+    " read one, and search what was said. They only read, never send, and need no approval. Find a person's"
+    " chat with messages_chats before reading it. If a Messages tool reports it cannot read Messages, pass on"
+    " what it says about Full Disk Access."
+)
 WEB_PROMPT = (
     " To read a web page whose address you know, use fetch_url: it returns the page's text and links, costs"
     " little, and needs no approval."
@@ -182,6 +189,8 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         prompt += tool_prompt("calendar", CALENDAR_PROMPT)
     if any(tool.name.startswith("GRANOLA_MCP_") for tool in extra_tools):
         prompt += tool_prompt("granola", GRANOLA_PROMPT)
+    if any(tool.name.startswith("messages_") for tool in extra_tools):
+        prompt += tool_prompt("messages", MESSAGES_PROMPT)
     if any(tool.name in BROWSER_NEEDS_APPROVAL for tool in extra_tools):
         approval |= BROWSER_NEEDS_APPROVAL
         prompt += tool_prompt("browser", BROWSER_PROMPT)
@@ -222,6 +231,8 @@ def resume_input(decisions: list[Decision]) -> Command:
 
 
 __all__ = [
+    "MESSAGES_TOOLS",
+    "messages_available",
     "folder_file",
     "WRITE_TOOLS",
     "contained",

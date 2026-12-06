@@ -30,7 +30,7 @@ def self_improve() -> bool:
 
 # The tool groups whose prompt a harness version may replace. A test checks this list equals the
 # agent's TOOL_PROMPTS (charm_agent/service/harness.py): the agent is the single source.
-TOOL_GROUPS: tuple[str, ...] = ("time", "connect", "vault", "linkedin", "gmail", "drive", "calendar", "granola", "web", "documents", "browser")
+TOOL_GROUPS: tuple[str, ...] = ("time", "connect", "vault", "linkedin", "gmail", "drive", "calendar", "granola", "messages", "web", "documents", "browser")
 
 # Harness files the agent applies today. A patch touching anything else would replay as no
 # change at all, so replay refuses it. Add to this as the agent learns to read each one.

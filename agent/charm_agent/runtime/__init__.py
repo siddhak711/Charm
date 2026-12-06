@@ -13,9 +13,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.tools import StructuredTool
 
 from ..service import (
     folder_file,
+    MESSAGES_TOOLS,
     ChatRequest,
     Event,
     ResumeRequest,
@@ -51,6 +53,7 @@ from ..service import (
     granola_connected,
     granola_tools,
     linkedin_available,
+    messages_available,
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
@@ -70,6 +73,7 @@ _gmail: list[Any] = []
 _drive: list[Any] = []
 _calendar: list[Any] = []
 _granola: list[Any] = []
+_texts: list[Any] = []
 _browser: list[Any] = []
 _browser_signing_in = False
 _browser_error: str | None = None
@@ -82,7 +86,7 @@ _replay: Callable[[str, dict[str, Any]], str] | None = None
 def _tools() -> list[Any]:
     """Every account tool now loaded. Under containment, the ones that change anything only record.
     Under replay, none of them reach the outside world: each answers from the replay."""
-    tools = [*_gmail, *_drive, *_calendar, *_granola, *_linkedin, *_browser]
+    tools = [*_gmail, *_drive, *_calendar, *_granola, *_texts, *_linkedin, *_browser]
     if _replay:
         return [contained(tool, _replay) for tool in tools]
     if _contain:
@@ -128,7 +132,7 @@ async def startup(
     replay is for replays of recorded conversations: every account tool, reading ones too, calls
     replay(name, arguments) and returns what it answers. Nothing reaches a real account.
     """
-    global _agent, _gmail, _drive, _calendar, _granola, _browser, _linkedin_state, _contain, _replay
+    global _agent, _gmail, _drive, _calendar, _granola, _texts, _browser, _linkedin_state, _contain, _replay
     _contain, _replay = contain, replay
     if browser_available():
         # With no accounts the browser keeps no profile either: the public web only, no sign-ins.
@@ -162,6 +166,10 @@ async def startup(
             _granola = granola_tools()
         except Exception as error:  # Boundary: a Composio outage must not stop the agent.
             _log.error("Granola tools unavailable, starting without them: %s: %s", type(error).__name__, error)
+    if await asyncio.to_thread(messages_available):
+        _texts = [StructuredTool.from_function(read) for read in MESSAGES_TOOLS]
+    else:
+        _log.info("Messages tools off: this process cannot read the Messages database (needs Full Disk Access)")
     _agent = build_agent(_tools())
 
 
@@ -209,6 +217,8 @@ def connections() -> dict[str, dict[str, Any]]:
         "drive": {"available": drive_available(), "connected": drive_available() and drive_connected()},
         "calendar": {"available": calendar_available(), "connected": calendar_available() and calendar_connected()},
         "granola": {"available": granola_available(), "connected": granola_available() and granola_connected()},
+        # Local, no sign-in: on when this process can read the Mac's Messages database.
+        "messages": {"available": bool(_texts), "connected": bool(_texts)},
         "browser": {"available": browser_available(), "connecting": _browser_signing_in, "error": _browser_error},
         "linkedin": {
             "available": linkedin_available(),
@@ -220,12 +230,12 @@ def connections() -> dict[str, dict[str, Any]]:
 
 
 async def shutdown() -> None:
-    global _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin, _linkedin_state, _linkedin_error, _contain
+    global _agent, _stack, _gmail, _drive, _calendar, _granola, _texts, _linkedin, _linkedin_state, _linkedin_error, _contain
     global _browser, _browser_error, _replay
     if _stack:
         await _stack.aclose()
     await close_browser()
-    _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin = None, None, [], [], [], [], []
+    _agent, _stack, _gmail, _drive, _calendar, _granola, _texts, _linkedin = None, None, [], [], [], [], [], []
     _browser, _browser_error = [], None
     _contain, _replay = None, None
     _linkedin_state, _linkedin_error = "disconnected", None

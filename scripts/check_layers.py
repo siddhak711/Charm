@@ -29,7 +29,7 @@ TREES = {
     # The eval harness. Everything but providers is standard library only.
     "charm_evals": {"providers": {"langchain", "langchain_core"}},
     # The self-improvement loop. Reads the agent's traces and source as files, never imports it.
-    "charm_improve": {"config": {"dotenv"}, "providers": {"langchain", "langchain_core"}},
+    "charm_improve": {"config": {"dotenv"}, "providers": {"langchain", "langchain_core"}, "interface": {"fastapi", "pydantic", "uvicorn"}},
 }
 # (package, layer) -> the one other-package layer it may import. To the eval harness the
 # agent is the outside world, reached the same way the HTTP entry point reaches it.

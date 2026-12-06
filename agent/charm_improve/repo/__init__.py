@@ -258,6 +258,24 @@ def active_harness() -> tuple[str | None, dict[str, str]]:
     return version or None, files
 
 
+def harness_history() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Every harness version's metadata, oldest first, and the store's log of what happened to it
+    (init, promote, rollback). Both empty until the evals command line sets the store up."""
+    meta = sorted((settings.harness_store / "meta").glob("*.json"))
+    versions = [row for path in meta if isinstance(row := json.loads(path.read_text(encoding="utf-8")), dict)]
+    versions.sort(key=lambda v: str(v.get("created_at", "")))
+    log = settings.harness_store / "log.jsonl"
+    return versions, [row for _, row in _rows(log.read_bytes())] if log.is_file() else []
+
+
+def saved_text(path: str | Path) -> str:
+    """A file the loop wrote, or "" if it is gone."""
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def memory_files() -> dict[str, str]:
     """The agent's memory files, name -> text. Binary and hidden files are left out."""
     root = settings.memory_dir
@@ -293,6 +311,7 @@ __all__ = [
     "active_harness",
     "eval_traces",
     "harness_files",
+    "harness_history",
     "issues_path",
     "live_trace",
     "live_traces",
@@ -303,6 +322,7 @@ __all__ = [
     "next_attempt",
     "now",
     "read_json",
+    "saved_text",
     "save_change",
     "save_issue",
     "save_issues",

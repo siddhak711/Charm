@@ -68,8 +68,8 @@ from ..providers import (
     vault_entries,
 )
 from .bypass import asks_anyway
-from .harness import BUILT_IN_NEEDS_APPROVAL, approval_rules, harness_parts, tool_prompt
-from .session import note_tools, session_record
+from .harness import BUILT_IN_NEEDS_APPROVAL, DEEPAGENTS_TOOLS, approval_rules, harness_parts, tool_prompt, version_changes
+from .session import harness_view as _harness_view, note_tools, session_record
 from .messages import MESSAGES_TOOLS, messages_available
 from .tools import NEEDS_APPROVAL, TOOLS
 from .vault import SECRET_TOOL, VaultError, check_request, fill_value, save_secret, secret_for_site
@@ -203,9 +203,9 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     # The harness version's skills, mounted read-only beside the files folder.
     parts = harness_parts(FilesystemBackend(root_dir=files_dir(), virtual_mode=True))
     tools = [*TOOLS, *web_tools(), *document_tools(), *search_tools(), *extra_tools]
-    note_tools(tools)
     # The harness version may add tools to the approval set, or take some out that are not locked.
     approval = approval_rules(approval, {_tool_name(tool) for tool in tools})
+    note_tools(tools, approval, prompt)
     return create_deep_agent(
         model=build_model(),
         tools=tools,
@@ -220,6 +220,11 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         middleware=[RedactSecrets(), StampTurns(), NoteUnlinked()],
         checkpointer=checkpointer,
     )
+
+
+def harness_view() -> dict[str, Any]:
+    """The agent as built now, for the Harness tab."""
+    return _harness_view({**version_changes(), "built_in": sorted(DEEPAGENTS_TOOLS)})
 
 
 def resume_input(decisions: list[Decision]) -> Command:
@@ -282,6 +287,7 @@ __all__ = [
     "linkedin_signed_in",
     "open_linkedin",
     "resume_input",
+    "harness_view",
     "session_record",
     "save_secret",
     "fill_value",

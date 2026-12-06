@@ -10,7 +10,7 @@ npm install
 npm run dev
 ```
 
-That starts both the web app and the agent server. Needs [uv](https://docs.astral.sh/uv/) for the Python side.
+That starts the web app, the agent server, and the self-improvement loop's server (for the Harness tab). Needs [uv](https://docs.astral.sh/uv/) for the Python side.
 
 `npm run dev:web` starts the web app alone with simulated replies ("Demo" in the top bar). Add `?preview` to the address for the design preview: press `?` there to step through every state of the chat.
 

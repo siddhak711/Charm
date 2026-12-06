@@ -9,6 +9,10 @@ export {
   connectLinkedin,
   deleteSecret,
   fetchConnections,
+  fetchHarness,
+  fetchLoop,
+  fetchRun,
+  startRun,
   fetchPreferences,
   fetchSecrets,
   openBrowser,
@@ -23,7 +27,7 @@ export type { MadeFile } from "./files";
 export { hasCardNumber, spotSecret, withoutSecret } from "./secrets";
 export type { SpottedSecret } from "./secrets";
 
-export type { ChatSummary, Connections, Decision, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
+export type { ChatSummary, Connections, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
 
 export { deleteChat, listChats, loadMessages, newChat, openChat, threadId };
 

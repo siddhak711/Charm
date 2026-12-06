@@ -3,7 +3,7 @@ import { config } from "../config";
 import type { ChatSummary, Message, ToolCall } from "../config";
 
 export { config } from "../config";
-export type { ChatSummary, Chunk, Config, Connections, Decision, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../config";
+export type { ChatSummary, Chunk, Config, Connections, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../config";
 
 // What is kept of a secret request once it is answered: its name and site, never its token.
 export function spent(tool: ToolCall): ToolCall {

@@ -1,7 +1,7 @@
 // Layer 2: config. Settings read from the environment. Imports: types.
 import type { Config, Effort } from "../types";
 
-export type { ChatSummary, Chunk, Config, Connections, Decision, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../types";
+export type { ChatSummary, Chunk, Config, Connections, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../types";
 
 export const config: Config = {
   provider: import.meta.env.VITE_PROVIDER ?? "mock",
@@ -13,4 +13,5 @@ export const config: Config = {
   threadKey: "charm.thread",
   chatsKey: "charm.chats",
   agentUrl: "/api/agent",
+  improveUrl: "/api/improve",
 };

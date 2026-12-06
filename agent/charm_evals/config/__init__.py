@@ -36,27 +36,34 @@ AGENT_READS: tuple[str, ...] = ("prompt.md", "tools/", "skills/")
 def judge_model() -> str:
     """Read when asked, not at import: .env.local is loaded by the agent's own config,
     which runs after this module is imported. An import-time read would miss it."""
-    return os.environ.get("CHARM_EVAL_JUDGE_MODEL", "anthropic:claude-opus-5-5")
+    return os.environ.get("CHARM_EVAL_JUDGE_MODEL", "openrouter:anthropic/claude-opus-5.5")
 
 
 def stand_in_model() -> str:
     """Plays the user (the director) and the accounts (tool calls a recording does not cover)
     in a replay. Read when asked, for the same reason as judge_model."""
-    return os.environ.get("CHARM_EVAL_STAND_IN_MODEL", "anthropic:claude-sonnet-5-5")
+    return os.environ.get("CHARM_EVAL_STAND_IN_MODEL", "openrouter:anthropic/claude-sonnet-5.5")
 
 
-# Anthropic list prices, US dollars per million tokens. A model is matched by the start of
-# its name, so a dated id finds its family. Update these when the price list changes: a
-# model missing here makes the report say the cost is unknown, never guess it.
+# List prices, US dollars per million tokens. A model is matched by the start of its name, so a
+# dated id finds its family, and the same model reached directly or through OpenRouter finds one
+# entry (see price_of). Update these when the price list changes: a model missing here makes the
+# report say the cost is unknown, never guess it.
 PRICES: dict[str, Price] = {
+    # Anthropic's prices, the same through OpenRouter (checked December 2026).
     "claude-sonnet-5-5": Price(input=2.0, output=10.0, cache_read=0.10, cache_write=2.50, cache_write_1h=4.0),
     "claude-opus-5-5": Price(input=4.0, output=20.0, cache_read=0.20, cache_write=5.0, cache_write_1h=8.0),
+    # OpenRouter's price (December 2026). DeepSeek caches on its own and charges no write fee:
+    # a cache write is billed as ordinary input.
+    "deepseek-v4-1-flash": Price(input=0.0503, output=0.48, cache_read=0.018, cache_write=0.0503, cache_write_1h=0.0503),
 }
 WEB_SEARCH_USD = 0.01  # Per search: $10 per 1,000.
 
 
 def price_of(model: str) -> Price | None:
-    name = model.split(":", 1)[-1]
+    # "anthropic:claude-opus-5-5" and "openrouter:anthropic/claude-opus-5.5" are one model:
+    # drop the service and the vendor, and read dots in a version as dashes.
+    name = model.split(":", 1)[-1].rsplit("/", 1)[-1].replace(".", "-")
     known = [key for key in PRICES if name.startswith(key)]
     return PRICES[max(known, key=len)] if known else None
 

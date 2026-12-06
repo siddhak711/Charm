@@ -405,6 +405,14 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Not pressed", await self.browser.run("click", _ref(form, "Send it in")))
         self.assertEqual(self.sent(), [])
 
+    async def test_bypass_enter_does_not_hand_in_on_a_course_site(self):
+        self.bypass()
+        form = await self.browser.run("click", _ref(self.home, "Careers"))
+        with mock.patch.object(browser, "hard_stop", lambda text, url="": "hands in" if text.startswith("submit ") else None):
+            said = await self.browser.run("type", _ref(form, 'textbox "Full name"'), "42", True)
+        self.assertIn("Enter was not pressed", said)
+        self.assertEqual(self.sent(), [])
+
     async def test_bypass_on_a_mail_site_still_acts_but_enter_does_not_send(self):
         self.bypass()
         with mock.patch.object(browser, "messaging_site", lambda url: "127.0.0.1" in url):

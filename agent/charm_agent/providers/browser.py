@@ -622,7 +622,8 @@ class Browser:
         sends = press_enter and not searching and self._bypassed() and messaging_site(self._page_url())
         if sends:
             info["enterFinal"] = "here Enter sends the message"
-        bypass = bool(info["enterFinal"]) and not sends and self._bypass_stop(f'{info["label"]} {text}') is None
+        # Enter here submits the form, so it counts as pressing its submit control: on a course site, that hands in.
+        bypass = bool(info["enterFinal"]) and not sends and self._bypass_stop(f'submit {info["label"]} {text}') is None
         if press_enter and info["enterFinal"] and not bypass:
             did += (
                 f" Enter was not pressed: here it would submit the form ({info['enterFinal']}), which needs the user's"

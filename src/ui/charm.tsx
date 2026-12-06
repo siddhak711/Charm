@@ -1,13 +1,14 @@
 // The live chat: one conversation with the agent per task, with a list to switch between them.
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { Check, Download, KeyRound, MessagesSquare, MoreHorizontal, Plug, SquarePen, Trash2, X } from "lucide-react";
+import { Check, Download, Flag, KeyRound, MessagesSquare, MoreHorizontal, Plug, SquarePen, Trash2, X } from "lucide-react";
 import { hasCardNumber, madeFile, providerLabel, spotSecret, useChat, useConnections, useVault, withoutSecret } from "../runtime";
 import type { Chat, ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
 import { describe, email, fields, request } from "./tools";
 import { rise } from "./studio-motion";
+import { ReportForm } from "./report";
 import { Popup, SecretForm, SecretLine, SpottedForm, VaultContent } from "./vault";
 
 const demo = providerLabel() === "mock";
@@ -302,6 +303,7 @@ export function Charm() {
   const [hidden, setHidden] = useState<string | null>(null);
   const [reopened, setReopened] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const tools = chat.messages.flatMap((message) => message.tools);
@@ -393,6 +395,12 @@ export function Charm() {
             </span>
           </div>
           <div className="top-actions">
+            {!demo && (
+              <button type="button" className="top-btn" onClick={() => setReporting(true)} disabled={empty || chat.busy}>
+                <Flag size={15} strokeWidth={stroke} />
+                <span className="top-btn-label">Report issue</span>
+              </button>
+            )}
             <button type="button" className="top-btn" onClick={chat.newChat} disabled={empty}>
               <SquarePen size={15} strokeWidth={stroke} />
               <span className="top-btn-label">New chat</span>
@@ -462,6 +470,16 @@ export function Charm() {
           {asking && (
             <Popup key={asking.id} label={asking.secret!.label} onClose={() => (asking === waiting ? setHidden(asking.id) : setReopened(null))}>
               <SecretForm tool={asking} onDecide={(decision) => answer(asking, decision)} />
+            </Popup>
+          )}
+          {reporting && (
+            <Popup key="report" label="Report an issue" onClose={() => setReporting(false)}>
+              <ReportForm
+                onDone={() => {
+                  setReporting(false);
+                  setNotice("Report saved. The review step will read it with this chat.");
+                }}
+              />
             </Popup>
           )}
           {spotted && !asking && (

@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import { deleteChat, listChats, loadMessages, newChat, openChat, recordDecision, recordLateSave, resumeTurn, runTurn, threadId } from "../service";
 import type { ChatSummary, Decision, Message } from "../service";
 
-export { hasCardNumber, madeFile, providerLabel, spotSecret, withoutSecret } from "../service";
+export { hasCardNumber, madeFile, providerLabel, reportIssue, spotSecret, withoutSecret } from "../service";
 export type { SpottedSecret } from "../service";
 export { addSecret, saveSecret, useVault } from "./vault";
 export type { VaultState } from "./vault";

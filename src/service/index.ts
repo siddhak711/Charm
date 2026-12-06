@@ -3,6 +3,7 @@ import { deleteChat, getProvider, listChats, loadMessages, newChat, openChat, sa
 
 export {
   accountConnectUrl,
+  reportIssue,
   addSecret,
   connectionsEnabled,
   connectLinkedin,

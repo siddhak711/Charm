@@ -114,6 +114,27 @@ class LiveTraceTest(unittest.TestCase):
         self.assertEqual((len(answered["turns"]), answered["new_from"]), (2, 1))
         self.assertEqual(answered["turns"][1]["steps"][-1]["decision"], "reject")
 
+    def test_a_report_after_review_is_read_with_its_turn_as_context(self):
+        path = _TMP / "reported.jsonl"
+        chat = [{"type": "user", "text": "Find me a flight to Lisbon."}, {"type": "text", "text": "Booked one for Friday."}]
+        path.write_text("".join(json.dumps(r) + "\n" for r in chat))
+        reviewed = live_trace(path)["version"]
+        with path.open("a") as file:
+            file.write(json.dumps({"type": "report", "problem": "It booked without asking.", "wanted": "Show me options first."}) + "\n")
+        trace = live_trace(path, int(reviewed))
+        self.assertEqual((len(trace["turns"]), trace["new_from"]), (2, 1))
+        [part] = render_trace(trace)
+        self.assertIn("--- turn 1 (reviewed before, context only) ---\n[user] Find me a flight to Lisbon.", part)
+        self.assertIn("--- turn 2 ---\n[user report] What went wrong: It booked without asking. | What they wanted instead: Show me options first.", part)
+
+    def test_a_report_while_an_approval_waits_stays_in_that_turn(self):
+        path = _TMP / "reported-paused.jsonl"
+        report = {"type": "report", "problem": "Wrong shop.", "wanted": ""}
+        path.write_text("".join(json.dumps(r) + "\n" for r in [*REJECTED_CHAT[:4], report, *REJECTED_CHAT[4:7]]))
+        [turn] = live_trace(path)["turns"]
+        self.assertEqual([s["kind"] for s in turn["steps"]], ["text", "tool", "approval", "report"])
+        self.assertIn("[user report] What went wrong: Wrong shop. | What they wanted instead: (not said)", render_trace(live_trace(path))[0])
+
     def test_a_long_trace_is_read_in_parts(self):
         long_turn = {"user": "Go on.", "steps": [{"kind": "text", "text": "x" * 40_000}]}
         trace = {"id": "live:long", "source": "live", "version": "1", "turns": [long_turn] * 3, "new_from": 0, "notes": []}

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Brain, Check, ChevronDown, FlaskConical, Layers, Lock, PenLine, Play, Repeat, Rocket, ScrollText, Search, Sparkles, Wrench } from "lucide-react";
+import { Brain, Check, ChevronDown, Layers, Lock, PenLine, Play, Repeat, Rocket, ScrollText, Search, Sparkles, Wrench } from "lucide-react";
 import { STAGES, useHarness } from "../runtime";
 import type { HarnessState, HarnessView, LoopAttempt, LoopIssue, LoopStage, LoopState } from "../runtime";
 import { Markdown } from "./markdown";
@@ -14,10 +14,9 @@ const OPEN = ["new", "rebuilt", "confirmed", "proposing"];
 
 const STAGE_INFO: Record<LoopStage, { title: string; icon: typeof Search; blurb: string }> = {
   discover: { title: "Discover", icon: Search, blurb: "Reads every chat and files where the agent fell short, grouped into issues by cause." },
-  reproduce: { title: "Reproduce", icon: Repeat, blurb: "Turns an issue's chats into replay scenarios and replays them on the current harness, to prove the problem is real." },
+  replay: { title: "Replay", icon: Repeat, blurb: "Turns an issue's chats into scenarios and replays them on the current harness, with the director playing you, to see the problem happen again." },
   propose: { title: "Propose", icon: PenLine, blurb: "Writes a change to the harness (instructions, a skill, or a memory file) aimed at the cause." },
-  replay: { title: "Replay", icon: FlaskConical, blurb: "Replays the recorded chats on the old and new harness side by side. The change must fix the issue and break nothing else." },
-  promote: { title: "Promote", icon: Rocket, blurb: "A change that passes the gate becomes the next harness version. Risky ones wait for your approval." },
+  promote: { title: "Promote", icon: Rocket, blurb: "Replays the chats on the old and new harness side by side. If the change fixes the issue and breaks nothing else, it becomes the next harness version. Risky ones wait for your approval." },
 };
 
 const TONE: Record<string, string> = {
@@ -228,19 +227,16 @@ function stageCount(stage: LoopStage, loop: LoopState): string {
   switch (stage) {
     case "discover":
       return `${loop.issues.length} issues from ${loop.traces_read} chats`;
-    case "reproduce": {
+    case "replay": {
       const tried = loop.issues.filter((i) => i.scenarios?.length);
       return tried.length ? `${tried.length} issue${tried.length === 1 ? "" : "s"} replayed` : "not run yet";
     }
     case "propose":
       return attempts.length ? `${attempts.length} change${attempts.length === 1 ? "" : "s"} written` : "not run yet";
-    case "replay": {
-      const gated = attempts.filter((a) => a.gate);
-      return gated.length ? `${gated.length} tested` : "not run yet";
-    }
     case "promote": {
+      const gated = attempts.filter((a) => a.gate).length;
       const promoted = loop.versions.length - 1;
-      return promoted > 0 ? `${promoted} promoted` : "nothing promoted yet";
+      return gated ? `${gated} tested, ${promoted} promoted` : "not run yet";
     }
   }
 }
@@ -258,7 +254,7 @@ function StageBody({ stage, loop }: { stage: LoopStage; loop: LoopState }) {
       ) : (
         <Empty>No issues yet. Discover reads the chats in your trace folder.</Empty>
       );
-    case "reproduce": {
+    case "replay": {
       const tried = loop.issues.filter((i) => i.scenarios?.length || i.status === "unreplayable");
       return tried.length ? (
         <div className="rows">
@@ -311,35 +307,31 @@ function StageBody({ stage, loop }: { stage: LoopStage; loop: LoopState }) {
           ))}
         </div>
       ) : (
-        <Empty>No change written yet. Propose runs once an issue is confirmed on replay.</Empty>
+        <Empty>No change written yet. Propose runs once replay shows the problem is real.</Empty>
       );
-    case "replay": {
-      const gated = withAttempts.filter(({ attempt }) => attempt.gate);
-      return gated.length ? (
-        <div className="rows">
-          {gated.map(({ issue, attempt }) => (
-            <Fold
-              key={`${issue.id}-${attempt.number}`}
-              className="row"
-              title={
-                <>
-                  <code>{issue.id}</code> attempt {attempt.number}
-                </>
-              }
-              meta={<Tag value={attempt.gate!.decision} />}
-            >
-              <GateView attempt={attempt} />
-            </Fold>
-          ))}
-        </div>
-      ) : (
-        <Empty>No change has been tested yet.</Empty>
-      );
-    }
     case "promote": {
       const held = loop.issues.filter((i) => i.status === "held" || i.status === "needs_you");
+      const gated = withAttempts.filter(({ attempt }) => attempt.gate);
       return (
         <>
+          {gated.length > 0 && (
+            <div className="rows">
+              {gated.map(({ issue, attempt }) => (
+                <Fold
+                  key={`${issue.id}-${attempt.number}`}
+                  className="row"
+                  title={
+                    <>
+                      <code>{issue.id}</code> attempt {attempt.number}
+                    </>
+                  }
+                  meta={<Tag value={attempt.gate!.decision} />}
+                >
+                  <GateView attempt={attempt} />
+                </Fold>
+              ))}
+            </div>
+          )}
           <ol className="versions">
             {loop.versions.map((v) => (
               <li key={v.version}>

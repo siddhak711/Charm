@@ -291,7 +291,7 @@ class Replay(Isolated):
         path.write_text(json.dumps({"id": "p1", "base_version": "v0", "writes": {"prompt.md": REVISED}, "origin": ["new-supplier"]}))
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), mock.patch.object(replay_impl, "GATE", GateRules(trials=2)):
-            code = main(["replay", str(path)], runner=fake_runner({}))
+            code = main(["promote", str(path)], runner=fake_runner({}))
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn("PROMOTE", out.getvalue())
         with contextlib.redirect_stdout(io.StringIO()):

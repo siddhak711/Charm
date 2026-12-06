@@ -1,4 +1,4 @@
-"""The whole loop for the issues most seen: rebuild, reproduce, propose, replay. Imports: service.
+"""The whole loop for the issues most seen: replay, propose, promote. Imports: service.
 
 Every step that costs money is the evals command line or the review model. A promote happens only
 inside the evals gate, which also needs CHARM_SELF_IMPROVE=1; this module never promotes."""
@@ -59,10 +59,10 @@ def _next_step(issue: Issue, attempts: int) -> str:
     if status in DONE:
         return f"leave ({status})"
     if not issue.get("scenarios"):
-        return "rebuild scenarios, reproduce, then propose and replay up to {n} change(s)".format(n=attempts)
+        return "replay the issue, then propose and promote up to {n} change(s)".format(n=attempts)
     if status in ("rebuilt", *RERUN) or any(not s["verdict"] for s in issue["scenarios"]):
-        return "reproduce, then propose and replay if it fails"
-    return f"propose and replay (attempt {len(issue.get('attempts', [])) + 1} of {attempts})"
+        return "replay its scenarios, then propose and promote if it fails"
+    return f"propose and promote (attempt {len(issue.get('attempts', [])) + 1} of {attempts})"
 
 
 def _work(issue: Issue, model: Callable[[], Model], evals: Evals, budget: Budget, attempts: int, say: Callable[[str], None], promoted: list[str]) -> None:
@@ -79,14 +79,14 @@ def _work(issue: Issue, model: Callable[[], Model], evals: Evals, budget: Budget
         say(f"  {issue['id']}: {status}" + (f" - {note}" if note else ""))
 
     if not issue.get("scenarios"):
-        built = step(["rebuild", issue["id"], "--issues", str(issues_path())], ok=(0, 1))
+        built = step(["replay", "--build-only", issue["id"], "--issues", str(issues_path())], ok=(0, 1))
         if not built.get("kept"):
             reasons = "; ".join(f"{s['trace_id']}: {s['reason']}" for s in built.get("skipped", [])[:3])
             return finish("unreplayable", reasons or "no scenario could be built")
         issue["scenarios"] = [{"id": i, "verdict": ""} for i in built["kept"]]
         finish("rebuilt", f"{len(built['kept'])} scenario(s)")
     if status_of(issue) != "confirmed" and (status_of(issue) in ("rebuilt", "new", *RERUN) or any(not s["verdict"] for s in issue["scenarios"])):
-        report = step(["reproduce", *[s["id"] for s in issue["scenarios"]]])
+        report = step(["replay", *[a for s in issue["scenarios"] for a in ("--scenario", s["id"])]])
         said = {s["task_id"]: s["verdict"] for s in report.get("scenarios", [])}
         issue["scenarios"] = [{"id": s["id"], "verdict": said.get(s["id"], "")} for s in issue["scenarios"]]
         verdicts = {s["verdict"] for s in issue["scenarios"]}
@@ -100,7 +100,7 @@ def _work(issue: Issue, model: Callable[[], Model], evals: Evals, budget: Budget
             ):
                 if status in verdicts:
                     return finish(status, note)
-            return finish("unverified", "reproduce gave no verdict")
+            return finish("unverified", "replay gave no verdict")
 
     origin = confirmed(issue)
     issue.setdefault("attempts", [])
@@ -124,7 +124,7 @@ def _work(issue: Issue, model: Callable[[], Model], evals: Evals, budget: Budget
             save_issue(issue)
             continue
         try:
-            report = step(["replay", str(proposal["change"])], ok=(0, 1, 3))
+            report = step(["promote", str(proposal["change"])], ok=(0, 1, 3))
         except ImproveError as error:
             issue["attempts"].append({**attempt, "decision": "invalid", "errors": [str(error)]})
             say(f"  {issue['id']}: attempt {proposal['attempt']} could not be replayed: {error}")
@@ -138,9 +138,9 @@ def _work(issue: Issue, model: Callable[[], Model], evals: Evals, budget: Budget
             if report.get("promoted"):
                 promoted.append(str(report.get("candidate_version", "")))
                 return finish("promoted", f"now harness {report.get('candidate_version')}")
-            return finish("held", f"passed the gate but was not promoted: CHARM_SELF_IMPROVE is not 1. Promote with: npm run eval -- promote {report.get('id')}")
+            return finish("held", f"passed the gate but was not promoted: CHARM_SELF_IMPROVE is not 1. Promote with: npm run eval -- promote --held {report.get('id')}")
         if decision == "held":
-            return finish("held", "; ".join(report.get("reasons", [])) + f". Review it, then: npm run eval -- promote {report.get('id')} --approve")
+            return finish("held", "; ".join(report.get("reasons", [])) + f". Review it, then: npm run eval -- promote --held {report.get('id')} --approve")
     finish("needs_you", f"{attempts} attempt(s) did not pass the gate")
 
 

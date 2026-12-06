@@ -209,7 +209,7 @@ class Rebuild(Isolated):
         path.write_text(json.dumps(ISSUE))
         out = io.StringIO()
         with contextlib.redirect_stdout(out), mock.patch("charm_evals.runtime.rebuild.ask_model", fake_ask()), mock.patch("charm_evals.runtime.rebuild.model_judge", fake_judge):
-            code = main(["rebuild", "--issue-file", str(path), "--json"])
+            code = main(["replay", "--build-only", "--issue-file", str(path), "--json"])
         self.assertEqual((code, json.loads(out.getvalue())), (0, {"issue": "no-george", "kept": ["no-george-1"], "skipped": [], "cost_usd": 0.0, "cost_unpriced": []}))
 
 
@@ -261,7 +261,7 @@ class Verdicts(Isolated):
             asyncio.run(reproduce(["new-supplier"], fake_runner({}), trials=3))
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(main(["reproduce", "new-supplier", "--trials", "4"], runner=fake_runner({})), 2)
+            self.assertEqual(main(["replay", "--scenario", "new-supplier", "--trials", "4"], runner=fake_runner({})), 2)
 
     def run_reproduce(self):
         report = asyncio.run(reproduce(["new-supplier", "line-down"], fake_runner({})))
@@ -329,7 +329,7 @@ class Verdicts(Isolated):
     def test_cli_json(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            main(["reproduce", "new-supplier", "--json", "--trials", "5"], runner=fake_runner({}))
+            main(["replay", "--scenario", "new-supplier", "--json", "--trials", "5"], runner=fake_runner({}))
         self.assertEqual(json.loads(out.getvalue())["scenarios"][0]["verdict"], "confirmed")
 
 
@@ -391,7 +391,7 @@ class Cost(Isolated):
             path.write_text(json.dumps(ISSUE))
             out = io.StringIO()
             with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"CHARM_TRACES_DIR": str(traces)}), mock.patch("charm_evals.runtime.rebuild.ask_model", fake_ask()), mock.patch("charm_evals.runtime.rebuild.model_judge", fake_judge):
-                main(["rebuild", "--issue-file", str(path), "--json"])
+                main(["replay", "--build-only", "--issue-file", str(path), "--json"])
         self.assertEqual(json.loads(out.getvalue())["cost_usd"], 1.0)
 
 
@@ -465,11 +465,11 @@ class ValidateOnly(Isolated):
         runner = mock.Mock(side_effect=AssertionError("no trial may run"))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(main(["replay", str(self.write()), "--validate-only", "--json"], runner=runner), 0)
+            self.assertEqual(main(["promote", str(self.write()), "--validate-only", "--json"], runner=runner), 0)
         self.assertEqual(json.loads(out.getvalue()), {"ok": True, "errors": []})
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(main(["replay", str(self.write(base_version="v9")), "--validate-only", "--json"], runner=runner), 1)
+            self.assertEqual(main(["promote", str(self.write(base_version="v9")), "--validate-only", "--json"], runner=runner), 1)
         self.assertFalse(json.loads(out.getvalue())["ok"])
 
 

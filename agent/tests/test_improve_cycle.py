@@ -55,21 +55,31 @@ class FakeEvals:
     def __call__(self, args):
         self.calls.append(args)
         assert args[-1] == "--json"
-        if args[0] == "rebuild":
+        if step_of(args) == "build":
             return (0 if self.rebuild["kept"] else 1), json.dumps({**self.rebuild, **({"cost_usd": self.cost} if self.cost else {})}), ""
-        if args[0] == "reproduce":
-            scenarios = [{"task_id": i, "verdict": self.reproduce} for i in args[1:-1]]
+        if step_of(args) == "replay":
+            scenarios = [{"task_id": i, "verdict": self.reproduce} for i in args[2:-1:2]]
             return 0, json.dumps({"kind": "reproduce", "id": "r1", "scenarios": scenarios, "director_certified": self.reproduce != "unverified"}), ""
         if "--validate-only" in args:
             errors = self.validation.pop(0) if self.validation else []
             return (1 if errors else 0), json.dumps({"ok": not errors, "errors": errors}), ""
-        if args[0] == "replay":
+        if step_of(args) == "promote":
             report = self.replays.pop(0)
             return {"promote": 0, "held": 3}.get(report["decision"], 1), json.dumps(report), ""
         raise AssertionError(args)
 
     def commands(self, name):
-        return [c for c in self.calls if c[0] == name and "--validate-only" not in c]
+        return [c for c in self.calls if step_of(c) == name and "--validate-only" not in c]
+
+    def steps(self):
+        return [step_of(c) for c in self.calls]
+
+
+def step_of(args):
+    """The loop step an evals call is: build (the first half of replay), replay, or promote."""
+    if args[0] == "replay":
+        return "build" if args[1] == "--build-only" else "replay"
+    return args[0]
 
 
 def gate(decision, promoted=False, **more):
@@ -122,7 +132,7 @@ class ProposeTest(Base):
         self.assertIn("## Cause", change["rationale"])
         self.assertEqual(made["errors"], [])
         self.assertIn("## Could break", made["markdown"].read_text())
-        self.assertEqual(evals.calls, [["replay", str(made["change"]), "--validate-only", "--json"]])
+        self.assertEqual(evals.calls, [["promote", str(made["change"]), "--validate-only", "--json"]])
         # What the model saw: the active version's files, the memory file, the issue and its scenario.
         user = model.users[0]
         self.assertIn('<file path="prompt.md">\nBe brief.', user)
@@ -174,7 +184,7 @@ class CycleTest(Base):
         self.assertEqual(issue["scenarios"], [{"id": "I001-1", "verdict": "confirmed"}])
         self.assertEqual([a["decision"] for a in issue["attempts"]], ["promote"])
         self.assertTrue(Path(issue["attempts"][0]["report"]).is_file())
-        self.assertEqual([c[0] for c in evals.calls], ["rebuild", "reproduce", "replay", "replay"])  # validate, then replay
+        self.assertEqual(evals.steps(), ["build", "replay", "promote", "promote"])  # validate, then promote
         self.assertIn("--issues", evals.calls[0])
         self.assertIn("Restart the agent to use version v1.", self.output)
         self.assertEqual(issue["cost"]["unpriced"], 3)  # rebuild, reproduce and replay gave no price
@@ -187,7 +197,7 @@ class CycleTest(Base):
         self.run_cycle(model, evals)
         issue = find_issue("I001")
         self.assertEqual(issue["status"], "needs_you")
-        self.assertEqual(len(evals.commands("replay")), 3)
+        self.assertEqual(len(evals.commands("promote")), 3)
         self.assertEqual(len(model.users), 3)
         self.assertNotIn("<previous_attempts>", model.users[0])
         # Attempt 2 sees attempt 1's change and the gate's reasons; attempt 3 sees both.
@@ -206,21 +216,21 @@ class CycleTest(Base):
         self.run_cycle(ScriptedModel([a_change()]), evals, attempts=2)
         issue = find_issue("I001")
         self.assertEqual([a["decision"] for a in issue["attempts"]], ["invalid", "invalid"])
-        self.assertEqual((issue["status"], evals.commands("replay")), ("needs_you", []))
+        self.assertEqual((issue["status"], evals.commands("promote")), ("needs_you", []))
 
     def test_budget_stops_new_work(self):
         self.seed(an_issue(), an_issue(id="I002", count=1))
         evals = FakeEvals(cost=0.6)
         result = self.run_cycle(ScriptedModel([a_change()]), evals, budget=0.5)
         self.assertEqual(result["stopped"], "budget")
-        self.assertEqual([c[0] for c in evals.calls], ["rebuild"])  # reproduce never started
+        self.assertEqual(evals.steps(), ["build"])  # replay never started
         self.assertEqual(status_of(find_issue("I001")), "rebuilt")
         self.assertEqual(status_of(find_issue("I002")), "new")
         self.assertIn("Budget of $0.50 reached", self.output)
         # The next cycle picks up where it stopped, without rebuilding.
         evals = FakeEvals(replays=[gate("promote", promoted=True)])
         self.run_cycle(ScriptedModel([a_change()]), evals, issue_id="I001")
-        self.assertEqual([c[0] for c in evals.calls][:1], ["reproduce"])
+        self.assertEqual(evals.steps()[:1], ["replay"])
 
     def test_held_and_unpromoted_passes_wait_for_a_person(self):
         self.seed(an_issue())
@@ -243,17 +253,17 @@ class CycleTest(Base):
             evals = FakeEvals(reproduce=verdict)
             self.run_cycle(None, evals, issue_id=issue_id)  # No model needed: nothing is proposed.
             self.assertEqual(find_issue(issue_id)["status"], verdict)
-            self.assertEqual(evals.commands("replay"), [])
+            self.assertEqual(evals.commands("promote"), [])
         self.assertIn("certify the director", find_issue("I003")["note"])
 
     def test_picks_most_seen_open_issues_up_to_the_limit(self):
         self.seed(an_issue(id="I001", count=1), an_issue(id="I002", count=5), an_issue(id="I003", count=3, status="promoted"), an_issue(id="I004", count=0))
         evals = FakeEvals(reproduce="flaky")
         self.run_cycle(None, evals, limit=1)
-        self.assertEqual([c[1] for c in evals.commands("rebuild")], ["I002"])
+        self.assertEqual([c[2] for c in evals.commands("build")], ["I002"])
         evals = FakeEvals(reproduce="flaky")
         self.run_cycle(None, evals)
-        self.assertEqual([c[1] for c in evals.commands("rebuild")], ["I001"])  # I002 is flaky now, I003 done, I004 unseen
+        self.assertEqual([c[2] for c in evals.commands("build")], ["I001"])  # I002 is flaky now, I003 done, I004 unseen
 
     def test_dry_run_runs_nothing(self):
         self.seed(an_issue())

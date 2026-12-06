@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchHarness, fetchLoop, fetchRun, startRun } from "../service";
 import type { HarnessView, LoopEvent, LoopRun, LoopStage, LoopState } from "../service";
 
-export const STAGES: LoopStage[] = ["discover", "reproduce", "propose", "replay", "promote"];
+export const STAGES: LoopStage[] = ["discover", "replay", "propose", "promote"];
 
 export interface HarnessState {
   harness: HarnessView | null;
@@ -83,7 +83,7 @@ export function useHarness(): HarnessState {
     (kind: "discover" | "cycle", issue?: string) => {
       if (run.running) return;
       seen.current = 0;
-      setRun({ ...IDLE, kind, issue: issue ?? null, running: true, stage: kind === "discover" ? "discover" : "reproduce", startedAt: Date.now() });
+      setRun({ ...IDLE, kind, issue: issue ?? null, running: true, stage: kind === "discover" ? "discover" : "replay", startedAt: Date.now() });
       startRun(kind, issue).then(follow, (failure) => setRun((was) => ({ ...was, running: false, error: message(failure) })));
     },
     [run.running, follow],

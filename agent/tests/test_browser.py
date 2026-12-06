@@ -332,6 +332,7 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
+        self.revealed = []
         self.browser = browser.Browser(None)
         said = await self.browser.run("open", self.base + "/")
         if said.startswith("Error:") and "could not start" in said:
@@ -440,10 +441,54 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
     async def test_signing_in_is_not_a_final_action(self):
         page = await self.browser.run("open", self.base + "/login")
         self.assertNotIn("FINAL", page)
-        await self.browser.run("type", _ref(page, "Password"), "hunter2", False)
+        await self.browser.run("fill_secret", "sec_1", _ref(page, "Password"), "password", self.reveal)
         self.assertIn('value="•••"', await self.browser.run("read", 0, ""))  # A password is never read back.
         said = await self.browser.run("click", _ref(page, "Sign in"))
         self.assertIn("POST /session received", said)
+
+    def reveal(self, entry_id, field, address):
+        self.revealed.append((entry_id, field, address))
+        return {"password": "hunter2-saved", "username": "ada"}[field]
+
+    async def test_a_sign_in_page_says_what_the_vault_holds(self):
+        with mock.patch.object(browser, "vault_entries", return_value=[]):
+            page = await self.browser.run("open", self.base + "/login")
+        self.assertIn('call request_secret(label="127.0.0.1 login", kind="password", domain="127.0.0.1")', page)
+        saved = [{"id": "sec_1", "label": "Shop login", "kind": "password", "domain": "127.0.0.1", "username": "ada"}]
+        with mock.patch.object(browser, "vault_entries", return_value=saved):
+            page = await self.browser.run("open", self.base + "/login")
+        self.assertIn('"Shop login" (sec_1, username ada)', page)
+        self.assertIn("browser_fill_secret", page)
+        self.assertNotIn("Sign-in page", self.home)  # No note on a page with no password box.
+
+    async def test_a_saved_sign_in_is_filled_from_the_vault_and_never_shown(self):
+        page = await self.browser.run("open", self.base + "/login")
+        said = await self.browser.run("fill_secret", "sec_1", _ref(page, "User"), "username", self.reveal)
+        said += await self.browser.run("fill_secret", "sec_1", _ref(page, "Password"), "password", self.reveal)
+        self.assertNotIn("hunter2-saved", said + await self.browser.run("read", 0, ""))
+        # The vault was asked with the page's real address, not one the model gave.
+        self.assertEqual([r[2] for r in self.revealed], [self.base + "/login"] * 2)
+        self.assertIn("vault", await self.browser.run("screenshot"))  # No picture while the password is in its box.
+        said = await self.browser.run("click", _ref(page, "Sign in"))
+        self.assertIn("POST /session received", said)
+        self.assertIsInstance(await self.browser.run("screenshot"), list)  # Signed in and moved on: pictures again.
+
+    async def test_a_password_goes_only_into_a_password_box_and_only_from_the_vault(self):
+        page = await self.browser.run("open", self.base + "/login")
+        said = await self.browser.run("type", _ref(page, "Password"), "hunter2", False)
+        self.assertIn("Not typed", said)
+        said = await self.browser.run("fill_secret", "sec_1", _ref(page, "User"), "password", self.reveal)
+        self.assertIn("not a password box", said)
+        self.assertEqual(self.revealed, [])
+
+    async def test_the_vault_refusing_the_site_fills_nothing(self):
+        def refuse(entry_id, field, address):
+            raise ValueError("Shop login is saved for shop.example.com only.")
+
+        page = await self.browser.run("open", self.base + "/login")
+        said = await self.browser.run("fill_secret", "sec_1", _ref(page, "Password"), "password", refuse)
+        self.assertEqual(said, "Error: Shop login is saved for shop.example.com only.")
+        self.assertNotIn('value="•••"', await self.browser.run("read", 0, ""))
 
     async def test_a_link_that_acts_when_opened_needs_approval(self):
         said = await self.browser.run("open", self.base + "/invite/7/accept")

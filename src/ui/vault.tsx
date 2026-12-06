@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { addSecret, saveSecret } from "../runtime";
-import type { Decision, SecretEntry, ToolCall, VaultState } from "../runtime";
+import type { Decision, SecretEntry, SpottedSecret, ToolCall, VaultState } from "../runtime";
 
 const KINDS: Record<string, string> = { password: "Password", api_key: "API key", other: "Secret" };
 const kindName = (kind: string) => KINDS[kind] ?? KINDS.other;
@@ -58,6 +58,31 @@ function SecretInput(props: { id: string; value: string; onChange: (value: strin
   );
 }
 
+// A popup over the whole page. Drawn at the top of the app, outside the moving chat list. Escape closes it.
+export function Popup({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => event.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <motion.div className="popup-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
+      <motion.div
+        className="popup"
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        initial={{ opacity: 0, y: 12, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 8, scale: 0.98 }}
+        transition={{ duration: 0.2, ease: "easeOut" }}
+      >
+        {children}
+      </motion.div>
+    </motion.div>
+  );
+}
+
 // The value lives in this form only until it is sent to the vault. It never joins the conversation.
 // While the agent waits, the form answers its request. Opened again after a decline, it saves the
 // same name and site as the user's own entry: the old request stays closed.
@@ -90,7 +115,7 @@ export function SecretForm({ tool, onDecide }: { tool: ToolCall; onDecide: (deci
   };
 
   return (
-    <motion.form className="tool approval secret" layout {...enter} onSubmit={save} autoComplete="off">
+    <form className="secret" onSubmit={save} autoComplete="off">
       <div className="secret-head">
         <Lock />
         <div>
@@ -129,29 +154,115 @@ export function SecretForm({ tool, onDecide }: { tool: ToolCall; onDecide: (deci
           {waiting ? "Decline" : "Cancel"}
         </button>
       </div>
-    </motion.form>
+    </form>
   );
 }
 
-// What an answered request leaves in the conversation. A declined one can still be filled in.
-export function SecretLine({ tool, onSavedLater }: { tool: ToolCall; onSavedLater: () => void }) {
+// A password or key typed into a chat message, caught before it was sent. Saving puts it in the vault
+// and sends the message with the value replaced by its name. Nothing is sent otherwise.
+export function SpottedForm(props: { spotted: SpottedSecret; onSaved: (label: string, value: string) => void; onBack: () => void }) {
+  const { spotted } = props;
+  const [label, setLabel] = useState(spotted.label);
+  const [domain, setDomain] = useState(spotted.domain);
+  const [username, setUsername] = useState("");
+  const [value, setValue] = useState(spotted.value);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ready = label.trim() && domain.trim() && value;
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    if (!ready || saving) return;
+    setSaving(true);
+    setError(null);
+    addSecret({ label, kind: spotted.kind, domain, username: spotted.kind === "password" ? username : "", value }).then(
+      () => props.onSaved(label.trim(), value),
+      (failure: unknown) => {
+        setSaving(false);
+        setError(message(failure));
+      },
+    );
+  };
+
+  return (
+    <form className="secret" onSubmit={save} autoComplete="off">
+      <div className="secret-head">
+        <Lock />
+        <div>
+          <strong>That looks like {spotted.kind === "password" ? "a password" : "an API key"}</strong>
+          <p>Save it to the vault instead of sending it in chat. The agent can use it, but never sees it.</p>
+        </div>
+      </div>
+      <Field label="Name">
+        {(id) => (
+          <input id={id} type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="GitHub login" autoFocus={!spotted.label} />
+        )}
+      </Field>
+      <Field label="Site it is for">
+        {(id) => (
+          <input
+            id={id}
+            type="text"
+            value={domain}
+            onChange={(e) => setDomain(e.target.value)}
+            placeholder="github.com"
+            autoCapitalize="off"
+            spellCheck={false}
+            autoFocus={!!spotted.label && !spotted.domain}
+          />
+        )}
+      </Field>
+      {spotted.kind === "password" && (
+        <Field label="Username or email (optional)">
+          {(id) => (
+            <input
+              id={id}
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              autoFocus={!!spotted.label && !!spotted.domain}
+            />
+          )}
+        </Field>
+      )}
+      <Field label={kindName(spotted.kind)}>{(id) => <SecretInput id={id} value={value} onChange={setValue} />}</Field>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="approval-actions">
+        <button type="submit" disabled={!ready || saving}>
+          {saving ? "Saving" : "Save and send"}
+        </button>
+        <button type="button" className="secondary" onClick={props.onBack} disabled={saving}>
+          Back to message
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// What a request leaves in the conversation. The form itself opens as a popup. A declined one can still be filled in.
+export function SecretLine({ tool, onReopen }: { tool: ToolCall; onReopen: () => void }) {
   const secret = tool.secret!;
-  const [reopened, setReopened] = useState(false);
+  const waiting = tool.status === "pending-approval";
   const declined = tool.status === "rejected";
   const failed = tool.output?.startsWith("Not saved");
-  const state = declined ? "Declined" : failed ? "Not saved" : tool.output ? "Saved to vault" : "Saving";
+  const state = waiting ? "Waiting for you" : declined ? "Declined" : failed ? "Not saved" : tool.output ? "Saved to vault" : "Saving";
 
-  if (declined && reopened)
-    return <SecretForm tool={tool} onDecide={(decision) => (decision === "approve" ? onSavedLater() : setReopened(false))} />;
   return (
     <motion.div className={`tool secret-line${state === "Saved to vault" ? " saved" : ""}`} layout {...enter}>
       <Lock />
       <span className="secret-line-name">{secret.label}</span>
       <span className="secret-line-site">{secret.domain}</span>
       <span className="secret-line-state">{state}</span>
-      {declined && (
-        <button type="button" className="ghost secret-line-action" onClick={() => setReopened(true)}>
-          Enter it now
+      {(declined || waiting) && (
+        <button type="button" className="ghost secret-line-action" onClick={onReopen}>
+          {waiting ? "Open" : "Enter it now"}
         </button>
       )}
     </motion.div>

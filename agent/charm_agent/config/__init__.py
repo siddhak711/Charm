@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from ..types import ChatRequest, Decision, Event, IssueReport, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings
+from ..types import ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings
 
 # The key lives in the repo-root .env.local, shared with the web app.
 _ROOT = Path(__file__).resolve().parents[3]
@@ -75,6 +75,7 @@ settings = Settings(
     harness_version=_HARNESS_VERSION,
     harness_dir=_HARNESS_DIR,
     memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
+    preferences_file=Path(os.environ.get("CHARM_PREFERENCES_FILE", "~/.charm/preferences.json")).expanduser(),
 )
 
-__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "IssueReport", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "SessionRecord", "Settings", "settings"]
+__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "IssueReport", "Preferences", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "SessionRecord", "Settings", "settings"]

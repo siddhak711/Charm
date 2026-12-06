@@ -9,6 +9,8 @@ export { addSecret, saveSecret, useVault } from "./vault";
 export type { VaultState } from "./vault";
 export { useConnections } from "./connections";
 export type { ConnectionsState } from "./connections";
+export { useBypass } from "./preferences";
+export type { BypassState } from "./preferences";
 export type { ChatSummary, Decision, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../service";
 
 export interface Chat {

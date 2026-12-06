@@ -1,8 +1,8 @@
 // The live chat: one conversation with the agent per task, with a list to switch between them.
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { Check, Download, Flag, KeyRound, MessagesSquare, MoreHorizontal, Plug, SquarePen, Trash2, X } from "lucide-react";
-import { hasCardNumber, madeFile, providerLabel, spotSecret, useChat, useConnections, useVault, withoutSecret } from "../runtime";
+import { Check, Download, Flag, KeyRound, MessagesSquare, MoreHorizontal, Plug, ShieldCheck, ShieldOff, SquarePen, Trash2, X } from "lucide-react";
+import { hasCardNumber, madeFile, providerLabel, spotSecret, useBypass, useChat, useConnections, useVault, withoutSecret } from "../runtime";
 import type { Chat, ChatSummary, ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
@@ -315,6 +315,7 @@ function ChatsContent({ chat, close }: { chat: Chat; close: () => void }) {
 export function Charm() {
   const chat = useChat();
   const connections = useConnections();
+  const bypass = useBypass();
   const vault = useVault();
   const [draft, setDraft] = useState("");
   const [spotted, setSpotted] = useState<SpottedSecret | null>(null);
@@ -408,7 +409,8 @@ export function Charm() {
       lifted={empty}
     />
   );
-  const error = connections.error && connections.error !== errorHidden ? connections.error : null;
+  const shownError = connections.error ?? bypass.error;
+  const error = shownError && shownError !== errorHidden ? shownError : null;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -422,6 +424,22 @@ export function Charm() {
             </span>
           </div>
           <div className="top-actions">
+            {bypass.on !== null && (
+              <button
+                type="button"
+                className={bypass.on ? "top-btn bypass-on" : "top-btn"}
+                onClick={bypass.toggle}
+                aria-pressed={bypass.on}
+                title={
+                  bypass.on
+                    ? "Bypass is on: the agent acts without asking, except to send an email or message or hand in coursework. Click to ask first again."
+                    : "The agent asks before it sends, pays, submits or deletes. Click to stop asking, except for emails, messages and coursework."
+                }
+              >
+                {bypass.on ? <ShieldOff size={15} strokeWidth={stroke} /> : <ShieldCheck size={15} strokeWidth={stroke} />}
+                <span className="top-btn-label">{bypass.on ? "Bypass on" : "Ask first"}</span>
+              </button>
+            )}
             {!demo && (
               <button type="button" className="top-btn" onClick={() => setReporting(true)} disabled={empty || chat.busy}>
                 <Flag size={15} strokeWidth={stroke} />
@@ -483,7 +501,11 @@ export function Charm() {
                   )}
                 </AnimatePresence>
                 {composer}
-                <p className="fine">Charm asks before anything that sends, pays, or deletes.</p>
+                <p className="fine">
+                  {bypass.on
+                    ? "Bypass is on: Charm acts without asking, except to send an email or message or hand in coursework."
+                    : "Charm asks before anything that sends, pays, or deletes."}
+                </p>
               </div>
             </main>
           )}

@@ -12,7 +12,10 @@ from ..runtime import (
     ChatRequest,
     Event,
     IssueReport,
+    Preferences,
     ResumeRequest,
+    read_preferences,
+    write_preferences,
     file_report,
     calendar_connect_url,
     connect_browser,
@@ -119,6 +122,16 @@ def report(issue: IssueReport) -> dict[str, bool]:
 @app.post("/resume")
 async def resume(request: ResumeRequest) -> StreamingResponse:
     return _respond(request.thread_id, lambda: resume_turn(request))
+
+
+@app.get("/preferences")
+def get_preferences() -> Preferences:
+    return read_preferences()
+
+
+@app.put("/preferences")
+def put_preferences(preferences: Preferences) -> Preferences:
+    return write_preferences(preferences)
 
 
 @app.get("/connections")

@@ -13,6 +13,7 @@ from ..providers import (
     DRIVE_NEEDS_APPROVAL,
     GMAIL_NEEDS_APPROVAL,
     LINKEDIN_NEEDS_APPROVAL,
+    Preferences,
     WRITE_TOOLS,
     WEB_SEARCH,
     RedactSecrets,
@@ -58,12 +59,15 @@ from ..providers import (
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
+    read_preferences,
     search_tools,
     settings,
+    write_preferences,
     web_tools,
     vault_delete,
     vault_entries,
 )
+from .bypass import asks_anyway
 from .harness import BUILT_IN_NEEDS_APPROVAL, approval_rules, harness_parts, tool_prompt
 from .session import note_tools, session_record
 from .messages import MESSAGES_TOOLS, messages_available
@@ -231,6 +235,10 @@ def resume_input(decisions: list[Decision]) -> Command:
 
 
 __all__ = [
+    "Preferences",
+    "asks_anyway",
+    "read_preferences",
+    "write_preferences",
     "MESSAGES_TOOLS",
     "messages_available",
     "folder_file",

@@ -57,6 +57,16 @@ def find_secret(label: str, domain: str) -> SecretEntry | None:
     return next((e for e in vault_entries() if e["label"] == label and e["domain"] == site), None)
 
 
+def fill_value(entry_id: str, field: str, address: str) -> str:
+    """What the browser types into a sign-in box: the password, or the saved username. For its own site only."""
+    entry, value = secret_for_site(entry_id, address)
+    if field == "password":
+        return value
+    if not entry["username"]:
+        raise VaultError(f"{entry['label']} has no username saved. Type the username with browser_type.")
+    return entry["username"]
+
+
 def secret_for_site(entry_id: str, address: str) -> tuple[SecretEntry, str]:
     """The value of one entry, released only for the exact site it was saved for.
 

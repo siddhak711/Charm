@@ -15,6 +15,9 @@ export {
 } from "../providers";
 import type { Chunk, Decision, Message, ToolCall } from "../providers";
 
+export { hasCardNumber, spotSecret, withoutSecret } from "./secrets";
+export type { SpottedSecret } from "./secrets";
+
 export type { Connections, Decision, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
 
 export function loadHistory(): Message[] {

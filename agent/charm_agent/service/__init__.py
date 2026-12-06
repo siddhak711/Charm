@@ -44,6 +44,7 @@ from ..providers import (
     drive_connected,
     drive_tools,
     files_dir,
+    folder_file,
     gmail_available,
     gmail_connect_url,
     gmail_connected,
@@ -206,6 +207,7 @@ def resume_input(decisions: list[Decision]) -> Command:
 
 
 __all__ = [
+    "folder_file",
     "WRITE_TOOLS",
     "contained",
     "ChatRequest",

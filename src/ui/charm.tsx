@@ -1,8 +1,8 @@
 // The live chat: one persistent conversation with the agent.
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { KeyRound, MoreHorizontal, Plug, Trash2, X } from "lucide-react";
-import { hasCardNumber, providerLabel, spotSecret, useChat, useConnections, useVault, withoutSecret } from "../runtime";
+import { Download, KeyRound, MoreHorizontal, Plug, Trash2, X } from "lucide-react";
+import { hasCardNumber, madeFile, providerLabel, spotSecret, useChat, useConnections, useVault, withoutSecret } from "../runtime";
 import type { ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
@@ -118,11 +118,16 @@ function ToolView({ tool, pending, accounts, onDecide, onReopen }: { tool: ToolC
   const status = failed ? "failed" : done ? "done" : "running";
   const missing = tool.output ? missingAccount(tool.output, accounts) : undefined;
   const note = tool.status === "rejected" ? "Declined" : missing ? `${missing.label} not connected` : failed ? "Failed" : tool.status === "approved" ? "Approved" : undefined;
+  const file = madeFile(tool);
   const action =
     missing && missing.state !== "connected" ? (
       <button className="btn" onClick={missing.connect}>
         Connect {missing.label}
       </button>
+    ) : file ? (
+      <a className="btn" href={file.url} download={file.name} title={`Download ${file.name}`}>
+        <Download size={14} strokeWidth={stroke} /> Download
+      </a>
     ) : undefined;
   return <ActivityRow icon={icon} title={title} status={status} note={note} action={action} detail={<Detail tool={tool} />} />;
 }

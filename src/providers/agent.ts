@@ -3,6 +3,11 @@
 import { config, threadId } from "../repo";
 import type { Chunk, Decision, Message, Provider } from "../repo";
 
+// Where the person downloads a file from the agent's files folder.
+export function fileUrl(path: string): string {
+  return `${config.agentUrl}/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; input: string }

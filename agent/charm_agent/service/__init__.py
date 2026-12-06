@@ -25,6 +25,7 @@ from ..providers import (
     SecretFill,
     Settings,
     browser_available,
+    browser_fill_tool,
     browser_sign_in,
     browser_tools,
     build_model,
@@ -60,7 +61,7 @@ from ..providers import (
     vault_entries,
 )
 from .tools import NEEDS_APPROVAL, TOOLS
-from .vault import SECRET_TOOL, VaultError, check_request, save_secret, secret_for_site
+from .vault import SECRET_TOOL, VaultError, check_request, fill_value, save_secret, secret_for_site
 
 REJECTED = "The user rejected this action. Do not retry it unless asked."
 # Built-in deepagents tools that also wait for the user.
@@ -68,9 +69,10 @@ BUILT_IN_NEEDS_APPROVAL = {"delete"}
 
 
 VAULT_PROMPT = (
-    " When a task needs a password or API key, call request_secret: it opens a secure form and pauses"
-    " for the user by itself. Never ask for a secret in chat, and never ask for card numbers. You never"
-    " see saved values. In a tool result, \"[vault secret: name]\" means a saved value was hidden from"
+    " When a task needs a password or API key that is not already in the vault (list_secrets shows what is),"
+    " call request_secret right away: it opens a secure popup and pauses for the user by itself, so never ask"
+    " whether to. The same goes when the user mentions an account or key they want you to use. Never ask for a"
+    " secret in chat, and never ask for card numbers. You never see saved values. In a tool result, \"[vault secret: name]\" means a saved value was hidden from"
     " you: the file, page, or output itself still holds the real secret. Say so, and never claim it"
     " holds only a placeholder."
 )
@@ -116,8 +118,11 @@ BROWSER_PROMPT = (
     " place an order, submit, send, delete, accept), and browser_click refuses it. For that, call"
     " browser_confirm_action directly with the control's number, its exact label and a plain description of what"
     " will happen. It pauses for the user's approval automatically, so do not ask first. Never enter a password or"
-    " payment details the user has not given you. If a site wants a sign-in, tell the user to click Open browser"
-    " and sign in there."
+    " payment details the user has not given you. At a sign-in page, the page text ends with a note on what the"
+    " vault holds for that site: follow it. Sign in with browser_fill_secret, never browser_type, and when nothing"
+    " is saved, call request_secret for that exact site without asking first. Only when the site then wants"
+    " something the vault cannot give (a code sent to a phone, a sign-in through another company), tell the user"
+    " to click Open browser and finish there."
 )
 
 
@@ -141,6 +146,8 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     if any(tool.name in BROWSER_NEEDS_APPROVAL for tool in extra_tools):
         approval |= BROWSER_NEEDS_APPROVAL
         prompt += BROWSER_PROMPT
+        # Signing in from the vault. fill_value holds the rule: the entry's own site, or nothing.
+        extra_tools = [*extra_tools, browser_fill_tool(fill_value)]
     return create_deep_agent(
         model=build_model(),
         tools=[*TOOLS, *web_tools(), *document_tools(), *search_tools(), *extra_tools],
@@ -207,6 +214,7 @@ __all__ = [
     "open_linkedin",
     "resume_input",
     "save_secret",
+    "fill_value",
     "secret_for_site",
     "settings",
     "vault_delete",

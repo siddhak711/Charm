@@ -3,7 +3,8 @@ import { useCallback, useRef, useState } from "react";
 import { loadHistory, recordDecision, recordLateSave, resetHistory, resumeTurn, runTurn } from "../service";
 import type { Decision, Message } from "../service";
 
-export { providerLabel } from "../service";
+export { hasCardNumber, providerLabel, spotSecret, withoutSecret } from "../service";
+export type { SpottedSecret } from "../service";
 export { addSecret, saveSecret, useVault } from "./vault";
 export type { VaultState } from "./vault";
 export { useConnections } from "./connections";

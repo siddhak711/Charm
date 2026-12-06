@@ -400,7 +400,7 @@ def final_request(method: str, url: str, body: str | None = None, navigation: bo
 
 # Sending to a person. Sign-in steps that "send" a code or a push to the user's own phone do not count.
 _SEND_WORDS = re.compile(
-    r"\b(?:re)?send(?:s|ing)?\b(?!\s+(?:me\s+)?(?:a\s+|an\s+|the\s+|another\s+|new\s+)*"
+    r"\b(?:re)?send(?:s|ing)?\b(?!\s+(?:me\s+)?(?:(?:a|an|the|another|new|my|duo|sms|text|email|phone|mobile|security|verification)\s+)*"
     r"(?:push|code|verification|passcode|otp|one[- ]time|login|sign[- ]in|password reset|reset|magic link|security code))"
     r"|\brepl(?:y|ies|ying)\b"
     r"|\bforward(?:s|ing)?\s+(?:this\s+|the\s+|an?\s+)?(?:e-?mail|message|mail|text)\b"

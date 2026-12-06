@@ -36,6 +36,8 @@ class HardStops(unittest.TestCase):
 
     def test_everything_else_goes_ahead(self):
         for text in (
+            "Send a Duo text passcode to the user's phone ending 3743 to sign in to NYU Brightspace Send a passcode",
+            "Send me an SMS verification code",
             "Place order",
             "Pay $42.10 for the blue mug",
             "Submit application for Barista",

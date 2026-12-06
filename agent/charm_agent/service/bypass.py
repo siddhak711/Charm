@@ -7,13 +7,14 @@ coursework, or asks for a secret (a form the user fills in, so nothing can answe
 import json
 from typing import Any
 
-from ..providers import GMAIL_NEEDS_APPROVAL, browser_page_url, hard_stop
+from ..providers import GMAIL_NEEDS_APPROVAL, browser_page_url, hard_stop, is_coursework
 from .vault import SECRET_TOOL
 
 # LinkedIn tools that send a message to someone.
 _LINKEDIN_SENDS = {"send_message", "reply_to_conversation"}
 # Calendar tools that email the guests when the event has any.
 _CALENDAR_INVITES = {"GOOGLECALENDAR_CREATE_EVENT", "GOOGLECALENDAR_PATCH_EVENT"}
+_DRIVE_PUTS = {"GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", "GOOGLEDRIVE_EDIT_FILE"}
 
 
 def _args(raw: Any) -> dict[str, Any]:
@@ -26,8 +27,9 @@ def _args(raw: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def asks_anyway(name: str, raw_args: Any) -> str | None:
-    """Why this approval waits for the user even in bypass mode, or None if it may answer itself."""
+def asks_anyway(name: str, raw_args: Any, thread_id: str) -> str | None:
+    """Why this approval waits for the user even in bypass mode, or None if it may answer itself. thread_id is
+    the chat asking: a browser action is judged by the page in that chat's own tab."""
     if name == SECRET_TOOL:
         return "it asks the user to type a secret"
     if name in GMAIL_NEEDS_APPROVAL or name in _LINKEDIN_SENDS:
@@ -35,7 +37,11 @@ def asks_anyway(name: str, raw_args: Any) -> str | None:
     args = _args(raw_args)
     if name in _CALENDAR_INVITES and args.get("attendees"):
         return "it emails the event's guests"
+    if name in _DRIVE_PUTS:
+        # Graded work in Drive is where an instructor can see it: that is handing it in.
+        said = f"{args.get('file_name', '')} {str(args.get('text_content') or args.get('content') or '')[:2000]}"
+        return "it puts coursework where an instructor may see it" if is_coursework(said) else None
     if name == "browser_confirm_action":
         said = f"{args.get('description', '')} {args.get('label', '')}"
-        return hard_stop(said, str(args.get("url") or "") or browser_page_url())
+        return hard_stop(said, str(args.get("url") or "") or browser_page_url(thread_id))
     return None

@@ -209,6 +209,13 @@ class Search(unittest.TestCase):
             with mock.patch.object(web.urllib.request, "urlopen", side_effect=OSError("network down")):
                 self.assertTrue(web.search_web("q").startswith("Error: the search did not run"))
 
+    def test_a_search_the_account_cannot_run_says_not_to_retry(self):
+        refused = web.urllib.error.HTTPError("u", 404, "Not Found", {}, io.BytesIO(b"restricted to BYOK"))
+        with self.setting("openrouter:x/y"), mock.patch.object(web.urllib.request, "urlopen", side_effect=refused):
+            said = web.search_web("q")
+        self.assertIn("not set up", said)
+        self.assertIn("Retrying will not help", said)
+
 
 if __name__ == "__main__":
     unittest.main()

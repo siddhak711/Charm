@@ -47,8 +47,8 @@ _HARNESS_DIR = Path(os.environ.get("CHARM_HARNESS_DIR", "~/.charm/harness")).exp
 _HARNESS_VERSION, _OVERLAY = _harness(_HARNESS_DIR)
 _BASE_PROMPT = os.environ.get("CHARM_AGENT_SYSTEM_PROMPT", DEFAULT_PROMPT)
 
-# The agent works on Claude Sonnet 5.5 through OpenRouter. Grading and review stay on Anthropic's models (charm_evals, charm_improve).
-_MODEL = os.environ.get("CHARM_AGENT_MODEL", "openrouter:anthropic/claude-sonnet-5.5")
+# The agent works on Claude Haiku 5.5 through OpenRouter, as do grading and review (charm_evals, charm_improve).
+_MODEL = os.environ.get("CHARM_AGENT_MODEL", "openrouter:anthropic/claude-haiku-5.5")
 # Each model service reads its own key: openrouter:<vendor>/<model> needs OpenRouter's, everything else Anthropic's.
 _KEY_NAME = "OPENROUTER_API_KEY" if _MODEL.startswith("openrouter:") else "ANTHROPIC_API_KEY"
 
@@ -61,7 +61,7 @@ settings = Settings(
     has_api_key=bool(os.environ.get(_KEY_NAME)),
     api_key_name=_KEY_NAME,
     openrouter_api_key=os.environ.get("OPENROUTER_API_KEY", ""),
-    search_model=os.environ.get("CHARM_AGENT_SEARCH_MODEL", "openai/gpt-5-nano"),
+    search_model=os.environ.get("CHARM_AGENT_SEARCH_MODEL", "anthropic/claude-haiku-5.5"),
     browser_profile=Path(os.environ.get("CHARM_AGENT_BROWSER_PROFILE", "~/.charm/browser-profile")).expanduser(),
     browser=os.environ.get("CHARM_AGENT_BROWSER", ""),
     browser_visible=os.environ.get("CHARM_AGENT_BROWSER_VISIBLE", "") not in ("", "0", "false"),

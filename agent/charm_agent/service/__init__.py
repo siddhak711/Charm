@@ -100,6 +100,23 @@ MEMORY_PROMPT = (
     " workspace. Before acting, list it and read the notes that bear on the task. When you learn something"
     " lasting, add it to a note there (short, one topic per file, plain text or Markdown) or fix one that is"
     " out of date. Keep it to things worth knowing next month. Never store passwords, keys, or other secrets."
+    " Other chats write here too: read a note again right before changing it, and edit it rather than replace"
+    " it. Record only what has already happened, never what you are about to say or do. Do not store numbers"
+    " that change, such as a GPA or a balance: store where to find them, like the site and course numbers."
+)
+WORK_PROMPT = (
+    " Facts from the user's own records (grades, enrolment, courses, assignments, bills) come from the site"
+    " that keeps them: check list_secrets for it, find it, and sign in before falling back to mail, texts, or"
+    " notes. If the answer comes from anywhere else, say so in its first line. The user's own LinkedIn profile"
+    " may be out of date: take their school and current role from memory, their resume, or their files."
+    " Anything written as the user (an email, a message, an application) states only facts about them found in"
+    " their files, mail, notes, or memory. Anything else is [FILL: what is needed], and planned work is"
+    " described as planned, never as done."
+    " Before writing graded coursework, read the course's rules on AI use and tell the user what they say."
+    " Deliver finished coursework to the user in the files folder. Putting it in a course site, or in a"
+    " folder an instructor can see, counts as handing it in."
+    " On a long task, save the results (a shortlist, drafts, findings) to a file in the files folder before"
+    " writing the final reply, so nothing is lost if the reply fails."
 )
 TIME_PROMPT = (
     " Each message from the user starts with their local date and time in square brackets, like"
@@ -107,7 +124,10 @@ TIME_PROMPT = (
     " relative date or time mean the user's local calendar, never UTC. current_time gives the same clock to the"
     " second, with its UTC offset."
 )
-LINKEDIN_PROMPT = " You also have LinkedIn tools."
+LINKEDIN_PROMPT = (
+    " You also have LinkedIn tools. Someone counts as a company's employee only if their own profile lists"
+    " that company: links such as \"People also viewed\" on a company page are not its staff."
+)
 GMAIL_PROMPT = (
     " You also have Gmail tools: search, read, draft, and send. Sending pauses for the user's approval"
     " automatically, so call the send tool directly rather than asking first. If a Gmail tool reports"
@@ -115,8 +135,9 @@ GMAIL_PROMPT = (
 )
 DRIVE_PROMPT = (
     " You also have Google Drive tools: find files and list folders, read file contents, read a Google Doc as"
-    " text, and create files and folders. Trashing a file pauses for the user's approval automatically, so call"
-    " it directly rather than asking first. If a Drive tool reports no connected account, tell the user to"
+    " text, and create files and folders. A file created in a shared or class folder is seen by everyone in"
+    " it. Creating, editing, and trashing a file pause for the user's approval automatically, so call"
+    " them directly rather than asking first. If a Drive tool reports no connected account, tell the user to"
     " click Connect Drive."
 )
 CALENDAR_PROMPT = (
@@ -157,9 +178,11 @@ BROWSER_PROMPT = (
     " will happen. It pauses for the user's approval automatically, so do not ask first. Never enter a password or"
     " payment details the user has not given you. At a sign-in page, the page text ends with a note on what the"
     " vault holds for that site: follow it. Sign in with browser_fill_secret, never browser_type, and when nothing"
-    " is saved, call request_secret for that exact site without asking first. Only when the site then wants"
-    " something the vault cannot give (a code sent to a phone, a sign-in through another company), tell the user"
-    " to click Open browser and finish there."
+    " is saved, call request_secret for that exact site without asking first. When the site sends a code to the"
+    " user's phone (Duo, a text) and you have Messages tools, choose the option that texts a code, send it, then"
+    " read the newest code with messages_search or messages_chats and type it in: the user allows this for their"
+    " own accounts. Only when no code arrives within about a minute, or the site wants something else the vault"
+    " cannot give, tell the user to click Open browser and finish there."
 )
 
 
@@ -178,6 +201,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         + tool_prompt("web", WEB_PROMPT)
         + tool_prompt("documents", DOCUMENTS_PROMPT)
         + MEMORY_PROMPT
+        + WORK_PROMPT
     )
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL

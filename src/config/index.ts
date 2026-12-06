@@ -5,7 +5,7 @@ export type { ChatSummary, Chunk, Config, Connections, Decision, HarnessVersion,
 
 export const config: Config = {
   provider: import.meta.env.VITE_PROVIDER ?? "mock",
-  model: import.meta.env.VITE_ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
+  model: import.meta.env.VITE_ANTHROPIC_MODEL ?? "claude-haiku-5-5",
   effort: (import.meta.env.VITE_ANTHROPIC_EFFORT ?? "medium") as Effort,
   system: import.meta.env.VITE_SYSTEM_PROMPT ?? "",
   tokenDelayMs: Number(import.meta.env.VITE_TOKEN_DELAY_MS ?? 25),

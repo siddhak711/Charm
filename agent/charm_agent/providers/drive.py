@@ -15,7 +15,9 @@ DRIVE_TOOLS = [
     "GOOGLEDRIVE_EDIT_FILE",  # Replace the text content of a non-Google-native file.
     "GOOGLEDRIVE_TRASH_FILE",
 ]
-DRIVE_NEEDS_APPROVAL = {"GOOGLEDRIVE_TRASH_FILE"}
+# Creating and editing ask too: a file in a shared or class folder is seen by everyone in it. In bypass
+# mode they answer themselves unless the file looks like coursework.
+DRIVE_NEEDS_APPROVAL = {"GOOGLEDRIVE_TRASH_FILE", "GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", "GOOGLEDRIVE_EDIT_FILE"}
 # Everything that changes Drive. Evals record these instead of running them.
 DRIVE_WRITES = {"GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", "GOOGLEDRIVE_CREATE_FOLDER", "GOOGLEDRIVE_EDIT_FILE", "GOOGLEDRIVE_TRASH_FILE"}
 

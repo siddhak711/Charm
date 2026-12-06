@@ -73,25 +73,40 @@ class HardStops(unittest.TestCase):
 
 class AsksAnyway(unittest.TestCase):
     def test_what_waits_for_the_user(self):
-        self.assertIsNotNone(bypass.asks_anyway("request_secret", "{}"))
-        self.assertIsNotNone(bypass.asks_anyway("GMAIL_SEND_EMAIL", json.dumps({"to": "a@b.co"})))
-        self.assertIsNotNone(bypass.asks_anyway("send_message", "{}"))
+        self.assertIsNotNone(bypass.asks_anyway("request_secret", "{}", "t"))
+        self.assertIsNotNone(bypass.asks_anyway("GMAIL_SEND_EMAIL", json.dumps({"to": "a@b.co"}), "t"))
+        self.assertIsNotNone(bypass.asks_anyway("send_message", "{}", "t"))
         invite = {"summary": "Sync", "attendees": ["a@b.co"]}
-        self.assertIsNotNone(bypass.asks_anyway("GOOGLECALENDAR_CREATE_EVENT", json.dumps(invite)))
+        self.assertIsNotNone(bypass.asks_anyway("GOOGLECALENDAR_CREATE_EVENT", json.dumps(invite), "t"))
         confirm = {"description": "Submit HW 4 on Gradescope", "element": "3", "label": "Submit"}
-        self.assertIsNotNone(bypass.asks_anyway("browser_confirm_action", json.dumps(confirm)))
+        self.assertIsNotNone(bypass.asks_anyway("browser_confirm_action", json.dumps(confirm), "t"))
         on_course = {"description": "Press it", "label": "Submit", "url": "https://www.gradescope.com/x"}
-        self.assertIsNotNone(bypass.asks_anyway("browser_confirm_action", json.dumps(on_course)))
+        self.assertIsNotNone(bypass.asks_anyway("browser_confirm_action", json.dumps(on_course), "t"))
         on_mail = {"description": "Delete the spam thread", "label": "Delete", "url": "https://mail.google.com/x"}
-        self.assertIsNone(bypass.asks_anyway("browser_confirm_action", json.dumps(on_mail)))
+        self.assertIsNone(bypass.asks_anyway("browser_confirm_action", json.dumps(on_mail), "t"))
 
     def test_what_answers_itself(self):
-        self.assertIsNone(bypass.asks_anyway("GOOGLEDRIVE_TRASH_FILE", "{}"))
-        self.assertIsNone(bypass.asks_anyway("delete", "{}"))
-        self.assertIsNone(bypass.asks_anyway("GOOGLECALENDAR_CREATE_EVENT", json.dumps({"summary": "Gym"})))
+        self.assertIsNone(bypass.asks_anyway("GOOGLEDRIVE_TRASH_FILE", "{}", "t"))
+        self.assertIsNone(bypass.asks_anyway("delete", "{}", "t"))
+        self.assertIsNone(bypass.asks_anyway("GOOGLECALENDAR_CREATE_EVENT", json.dumps({"summary": "Gym"}), "t"))
         with mock.patch.object(bypass, "browser_page_url", return_value="https://shop.example.com/cart"):
             pay = {"description": "Pay $12 for one mug", "element": "4", "label": "Place order"}
-            self.assertIsNone(bypass.asks_anyway("browser_confirm_action", json.dumps(pay)))
+            self.assertIsNone(bypass.asks_anyway("browser_confirm_action", json.dumps(pay), "t"))
+
+    def test_coursework_put_in_drive_waits_and_other_files_do_not(self):
+        essay = {"file_name": "Assignment5_Joy_List", "text_content": "Joy is a list of small things.", "parent_id": "f1"}
+        self.assertIsNotNone(bypass.asks_anyway("GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", json.dumps(essay), "t"))
+        draft = {"file_id": "x", "content": "WRM midterm essay draft, second pass"}
+        self.assertIsNotNone(bypass.asks_anyway("GOOGLEDRIVE_EDIT_FILE", json.dumps(draft), "t"))
+        notes = {"file_name": "Hone outreach shortlist", "text_content": "Five people to write to."}
+        self.assertIsNone(bypass.asks_anyway("GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", json.dumps(notes), "t"))
+
+    def test_the_page_judged_is_the_one_in_the_chat_asking(self):
+        pages = {"homework": "https://www.gradescope.com/courses/1", "shopping": "https://shop.example.com/cart"}
+        with mock.patch.object(bypass, "browser_page_url", side_effect=lambda chat: pages.get(chat, "")):
+            submit = json.dumps({"description": "Press it", "element": "4", "label": "Submit"})
+            self.assertIsNotNone(bypass.asks_anyway("browser_confirm_action", submit, "homework"))
+            self.assertIsNone(bypass.asks_anyway("browser_confirm_action", submit, "shopping"))
 
 
 class SavedSwitch(unittest.TestCase):
@@ -186,6 +201,14 @@ class AutoApprove(unittest.TestCase):
         self.assertEqual([e.get("text") for e in events], ["working", "done"])
         self.assertEqual(len(inputs), 2)
         self.assertEqual(inputs[1].resume["decisions"], [{"type": "approve"}])
+
+    def test_the_page_judged_is_the_tab_of_the_chat_running_the_turn(self):
+        submit = {**self.PAY, "input": json.dumps({"description": "Press it", "label": "Submit"})}
+        pages = {"t": "https://www.gradescope.com/courses/1"}
+        with mock.patch("charm_agent.service.bypass.browser_page_url", side_effect=lambda chat: pages.get(chat, "")):
+            events, inputs = self.run_turn([submit], on=True)
+        self.assertEqual(events[-1], submit)
+        self.assertEqual(len(inputs), 1)
 
     def test_off_the_user_is_asked(self):
         events, inputs = self.run_turn([self.PAY], on=False)

@@ -40,7 +40,7 @@ AGENT_READS: tuple[str, ...] = ("prompt.md", "tools/", "skills/", "memory/", "ap
 def judge_model() -> str:
     """Read when asked, not at import: .env.local is loaded by the agent's own config,
     which runs after this module is imported. An import-time read would miss it."""
-    return os.environ.get("CHARM_EVAL_JUDGE_MODEL", "openrouter:anthropic/claude-opus-5.5")
+    return os.environ.get("CHARM_EVAL_JUDGE_MODEL", "openrouter:anthropic/claude-haiku-5.5")
 
 
 def rebuild_model() -> str:
@@ -63,7 +63,7 @@ def issues_path() -> Path:
 def stand_in_model() -> str:
     """Plays the user (the director) and the accounts (tool calls a recording does not cover)
     in a replay. Read when asked, for the same reason as judge_model."""
-    return os.environ.get("CHARM_EVAL_STAND_IN_MODEL", "openrouter:anthropic/claude-sonnet-5.5")
+    return os.environ.get("CHARM_EVAL_STAND_IN_MODEL", "openrouter:anthropic/claude-haiku-5.5")
 
 
 # List prices, US dollars per million tokens. A model is matched by the start of its name, so a
@@ -73,6 +73,8 @@ def stand_in_model() -> str:
 PRICES: dict[str, Price] = {
     # Anthropic's prices, the same through OpenRouter (checked December 2026).
     "claude-sonnet-5-5": Price(input=2.0, output=10.0, cache_read=0.10, cache_write=2.50, cache_write_1h=4.0),
+    # Haiku's price for prompts under 100k tokens; above that OpenRouter charges five times as much.
+    "claude-haiku-5-5": Price(input=0.10, output=0.50, cache_read=0.01, cache_write=0.125, cache_write_1h=0.20),
     "claude-opus-5-5": Price(input=4.0, output=20.0, cache_read=0.20, cache_write=5.0, cache_write_1h=8.0),
     # OpenRouter's price (December 2026). DeepSeek caches on its own and charges no write fee:
     # a cache write is billed as ordinary input.

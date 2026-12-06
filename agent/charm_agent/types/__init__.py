@@ -37,9 +37,10 @@ class ApprovalEvent(TypedDict):
     input: str
 
 
-class ErrorEvent(TypedDict):
+class ErrorEvent(TypedDict, total=False):
     type: Literal["error"]
     message: str
+    detail: str  # The chain of causes, with the address each one was calling.
 
 
 SecretKind = Literal["password", "api_key", "other"]

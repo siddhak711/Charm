@@ -42,7 +42,10 @@ uv run --directory agent playwright install chromium
 
 ## The vault
 
-When a task needs a password or API key, the agent opens a form in the chat instead of asking for it in a message. What you type goes straight to the agent server, is saved encrypted in `~/.charm/vault`, and is never shown to the model, kept in the conversation, or sent back to the page. Each secret is tied to the one site you saved it for and cannot be used anywhere else. Card numbers are refused. The Vault button lists what is saved, adds entries by hand, and removes them.
+Charm asks for passwords and API keys by itself; nobody has to open the vault first. When a task needs one that is not saved, the agent opens a popup over the chat at once, without asking whether to. What you type goes straight to the agent server, is saved encrypted in `~/.charm/vault`, and is never shown to the model, kept in the conversation, or sent back to the page. Each secret is tied to the one site you saved it for and cannot be used anywhere else. Card numbers are refused. The Vault button lists what is saved, adds entries by hand, and removes them.
+
+- **Sign-in pages.** When the agent's browser reaches a page with a password box, the page text it reads ends with a note: what the vault holds for that site, or an instruction to call `request_secret` for it. With a saved entry the agent signs in with `browser_fill_secret`; you are asked only when nothing is saved. `browser_type` refuses password boxes, so a password reaches a page only from the vault.
+- **Secrets typed into chat.** Before a message is sent, the page looks for a password ("my github password is ...") or an API key (OpenAI, Anthropic, GitHub, Stripe, AWS and others, by shape). If it finds one, the message is held, the message box is locked, and a popup offers to save it to the vault. Everything from the secret to the end of its line is held back, so every word of a passphrase is covered whatever punctuation it holds, along with every copy of the value you save; the message then goes out with that part replaced by `[saved in the vault as "name"]`. "Not a secret" sends the message as written. A message with a card number in it is not sent. `npm run test:web` tests this.
 
 As a backstop, every tool result is scrubbed before the model reads it: a saved value, plain, URL-encoded, or base64-encoded, is replaced with `[vault secret: name]`. Values under 4 characters are not scrubbed.
 
@@ -50,7 +53,7 @@ The key sits on the same disk as the data, so the encryption protects a copied o
 
 ### Using a secret from a tool
 
-Nothing uses a saved secret yet. A tool that fills a sign-in page must follow these rules:
+`browser_fill_secret` is the one tool that does this. It, and any tool after it, must follow these rules:
 
 - Get the value only from `secret_for_site(entry_id, page_address)` in `agent/charm_agent/service/vault.py`. It refuses any site but the one the secret was saved for. Pass the address the page is really on, not one the model supplied.
 - Type the value straight into the page. Never return it, log it, or put it in an event.

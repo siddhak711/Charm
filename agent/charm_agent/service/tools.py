@@ -25,7 +25,8 @@ def approval_test(note: str) -> str:
 def request_secret(label: str, kind: str, domain: str) -> str:
     """Ask the user to type a password or API key into Charm's secure vault form.
 
-    Use this whenever a task needs a secret. Never ask for one in chat. The turn pauses until
+    Use this whenever a task needs a secret that is not saved yet, right away: the user gets a popup,
+    so do not ask first. Never ask for one in chat. The turn pauses until
     the user saves or declines. You never see the value: you get back a vault entry id.
 
     label: a short name the user will recognise, like "GitHub login".

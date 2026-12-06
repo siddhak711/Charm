@@ -15,13 +15,14 @@ import json
 import re
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urldefrag, urlsplit
 
 from langchain.tools import tool
 
-from ..repo import settings
+from ..repo import settings, vault_entries
 from ._files import inside, shown
 from ._net import Gatekeeper, refuse_url
 from ._page import DESCRIBE_JS, FINAL_LABEL, SNAPSHOT_JS, final_request
@@ -50,6 +51,15 @@ GATE_SECONDS = 30  # How long an approved action may take to reach the site.
 SIGN_IN_TIMEOUT = 900
 
 _SCRIPT_ARG = {"final": FINAL_LABEL}
+# A password box as the page text shows it: [12 textbox password "Password"].
+_PASSWORD_BOX = re.compile(r"\[\d+ textbox password\b")
+# Whether a box the vault filled is still on the page with something in it. Such a page is never photographed.
+_STILL_FILLED_JS = "(el) => el.isConnected && !!el.value"
+# The heading the page text gives an embedded frame: --- embedded frame (accounts.example.com) ---
+_FRAME_HEADING = re.compile(r"^--- embedded frame \((.*)\) ---$")
+# Answers (vault entry id, "password" or "username", the address of the page the box is on) with the value.
+Reveal = Callable[[str, str, str], str]
+
 INSTALL = "The browser could not start. Install it once with: uv run --directory agent playwright install chromium"
 
 
@@ -111,6 +121,9 @@ class Browser:
         self._head = ""
         self._gate = 0.0  # Until this moment an approved action is under way and final requests pass.
         self._login = 0.0  # Until this moment a sign-in form may post.
+        # The password boxes the vault filled, each with its frame and that frame's address at the time, while any
+        # may still hold a value.
+        self._filled: list[tuple[Any, Any, str]] = []
         self._blocked: list[str] = []
         self._notes: list[str] = []
         self._hosts: dict[str, str | None] = {}
@@ -184,6 +197,7 @@ class Browser:
     def _forget(self) -> None:
         self._play = self._context = self._page = None
         self._seen, self._text = ("", []), ""
+        self._filled = []
 
     async def close(self) -> None:
         if self._loop is not asyncio.get_running_loop():
@@ -404,7 +418,49 @@ class Browser:
         piece, following = _chunk(self._text, offset, PAGE_CHARS)
         if not piece:
             return f"{self._head}\n\n(no text{' past that offset' if offset else ' on this page'})"
-        return f"{self._head}\n\n{piece}" + (_more(self._text, following) if following else "")
+        note = self._sign_in_note(self._text) if offset == 0 else ""
+        return f"{self._head}\n\n{piece}" + (_more(self._text, following) if following else "") + note
+
+    def _password_hosts(self) -> list[str]:
+        """The sites whose password boxes are on the page. A box in an embedded frame belongs to the frame's site,
+        which is the site the vault will release a value for."""
+        page = (urlsplit(self._seen[0]).hostname or "").lower().rstrip(".")
+        host, hosts = page, []
+        for line in self._seen[1]:
+            heading = _FRAME_HEADING.match(line)
+            if heading:
+                host = heading.group(1).lower().rstrip(".")
+            elif line.startswith("--- "):
+                host = page  # The page's own header or footer follows the frames.
+            elif _PASSWORD_BOX.search(line) and host and host not in hosts:
+                hosts.append(host)
+        return hosts
+
+    def _sign_in_note(self, text: str) -> str:
+        """At a sign-in page, what the vault holds for the site, so the agent signs in or asks without being told."""
+        if not _PASSWORD_BOX.search(text):
+            return ""
+        return "".join(self._host_note(host) for host in self._password_hosts())
+
+    @staticmethod
+    def _host_note(host: str) -> str:
+        if "." not in host:
+            return ""
+        saved = [e for e in vault_entries() if e["domain"] == host and e["kind"] == "password"]
+        if saved:
+            listed = "; ".join(
+                f'"{e["label"]}" ({e["id"]}' + (f', username {e["username"]}' if e["username"] else "") + ")" for e in saved
+            )
+            return (
+                f"\n\n[Sign-in page for {host}. Saved in the vault for this site: {listed}. If the task needs this"
+                " sign-in, sign in now without asking: browser_fill_secret the username, then the password, then press"
+                " the sign-in button.]"
+            )
+        return (
+            f"\n\n[Sign-in page for {host}, and nothing is saved in the vault for it. If the task needs this sign-in,"
+            f' call request_secret(label="{host} login", kind="password", domain="{host}") now, without asking first:'
+            " the user gets a popup. Then sign in with browser_fill_secret.]"
+        )
 
     async def _settle(self) -> None:
         await asyncio.sleep(0.25)  # Long enough for a click to start a page load.
@@ -428,7 +484,7 @@ class Browser:
             return "\n".join([*parts, "Nothing visible on the page changed."])
         piece, following = _chunk(fresh, 0, CHANGE_CHARS)
         tail = "\n[More changed than is shown. browser_read() returns the whole page.]" if following else ""
-        return "\n".join([*parts, "New on the page:", piece + tail])
+        return "\n".join([*parts, "New on the page:", piece + tail]) + self._sign_in_note(fresh)
 
     async def _find(self, element: str) -> Any:
         number = re.search(r"\d+", str(element))
@@ -526,6 +582,11 @@ class Browser:
     async def _do_type(self, element: str, text: str, press_enter: bool) -> str:
         control = await self._find(element)
         info = await self._describe(control)
+        if info["type"] == "password":
+            return (
+                f'Not typed: [{element}] is a password box. Passwords come only from the vault: use'
+                " browser_fill_secret, or request_secret first if nothing is saved for this site."
+            )
         self._shut_gate()
         if info["typed"]:  # A suggestion list only answers real key presses.
             await control.fill("", timeout=6_000)
@@ -595,7 +656,30 @@ class Browser:
             await asyncio.sleep(seconds)
         return await self._after(did)
 
+    async def _secret_on_page(self) -> bool:
+        """Whether a box the vault filled may still be on the screen with its value. Each box is checked itself,
+        wherever it is: any frame, inside a shadow root. When a box cannot be checked, it counts as still there,
+        unless its frame is gone or has since loaded another address: then the page on screen is a new one."""
+        if not self._filled:
+            return False
+        await self._settle()  # A page still loading may show the old document.
+        still = []
+        for box, frame, address in self._filled:
+            try:
+                if await box.evaluate(_STILL_FILLED_JS):
+                    still.append((box, frame, address))
+            except Exception:
+                if not frame.is_detached() and urldefrag(frame.url)[0] == urldefrag(address)[0]:
+                    still.append((box, frame, address))  # Cannot tell. Assume the value is showing.
+        self._filled = still
+        return bool(still)
+
     async def _do_screenshot(self) -> Any:
+        if await self._secret_on_page():
+            return (
+                "Error: no screenshot while a value from the vault is filled in on the page: the picture could show it."
+                " Use browser_read, or take the screenshot once the sign-in is done."
+            )
         picture = await self._page.screenshot(type="jpeg", quality=60, scale="css")
         if settings.model.startswith("anthropic:") or (":" not in settings.model and settings.model.startswith("claude")):
             return [
@@ -607,6 +691,36 @@ class Browser:
         target.parent.mkdir(exist_ok=True)
         target.write_bytes(picture)
         return f"This model cannot look at pictures from tools. The screenshot is saved for the user at {shown(target)}."
+
+    async def _do_fill_secret(self, entry_id: str, element: str, field: str, reveal: Reveal) -> str:
+        if field not in ("password", "username"):
+            return 'Error: field must be "password" or "username".'
+        control = await self._find(element)
+        info = await self._describe(control)
+        if field == "password" and info["type"] != "password":
+            return f'Error: [{element}] "{info["label"][:80]}" is not a password box. A password goes only into one.'
+        if field == "username" and (info["tag"] != "input" or info["type"] not in ("text", "email", "tel")):
+            return f'Error: [{element}] "{info["label"][:80]}" is not a box for a username or email.'
+        # The address of the document the box is in, which for a box in an embedded frame is the frame's own.
+        address = await control.evaluate("(el) => el.ownerDocument.location.href")
+        try:
+            value = reveal(entry_id, field, address)
+        except ValueError as error:  # The vault refused: wrong site, no such entry. The message holds no value.
+            return f"Error: {error}"
+        self._shut_gate()
+        try:
+            if field == "password":
+                box = await control.element_handle(timeout=6_000)
+                frame = await box.owner_frame()
+                self._filled.append((box, frame, frame.url))
+                await box.fill(value, timeout=6_000)
+            else:
+                await control.fill(value, timeout=6_000)
+        except Exception:  # Its message could carry the value. Say only what failed.
+            return f'Error: [{element}] could not be filled in. Call browser_read to see the page as it is.'
+        finally:
+            value = ""
+        return await self._after(f'Filled the saved {field} into "{info["label"][:80]}".')
 
     async def _do_confirm(self, description: str, element: str, label: str, url: str) -> str:
         if bool(element.strip()) == bool(url.strip()):
@@ -716,6 +830,23 @@ def browser_tools(saved_profile: bool = True) -> list[Any]:
         browser_screenshot,
         browser_confirm_action,
     ]
+
+
+def browser_fill_tool(reveal: Reveal) -> Any:
+    """The tool that types a saved vault value into the page. reveal holds the vault's rules: it gets the real
+    address of the page the box is on and refuses any site but the one the entry was saved for."""
+
+    @tool
+    async def browser_fill_secret(entry_id: str, element: str, field: str = "password") -> str:
+        """Type a value saved in the vault into a box on the current page, for signing in. entry_id is the vault
+        entry (from the sign-in note on the page, list_secrets or request_secret). field is "username" or
+        "password". It works only on the site the entry was saved for, and you never see the value. If nothing is
+        saved for the site, call request_secret first."""
+        if _browser is None:
+            return "Error: the browser is not running. Open the sign-in page first."
+        return await _browser.run("fill_secret", entry_id, element, field, reveal)
+
+    return browser_fill_secret
 
 
 async def close_browser() -> None:

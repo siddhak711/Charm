@@ -178,6 +178,20 @@ class Turn(unittest.TestCase):
         self.assertIn("[vault secret: name]", service.VAULT_PROMPT)
         self.assertIn("still holds the real secret", service.VAULT_PROMPT)
 
+    def test_a_sign_in_box_gets_a_value_only_on_its_own_site(self):
+        value = "shop-" + SECRET
+        entry = save_secret("Shop login", "password", "shop.example.com", "ada", value)
+        self.addCleanup(vault_delete, entry["id"])
+        self.assertEqual(service.fill_value(entry["id"], "password", "https://shop.example.com/login"), value)
+        self.assertEqual(service.fill_value(entry["id"], "username", "https://shop.example.com/login"), "ada")
+        for elsewhere in ["https://shop.example.com.evil.net/login", "https://evil.net/?next=shop.example.com"]:
+            with self.assertRaises(VaultError):
+                service.fill_value(entry["id"], "password", elsewhere)
+        bare = save_secret("Other login", "password", "other.example.com", "", "other-" + SECRET)
+        self.addCleanup(vault_delete, bare["id"])
+        with self.assertRaises(VaultError):  # No username saved: nothing to fill.
+            service.fill_value(bare["id"], "username", "https://other.example.com/")
+
     def test_card_request_gets_no_form(self):
         events = self._start({"label": "Visa", "kind": "card", "domain": "shop.example.com"})
         self.assertFalse(any(e["type"] == "secret_request" for e in events))

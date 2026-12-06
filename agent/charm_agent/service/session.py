@@ -12,13 +12,17 @@ from ..providers import SessionRecord, session_clock, settings
 MEMORY_CAP = 200_000
 
 _tools: list[str] = []
+_waits: list[str] = []
+_prompt = ""
 
 
-def note_tools(bound: list[Any]) -> None:
-    """Remember the tools the agent was just built with. Each entry is a function, a tool object or a provider tool dict."""
-    global _tools
+def note_tools(bound: list[Any], waits: set[str] | None = None, prompt: str = "") -> None:
+    """Remember the agent just built: its tools (each a function, a tool object or a provider tool
+    dict), the ones that wait for the user, and its instructions."""
+    global _tools, _waits, _prompt
     names = (t.get("name") if isinstance(t, dict) else getattr(t, "name", None) or getattr(t, "__name__", None) for t in bound)
     _tools = sorted({n for n in names if isinstance(n, str)})
+    _waits, _prompt = sorted(waits or ()), prompt
 
 
 @functools.cache
@@ -71,4 +75,21 @@ def session_record() -> tuple[SessionRecord, list[str]]:
     }, left_out
 
 
-__all__ = ["MEMORY_CAP", "SessionRecord", "note_tools", "read_memory", "session_record"]
+def harness_view(version: dict[str, list[str]]) -> dict[str, Any]:
+    """What the Harness tab shows: the agent as built now. version: what the harness version in
+    use changes, and the file tools deepagents adds by itself."""
+    record, left_out = session_record()
+    return {
+        "model": record["model"],
+        "harness_version": record["harness_version"],
+        "git_sha": record["git_sha"],
+        "tools": record["tools"],
+        "waits": list(_waits),
+        "instructions": _prompt,
+        "memory": record["memory"],
+        "memory_left_out": left_out,
+        **version,
+    }
+
+
+__all__ = ["MEMORY_CAP", "SessionRecord", "harness_view", "note_tools", "read_memory", "session_record"]

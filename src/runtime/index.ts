@@ -8,8 +8,10 @@ export type { SpottedSecret } from "../service";
 export { addSecret, saveSecret, useVault } from "./vault";
 export type { VaultState } from "./vault";
 export { useConnections } from "./connections";
+export { STAGES, useHarness } from "./harness";
+export type { HarnessState } from "./harness";
 export type { ConnectionsState } from "./connections";
-export type { ChatSummary, Decision, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../service";
+export type { ChatSummary, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../service";
 
 export interface Chat {
   messages: Message[];

@@ -47,10 +47,15 @@ export default defineConfig(({ mode }) => {
   // grading and review. VITE_PROVIDER picks another: "anthropic" (the bare model) or "mock" (a fake model).
   const provider = env.VITE_PROVIDER || (key || env.OPENROUTER_API_KEY ? "agent" : "mock");
   const agentPort = env.CHARM_AGENT_PORT || "8123";
+  const improvePort = env.CHARM_IMPROVE_PORT || "8124";
   const agentProxy: Record<string, ProxyOptions> = {
     "/api/agent": {
       target: `http://127.0.0.1:${agentPort}`,
       rewrite: (path) => path.slice("/api/agent".length),
+    },
+    "/api/improve": {
+      target: `http://127.0.0.1:${improvePort}`,
+      rewrite: (path) => path.slice("/api/improve".length),
     },
   };
   return {

@@ -1,6 +1,7 @@
 """Layer 7: interface. The command line. Imports: runtime."""
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -43,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     loop.add_argument("--attempts", type=int, default=3, help="changes to try per issue before it needs you (default 3)")
     loop.add_argument("--dry-run", action="store_true", help="say what would run; run nothing")
     commands.add_parser("status", help="issues by status, what needs you first")
+    serve = commands.add_parser("serve", help="serve the loop to the web app's Harness tab")
+    serve.add_argument("--port", type=int, default=int(os.environ.get("CHARM_IMPROVE_PORT", "8124")))
     args = parser.parse_args(argv)
 
     try:
@@ -73,6 +76,10 @@ def main(argv: list[str] | None = None) -> int:
             cycle(issue_id=args.issue, limit=args.limit, budget=args.budget, attempts=args.attempts, dry_run=args.dry_run, say=print)
         elif args.command == "status":
             _status(ranked(load_issues()))
+        elif args.command == "serve":
+            import uvicorn
+
+            uvicorn.run("charm_improve.interface.http:app", host="127.0.0.1", port=args.port)
     except ImproveError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

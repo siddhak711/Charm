@@ -76,6 +76,17 @@ def tool_prompt(name: str, built_in: str) -> str:
     return f" {text}" if text else ""
 
 
+def version_changes() -> dict[str, list[str]]:
+    """What the harness version in use changes: the tool prompts it rewrites and the skills it adds."""
+    folder = _version()
+    if folder is None:
+        return {"prompts": [], "skills": []}
+    return {
+        "prompts": sorted(p.stem for p in (folder / "tools").glob("*.md") if p.stem in TOOL_PROMPTS),
+        "skills": sorted(p.parent.name for p in (folder / "skills").glob("*/SKILL.md")),
+    }
+
+
 @dataclass(frozen=True)
 class HarnessParts:
     """What build_agent hands create_deep_agent for the version in use."""
@@ -153,4 +164,5 @@ __all__ = [
     "approval_rules",
     "harness_parts",
     "tool_prompt",
+    "version_changes",
 ]

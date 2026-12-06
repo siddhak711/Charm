@@ -82,6 +82,7 @@ export interface Config {
   threadKey: string;
   chatsKey: string;
   agentUrl: string;
+  improveUrl: string;
 }
 
 // Accounts linked by a sign-in link that opens in a new tab.
@@ -95,4 +96,95 @@ export interface Connections {
   // The agent's own browser. "connecting" while its window is open for the person to sign in to sites.
   browser: { available: boolean; connecting: boolean; error: string | null };
   linkedin: { available: boolean; connected: boolean; connecting: boolean; error: string | null };
+}
+
+// The agent as built now, for the Harness tab.
+export interface HarnessView {
+  model: string;
+  harness_version: string | null;
+  git_sha: string | null;
+  tools: string[];
+  // The file and planning tools deepagents gives every agent.
+  built_in: string[];
+  // Tools that wait for the person to approve.
+  waits: string[];
+  instructions: string;
+  memory: Record<string, string>;
+  memory_left_out: string[];
+  // What the harness version in use changes: tool prompts it rewrites, skills it adds.
+  prompts: string[];
+  skills: string[];
+}
+
+// The self-improvement loop's stages, in order.
+export type LoopStage = "discover" | "reproduce" | "propose" | "replay" | "promote";
+
+export interface LoopRate {
+  passed: number;
+  scored: number;
+}
+
+// What the gate said about one proposed change after replaying it.
+export interface LoopGate {
+  decision: string;
+  reasons: string[];
+  promoted: boolean;
+  candidate_version: string | null;
+  scenarios: { id: string; role: string; verdict: string; before: LoopRate; after: LoopRate }[];
+}
+
+export interface LoopAttempt {
+  number: number;
+  // promote, held, reject, or invalid (refused before any test).
+  decision: string;
+  errors: string[];
+  // The change, written for a person to read.
+  proposal: string;
+  gate: LoopGate | null;
+}
+
+export interface LoopIssue {
+  id: string;
+  title: string;
+  problem: string;
+  why_it_matters: string;
+  evidence: { trace_id: string; quote: string }[];
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  status: string;
+  meaning: string;
+  note?: string;
+  scenarios?: { id: string; verdict: string }[];
+  cost?: { usd: number; unpriced: number };
+  attempts: LoopAttempt[];
+}
+
+export interface HarnessVersion {
+  version: string;
+  parent: string | null;
+  created_at: string;
+  rationale: string;
+}
+
+export interface LoopState {
+  traces_read: number;
+  issues: LoopIssue[];
+  versions: HarnessVersion[];
+  log: { at: string; action: string; version?: string }[];
+}
+
+export interface LoopEvent {
+  stage: LoopStage;
+  text: string;
+}
+
+// The latest run of the loop, kept after it ends.
+export interface LoopRun {
+  kind: "discover" | "cycle" | null;
+  issue: string | null;
+  events: LoopEvent[];
+  running: boolean;
+  error: string | null;
+  total: number;
 }

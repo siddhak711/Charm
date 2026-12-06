@@ -1,7 +1,7 @@
 // The live chat: one conversation with the agent per task, with a list to switch between them.
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { Check, Download, Flag, KeyRound, MessagesSquare, MoreHorizontal, Plug, SquarePen, Trash2, X } from "lucide-react";
+import { Check, Download, Flag, KeyRound, MessageSquare, MessagesSquare, MoreHorizontal, Plug, SquarePen, Trash2, Workflow, X } from "lucide-react";
 import { hasCardNumber, madeFile, providerLabel, spotSecret, useChat, useConnections, useVault, withoutSecret } from "../runtime";
 import type { Chat, ChatSummary, ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
@@ -9,6 +9,7 @@ import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from 
 import { describe, email, fields, request } from "./tools";
 import { rise } from "./studio-motion";
 import { ReportForm } from "./report";
+import { HarnessPage } from "./harness";
 import { Popup, SecretForm, SecretLine, SpottedForm, VaultContent } from "./vault";
 
 const demo = providerLabel() === "mock";
@@ -312,8 +313,22 @@ function ChatsContent({ chat, close }: { chat: Chat; close: () => void }) {
   );
 }
 
+type View = "chat" | "harness";
+const viewFromHash = (): View => (location.hash === "#harness" ? "harness" : "chat");
+
 export function Charm() {
   const chat = useChat();
+  // The page shown: the chat, or the Harness tab. Kept in the address so a reload stays put.
+  const [view, setView] = useState<View>(viewFromHash);
+  useEffect(() => {
+    const onHash = () => setView(viewFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  const show = (next: View) => {
+    history.replaceState(null, "", next === "harness" ? "#harness" : location.pathname + location.search);
+    setView(next);
+  };
   const connections = useConnections();
   const vault = useVault();
   const [draft, setDraft] = useState("");
@@ -420,21 +435,36 @@ export function Charm() {
             <span className="status" title={demo ? "Replies are simulated. Start the agent for real ones." : undefined}>
               <i className={demo ? "dot busy" : "dot"} /> {demo ? "Demo" : "Online"}
             </span>
+            {!demo && (
+              <div className="view-switch" role="tablist" aria-label="Page">
+                {(["chat", "harness"] as const).map((name) => (
+                  <button key={name} type="button" role="tab" aria-selected={view === name} className={view === name ? "view-btn on" : "view-btn"} onClick={() => show(name)}>
+                    {view === name && <motion.span className="view-pill" layoutId="view-pill" />}
+                    {name === "chat" ? <MessageSquare size={14} strokeWidth={stroke} /> : <Workflow size={14} strokeWidth={stroke} />}
+                    <span>{name === "chat" ? "Chat" : "Harness"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="top-actions">
-            {!demo && (
+            {!demo && view === "chat" && (
               <button type="button" className="top-btn" onClick={() => setReporting(true)} disabled={empty || chat.busy}>
                 <Flag size={15} strokeWidth={stroke} />
                 <span className="top-btn-label">Report issue</span>
               </button>
             )}
-            <button type="button" className="top-btn" onClick={chat.newChat} disabled={empty}>
-              <SquarePen size={15} strokeWidth={stroke} />
-              <span className="top-btn-label">New chat</span>
-            </button>
-            <Popover label="Chats" icon={<MessagesSquare size={15} strokeWidth={stroke} />} meta={chat.chats.length ? `${chat.chats.length}` : undefined}>
-              {(close) => <ChatsContent chat={chat} close={close} />}
-            </Popover>
+            {view === "chat" && (
+              <button type="button" className="top-btn" onClick={chat.newChat} disabled={empty}>
+                <SquarePen size={15} strokeWidth={stroke} />
+                <span className="top-btn-label">New chat</span>
+              </button>
+            )}
+            {view === "chat" && (
+              <Popover label="Chats" icon={<MessagesSquare size={15} strokeWidth={stroke} />} meta={chat.chats.length ? `${chat.chats.length}` : undefined}>
+                {(close) => <ChatsContent chat={chat} close={close} />}
+              </Popover>
+            )}
             <Popover label="Connections" icon={<Plug size={15} strokeWidth={stroke} />}>
               <ConnectionsContent connections={connections} />
             </Popover>
@@ -458,6 +488,9 @@ export function Charm() {
             </motion.div>
           )}
         </AnimatePresence>
+        {view === "harness" ? (
+          <HarnessPage />
+        ) : (
         <LayoutGroup>
           {empty ? (
             <Hero suggestions={SUGGESTIONS} onPick={send}>
@@ -488,7 +521,8 @@ export function Charm() {
             </main>
           )}
         </LayoutGroup>
-        {empty && notice && (
+        )}
+        {view === "chat" && empty && notice && (
           <p className="notice floating" role="alert">
             {notice}
           </p>

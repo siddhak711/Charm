@@ -29,6 +29,7 @@ from ..runtime import (
     forget_secret,
     gmail_connect_url,
     granola_connect_url,
+    harness_view,
     linkedin_ready,
     resume_turn,
     run_turn,
@@ -88,6 +89,12 @@ def download(path: str) -> FileResponse:
 @app.get("/health")
 def health() -> dict[str, object]:
     return {"ok": True, "model": settings.model, "has_api_key": settings.has_api_key, "linkedin": linkedin_ready()}
+
+
+@app.get("/harness")
+def harness() -> dict[str, object]:
+    """The agent as built now: model, tools, which ones wait for you, instructions, memory."""
+    return harness_view()
 
 
 @app.post("/chat")

@@ -340,6 +340,22 @@ def _search_events(chunk: AIMessage, seen: set[str]) -> list[Event]:
     return events
 
 
+def _cause_chain(error: BaseException) -> str:
+    """Every exception behind a failure, with the address each was talking to when it knows one:
+    a bare "ReadTimeout" names no service."""
+    found: list[str] = []
+    seen: BaseException | None = error
+    while seen is not None and len(found) < 6:
+        try:
+            request = getattr(seen, "request", None)  # httpx raises when the request was never set.
+        except RuntimeError:
+            request = None
+        where = f" [{request.method} {request.url.copy_with(query=None)}]" if request is not None else ""
+        found.append(f"{type(seen).__name__}{where}: {seen}")
+        seen = seen.__cause__ or seen.__context__
+    return " <- ".join(found)
+
+
 def _trace(thread_id: str, record: dict[str, Any]) -> bool:
     """Append one line to this conversation's trace, for the self-improvement loop (charm_improve).
     Never breaks a chat: a failed write is logged and dropped. True if the line was written."""
@@ -412,6 +428,13 @@ async def _traced(events: AsyncIterator[Event], thread_id: str) -> AsyncIterator
                     record["args"] = _args(record)
                 _trace(thread_id, record)
             yield event
+    except asyncio.CancelledError:
+        # Stopped by the user or by the server shutting down: say so, or the trace just ends mid-turn.
+        if text:
+            _trace(thread_id, {"type": "text", "text": "".join(text)})
+            text = []
+        _trace(thread_id, {"type": "stopped"})
+        raise
     finally:
         if text:
             _trace(thread_id, {"type": "text", "text": "".join(text)})
@@ -487,7 +510,8 @@ async def _stream_once(graph_input: Any, thread_id: str, pauses: list[Event]) ->
                     elif isinstance(message, ToolMessage):
                         yield {"type": "tool_result", "id": message.tool_call_id, "output": _as_text(message.content)}
     except Exception as error:  # Boundary: report every failure to the client as an event.
-        yield {"type": "error", "message": f"{type(error).__name__}: {error}"}
+        _log.exception("turn failed in %s", thread_id)
+        yield {"type": "error", "message": f"{type(error).__name__}: {error}", "detail": _cause_chain(error)}
 
 
 def run_turn(request: ChatRequest) -> AsyncIterator[Event]:

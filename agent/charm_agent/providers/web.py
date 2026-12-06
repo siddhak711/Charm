@@ -317,7 +317,10 @@ def search_web(query: str) -> str:
         with urllib.request.urlopen(request, timeout=60) as response:
             answer = json.load(response)
     except urllib.error.HTTPError as error:
-        return f"Error: the search service answered {error.code}: {error.read(300).decode(errors='replace')}"
+        said = error.read(300).decode(errors="replace")
+        if error.code in (401, 402, 403, 404):
+            return f"Error: web search is not set up on this account ({error.code}: {said}). Retrying will not help: use the browser on a search page instead."
+        return f"Error: the search service answered {error.code}: {said}"
     except Exception as error:  # Boundary: an outside service.
         return f"Error: the search did not run: {error}"
     if answer.get("error"):

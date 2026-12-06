@@ -86,13 +86,17 @@ def contained(tool: Any, record: Callable[[str, dict[str, Any]], str]) -> Any:
     return tool
 
 
+MODEL_TIMEOUT_MS = 600_000
+
+
 def build_model() -> BaseChatModel:
     """The configured model: anthropic:<model>, or openrouter:<vendor>/<model> for anything OpenRouter serves."""
     if settings.model.startswith("openrouter:"):
         # OpenRouter holds back the cost of the longest possible reply from its own credit before each
         # request, even when your own provider key pays. Uncapped, a Claude reply can need more than
         # the balance holds and every request is refused, so cap it.
-        return OpenRouterModel(model=settings.model.removeprefix("openrouter:"), max_tokens=16000)
+        # The client's own default allows 5 seconds of silence per read: long work needs a real limit.
+        return OpenRouterModel(model=settings.model.removeprefix("openrouter:"), max_tokens=16000, timeout=MODEL_TIMEOUT_MS)
     return init_chat_model(settings.model)
 
 

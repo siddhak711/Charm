@@ -70,7 +70,9 @@ BUILT_IN_NEEDS_APPROVAL = {"delete"}
 VAULT_PROMPT = (
     " When a task needs a password or API key, call request_secret: it opens a secure form and pauses"
     " for the user by itself. Never ask for a secret in chat, and never ask for card numbers. You never"
-    " see saved values."
+    " see saved values. In a tool result, \"[vault secret: name]\" means a saved value was hidden from"
+    " you: the file, page, or output itself still holds the real secret. Say so, and never claim it"
+    " holds only a placeholder."
 )
 LINKEDIN_PROMPT = " You also have LinkedIn tools."
 GMAIL_PROMPT = (

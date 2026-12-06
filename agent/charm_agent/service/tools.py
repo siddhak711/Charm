@@ -3,18 +3,13 @@
 A tool whose name is in NEEDS_APPROVAL pauses until the user approves it.
 """
 
-import os
-from datetime import datetime, timezone
-
-from ..providers import vault_entries
+from ..providers import clock_text, vault_entries
 from .vault import SECRET_TOOL, VaultError, check_request, find_secret
 
 
 def current_time() -> str:
-    """Return the current date and time, ISO 8601 with its UTC offset."""
-    # Evals set CHARM_AGENT_NOW so a task can take place on a chosen day.
-    pinned = os.environ.get("CHARM_AGENT_NOW")
-    return pinned or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    """Return the user's local date and time: ISO 8601 with its UTC offset, then the weekday and timezone."""
+    return clock_text()
 
 
 def approval_test(note: str) -> str:

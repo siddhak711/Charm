@@ -16,6 +16,7 @@ from ..providers import (
     WRITE_TOOLS,
     WEB_SEARCH,
     RedactSecrets,
+    StampTurns,
     SecretNew,
     ChatRequest,
     Decision,
@@ -76,6 +77,12 @@ VAULT_PROMPT = (
     " you: the file, page, or output itself still holds the real secret. Say so, and never claim it"
     " holds only a placeholder."
 )
+TIME_PROMPT = (
+    " Each message from the user starts with their local date and time in square brackets, like"
+    " [Sat Dec 5, 2026, 10:10 PM ET]. Take today's date from the newest one. Today, tomorrow, and every other"
+    " relative date or time mean the user's local calendar, never UTC. current_time gives the same clock to the"
+    " second, with its UTC offset."
+)
 LINKEDIN_PROMPT = " You also have LinkedIn tools."
 GMAIL_PROMPT = (
     " You also have Gmail tools: search, read, draft, and send. Sending pauses for the user's approval"
@@ -128,7 +135,7 @@ BROWSER_PROMPT = (
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
-    prompt = settings.system_prompt + VAULT_PROMPT + WEB_PROMPT + DOCUMENTS_PROMPT
+    prompt = settings.system_prompt + TIME_PROMPT + VAULT_PROMPT + WEB_PROMPT + DOCUMENTS_PROMPT
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
@@ -156,7 +163,8 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         backend=FilesystemBackend(root_dir=files_dir(), virtual_mode=True),
         interrupt_on={name: True for name in approval},
         # Whatever a tool returns, a saved secret is blanked out before the model reads it.
-        middleware=[RedactSecrets()],
+        # Every user message starts with the user's local time, so relative dates land on the right day.
+        middleware=[RedactSecrets(), StampTurns()],
         checkpointer=checkpointer,
     )
 

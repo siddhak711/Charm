@@ -47,8 +47,8 @@ _HARNESS_DIR = Path(os.environ.get("CHARM_HARNESS_DIR", "~/.charm/harness")).exp
 _HARNESS_VERSION, _OVERLAY = _harness(_HARNESS_DIR)
 _BASE_PROMPT = os.environ.get("CHARM_AGENT_SYSTEM_PROMPT", DEFAULT_PROMPT)
 
-# The agent works on DeepSeek through OpenRouter. Grading and review stay on Anthropic's models (charm_evals, charm_improve).
-_MODEL = os.environ.get("CHARM_AGENT_MODEL", "openrouter:deepseek/deepseek-v4.1-flash")
+# The agent works on Claude Sonnet 5.5 through OpenRouter. Grading and review stay on Anthropic's models (charm_evals, charm_improve).
+_MODEL = os.environ.get("CHARM_AGENT_MODEL", "openrouter:anthropic/claude-sonnet-5.5")
 # Each model service reads its own key: openrouter:<vendor>/<model> needs OpenRouter's, everything else Anthropic's.
 _KEY_NAME = "OPENROUTER_API_KEY" if _MODEL.startswith("openrouter:") else "ANTHROPIC_API_KEY"
 

@@ -174,6 +174,8 @@ def agent_backend(
     vault = Path(tempfile.mkdtemp(prefix="charm-eval-vault-")).resolve()
     atexit.register(shutil.rmtree, vault, ignore_errors=True)
     os.environ["CHARM_VAULT_DIR"] = str(vault)
+    # Eval trials are saved in the run folder; keep them out of the live-chat traces.
+    os.environ["CHARM_TRACES_DIR"] = ""
     if not accounts:
         # An empty key, set before .env.local is read, wins over the one in the file. With no
         # key the agent builds no account tools and does not tell the model it has any.

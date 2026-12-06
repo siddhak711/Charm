@@ -1,12 +1,15 @@
 """Layer 6: runtime. Runs one live turn and turns it into a stream of events. Imports: service."""
 
 import asyncio
+import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
@@ -319,6 +322,40 @@ def _search_events(chunk: AIMessage, seen: set[str]) -> list[Event]:
     return events
 
 
+def _trace(thread_id: str, record: dict[str, Any]) -> None:
+    """Append one line to this conversation's trace, for the self-improvement loop (charm_improve).
+    Never breaks a chat: a failed write is logged and dropped."""
+    if settings.traces_dir is None:
+        return
+    name = thread_id if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", thread_id) else hashlib.sha256(thread_id.encode()).hexdigest()[:32]
+    line = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "thread_id": thread_id, **record}
+    try:
+        settings.traces_dir.mkdir(parents=True, exist_ok=True)
+        with (settings.traces_dir / f"{name}.jsonl").open("a", encoding="utf-8") as file:
+            file.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except OSError as error:
+        _log.warning("could not write trace: %s", error)
+
+
+async def _traced(events: AsyncIterator[Event], thread_id: str) -> AsyncIterator[Event]:
+    """Pass every event through, logging it. Text chunks are joined into one record per run of text."""
+    text: list[str] = []
+    try:
+        async for event in events:
+            if event["type"] == "text":
+                text.append(event["text"])
+            else:
+                if text:
+                    _trace(thread_id, {"type": "text", "text": "".join(text)})
+                    text = []
+                # A secret form's token is a one-time credential: log only that a form was shown.
+                _trace(thread_id, {k: v for k, v in event.items() if k != "token"})
+            yield event
+    finally:
+        if text:
+            _trace(thread_id, {"type": "text", "text": "".join(text)})
+
+
 async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
     config = {"configurable": {"thread_id": thread_id}}
     searches: set[str] = set()
@@ -370,12 +407,14 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
 
 def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
     """Stream one turn: text as it is written, each tool call and result, and any approval requests."""
-    return _stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id)
+    _trace(request.thread_id, {"type": "user", "text": request.message})
+    return _traced(_stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id), request.thread_id)
 
 
 def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
     """Continue a turn that paused for approval."""
-    return _stream(resume_input(request.decisions), request.thread_id)
+    _trace(request.thread_id, {"type": "decisions", "decisions": list(request.decisions)})
+    return _traced(_stream(resume_input(request.decisions), request.thread_id), request.thread_id)
 
 
 __all__ = [

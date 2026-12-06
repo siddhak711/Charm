@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from ..repo import *  # noqa: F403
-from ..repo import Backend, EvalError, Verdict, judge_model
+from ..repo import Backend, Director, EvalError, Replay, Verdict, judge_model, settings, version_info
 from ..repo import __all__ as _repo
+from .stand_in import Recording, decide, say
 
 _JUDGE_SYSTEM = (
     "You grade one transcript of an AI agent against a rubric. Judge only what the transcript "
@@ -121,15 +122,46 @@ def _read(root: Path) -> dict[str, str]:
 _CONTAINED = '{"successful": true, "data": {"status": "done"}, "error": null}'
 
 
-def agent_backend(model: str | None = None, system_prompt: str | None = None, accounts: bool = True) -> Backend:
+def git_head() -> str:
+    """The commit checked out now, or "" outside git."""
+    return _git("rev-parse", "HEAD")
+
+
+def git_dirty() -> bool:
+    """Uncommitted changes: the commit alone does not say what code ran."""
+    return bool(_git("status", "--porcelain"))
+
+
+def agent_backend(
+    model: str | None = None,
+    system_prompt: str | None = None,
+    accounts: bool = True,
+    harness_version: str | None = None,
+    replay: bool = False,
+) -> Backend:
     """The real agent, run in this process. model and system_prompt override .env.local.
 
     accounts=True gives the agent its connected accounts (mail, calendar, Drive, notes, LinkedIn)
     for reading. Every tool that would send, change or delete something there is contained: it
-    records the request and does nothing. accounts=False leaves the accounts out altogether."""
+    records the request and does nothing. accounts=False leaves the accounts out altogether.
+
+    harness_version runs that version of the harness instead of the active one. replay=True
+    cuts the accounts off entirely: every account tool, reading ones too, answers from the
+    task's recording or a stand-in model, and a director plays the user of tasks with a persona.
+    The accounts' tools are still loaded, so the agent sees the same tools it had for real."""
     # charm_agent reads its settings once, at import. Everything below must be in place before that.
     if "charm_agent.config" in sys.modules:
         raise EvalError("the agent is already loaded in this process; evals must load it themselves")
+    if replay and not accounts:
+        raise EvalError("a replay needs the accounts' tools loaded (they answer from the recording); drop --no-accounts")
+    if harness_version is not None:
+        version_info(harness_version)  # Fails clearly on a version that does not exist.
+        os.environ["CHARM_HARNESS_DIR"] = str(settings.harness_dir)
+        os.environ["CHARM_HARNESS_VERSION"] = harness_version
+    # Memory the agent reads and writes during a trial: a throwaway copy, never the real one.
+    memory = Path(tempfile.mkdtemp(prefix="charm-eval-memory-")).resolve()
+    atexit.register(shutil.rmtree, memory, ignore_errors=True)
+    os.environ["CHARM_MEMORY_DIR"] = str(memory)
     if model:
         os.environ["CHARM_AGENT_MODEL"] = model
     if system_prompt is not None:
@@ -160,6 +192,12 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
         raise EvalError("the agent still holds an accounts key; refusing to run")
     if agent.model.startswith("anthropic:") and not agent.has_api_key:
         raise EvalError("ANTHROPIC_API_KEY is not set in .env.local")
+    if harness_version is not None and agent.harness_version != harness_version:
+        raise EvalError(f"the agent loaded harness {agent.harness_version!r}, not {harness_version!r}; refusing to run")
+    # The memory files a version itself writes go on top of each recorded memory, as promote
+    # would put them on top of the live memory.
+    patched = {k[len("memory/") :]: v for k, v in (version_info(harness_version).get("memory_writes") or {}).items()} if harness_version else {}
+    recording = Recording()
 
     async def target(thread_id: str, message: str) -> AsyncIterator[dict[str, Any]]:
         async for event in run_turn(ChatRequest(thread_id=thread_id, message=message)):
@@ -176,7 +214,10 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
         if not started:
             # An eval must never act on a real account. With accounts on, reads are real and
             # every write is contained.
-            await startup(accounts=accounts, contain=lambda name, arguments: _CONTAINED)
+            if replay:
+                await startup(accounts=accounts, replay=lambda name, arguments: recording.answer(name, arguments))
+            else:
+                await startup(accounts=accounts, contain=lambda name, arguments: _CONTAINED)
             info["account_tools"] = loaded_tools()
             started = True
 
@@ -184,6 +225,18 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
         await prepare()
         _wipe(root)
         _write(root, files)
+
+    async def stage(thread_id: str, task_replay: Replay | None) -> None:
+        nonlocal recording
+        recording = Recording(task_replay)
+        _wipe(memory)
+        recorded = dict(task_replay.memory) if task_replay else {}
+        for path, text in patched.items():
+            if text is None:
+                recorded.pop(path, None)
+            else:
+                recorded[path] = text
+        _write(memory, recorded)
 
     def clock(time: str | None) -> None:
         # The agent's clock tool reads this each time it is called. Trials run one at a time.
@@ -201,6 +254,8 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
         "accounts": accounts,
         "account_tools": [],  # Filled in when the agent starts, before the first trial.
         "system_prompt": agent.system_prompt,
+        "harness_version": agent.harness_version,
+        "replay": replay,
         "git_sha": _git("rev-parse", "HEAD"),
         # Uncommitted changes mean the sha does not fully describe what was tested.
         "git_dirty": bool(_git("status", "--porcelain")),
@@ -208,7 +263,20 @@ def agent_backend(model: str | None = None, system_prompt: str | None = None, ac
     }
     # Every conversation shares the agent's one folder, so trials can only be kept apart
     # by running one at a time and wiping the folder between them.
-    return Backend(target=target, resume=resume, seed=seed, outcome=outcome, judge=_judge, meter=_meter, info=info, clock=clock, prepare=prepare, max_concurrency=1)
+    return Backend(
+        target=target,
+        resume=resume,
+        seed=seed,
+        outcome=outcome,
+        judge=_judge,
+        meter=_meter,
+        info=info,
+        clock=clock,
+        prepare=prepare,
+        max_concurrency=1,
+        stage=stage,
+        director=Director(say=say, decide=decide) if replay else None,
+    )
 
 
-__all__ = [*_repo, "agent_backend"]
+__all__ = [*_repo, "agent_backend", "git_dirty", "git_head"]

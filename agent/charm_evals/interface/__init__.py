@@ -2,10 +2,13 @@
 
 import argparse
 import asyncio
+import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from ..runtime import (
+    ArmRunner,
     Backend,
     Comparison,
     EvalError,
@@ -14,8 +17,20 @@ from ..runtime import (
     Summary,
     Tokens,
     Trial,
+    active_version,
     agent_backend,
     compare,
+    init_harness,
+    list_versions,
+    promote,
+    read_log,
+    read_patch,
+    read_version,
+    replay,
+    reproduce,
+    rollback,
+    subprocess_runner,
+    version_info,
     list_runs,
     list_suites,
     load_suite,
@@ -151,6 +166,62 @@ def render_comparison(a: Manifest, b: Manifest, result: Comparison) -> str:
     return "\n".join(lines)
 
 
+def _counts(rates: dict[str, int]) -> str:
+    note = f", {rates['errors']} error" if rates["errors"] else ""
+    return f"{rates['passed']}/{rates['scored']}{note}"
+
+
+def render_gate(report: dict[str, Any]) -> str:
+    lines = [
+        f"replay     {report['id']}",
+        f"change     {report['patch']}: {report['rationale']}" if report.get("rationale") else f"change     {report['patch']}",
+        f"harness    {report['base_version']} -> {report['candidate_version']}",
+        f"decision   {report['decision'].upper()}{' (promoted, now active)' if report.get('promoted') else ''}",
+    ]
+    lines += [f"           - {reason}" for reason in report["reasons"]]
+    if report.get("ratchet_missing"):
+        lines.append(f"NOT TESTED: scenarios earlier changes fixed are gone from the scenario files: {', '.join(report['ratchet_missing'])}")
+    if report["scenarios"]:
+        lines += ["", "scenario                              role       current   with change   verdict"]
+    for s in sorted(report["scenarios"], key=lambda s: ({"origin": 0, "ratchet": 1}.get(s["role"], 2), s["task_id"])):
+        mark = " (rechecked)" if s["rechecked"] else ""
+        lines.append(f"{s['task_id'][:37]:37} {s['role']:10} {_counts(s['baseline']):9} {_counts(s['candidate']):13} {s['verdict']}{mark}")
+    if report["decision"] == "held":
+        lines += ["", f"To accept it: npm run eval -- promote {report['id']} --approve"]
+    return "\n".join(lines)
+
+
+def render_reproduce(report: dict[str, Any]) -> str:
+    lines = [f"reproduce  {report['id']} on harness {report['version']}", ""]
+    for s in report["scenarios"]:
+        lines.append(f"{s['task_id']}: {_counts(s['baseline'])} pass  {'REPRODUCED' if s['reproduced'] else 'not reproduced: the current harness handles it'}")
+    return "\n".join(lines)
+
+
+def _harness(args: argparse.Namespace) -> None:
+    if args.action == "init":
+        print(f"harness set up; {init_harness()} is active")
+    elif args.action == "list":
+        active = active_version()
+        for version in list_versions():
+            info = version_info(version)
+            print(f"{'*' if version == active else ' '} {version}\t{info['created_at']}\t{info.get('patch') or ''}\t{info.get('rationale', '')[:80]}")
+    elif args.action == "show":
+        version = args.version or active_version()
+        if not version:
+            raise EvalError("no harness set up yet; run: harness init")
+        info = version_info(version)
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+        for path, text in read_version(version).items():
+            print(f"\n--- {path}\n{text}")
+    elif args.action == "log":
+        for entry in read_log():
+            print(json.dumps(entry, ensure_ascii=False))
+    elif args.action == "rollback":
+        for note in rollback(args.version):
+            print(note)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="npm run eval --", description="Run and compare evals of the Charm agent.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -169,6 +240,26 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--tag", action="append", default=[], help="run only tasks with this tag (repeatable)")
     run.add_argument("--resume", metavar="RUN", help="finish an earlier run: redo its errored and unrun trials")
     run.add_argument("--min-score", type=float, help="exit 1 if the score is below this fraction, e.g. 0.9")
+    run.add_argument("--harness-version", help="run this harness version instead of the active one")
+    run.add_argument("--replay", action="store_true", help="answer every account tool from the task's recording or a stand-in model; never reach a real account")
+
+    again = commands.add_parser("reproduce", help="run scenarios on the active harness and say which fail there")
+    again.add_argument("scenario", nargs="+")
+    again.add_argument("--model", help="agent model (default: .env.local)")
+
+    test = commands.add_parser("replay", help="test a proposed harness change on recorded conversations, and promote it if it passes")
+    test.add_argument("patch", type=Path, help="the change, as a JSON patch file from propose")
+    test.add_argument("--model", help="agent model (default: .env.local)")
+    test.add_argument("--no-promote", action="store_true", help="gate it, but leave it for: promote")
+    test.add_argument("--timeout", type=float, default=600, help="seconds allowed per trial (default 600)")
+
+    ship = commands.add_parser("promote", help="make a replayed change the active harness")
+    ship.add_argument("replay")
+    ship.add_argument("--approve", action="store_true", help="accept a change the gate held for a person")
+
+    harness = commands.add_parser("harness", help="the versioned harness: init, list, show, log, rollback")
+    harness.add_argument("action", choices=["init", "list", "show", "log", "rollback"])
+    harness.add_argument("version", nargs="?", help="show: which version (default active). rollback: back to which (default: undo the latest promote)")
 
     report = commands.add_parser("report", help="show one run's results")
     report.add_argument("run", nargs="?", default="latest")
@@ -190,7 +281,7 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
         raise EvalError("give a suite, or --resume RUN, not both")
     if backend is None:
         prompt = args.system_prompt_file.read_text() if args.system_prompt_file else None
-        backend = agent_backend(args.model, prompt, accounts=not args.no_accounts)
+        backend = agent_backend(args.model, prompt, accounts=not args.no_accounts, harness_version=args.harness_version, replay=args.replay)
     if backend.max_concurrency and args.concurrency > backend.max_concurrency and not args.resume:
         print(f"note: running {backend.max_concurrency} trial(s) at a time, not {args.concurrency}: the agent has one files folder, shared by every conversation", file=sys.stderr)
     options = RunOptions(
@@ -221,12 +312,27 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, backend: Backend | None = None) -> int:
-    """backend is for tests. The command line always uses the real agent."""
+def main(argv: list[str] | None = None, backend: Backend | None = None, runner: ArmRunner | None = None) -> int:
+    """backend and runner are for tests. The command line always uses the real agent."""
     args = _parser().parse_args(argv)
     try:
         if args.command == "run":
             return _run(args, backend)
+        if args.command == "reproduce":
+            report = asyncio.run(reproduce(args.scenario, runner or subprocess_runner(args.model), model=args.model))
+            print(render_reproduce(report))
+            return 0
+        if args.command == "replay":
+            patch = read_patch(args.patch)
+            report = asyncio.run(replay(patch, runner or subprocess_runner(args.model, args.timeout), model=args.model, auto_promote=not args.no_promote))
+            print(render_gate(report))
+            return {"promote": 0, "held": 3}.get(report["decision"], 1)
+        if args.command == "promote":
+            print(render_gate(promote(args.replay, approve=args.approve)))
+            return 0
+        if args.command == "harness":
+            _harness(args)
+            return 0
         if args.command == "report":
             manifest, trials, summary = _load(args.run)
             if args.task:

@@ -29,9 +29,8 @@ def self_improve() -> bool:
 
 # Harness files the agent applies today. A patch touching anything else would replay as no
 # change at all, so replay refuses it. Add to this as the agent learns to read each one.
-# tools/ and skills/: charm_agent/service/harness.py reads them; they count once build_agent
-# calls it. approvals.json: not read yet. memory/: needs the agent's memory in CHARM_MEMORY_DIR.
-AGENT_READS: tuple[str, ...] = ("prompt.md",)
+# approvals.json: not read yet. memory/: needs the agent's memory in CHARM_MEMORY_DIR.
+AGENT_READS: tuple[str, ...] = ("prompt.md", "tools/", "skills/")
 
 
 def judge_model() -> str:

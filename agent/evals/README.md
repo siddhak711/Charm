@@ -108,11 +108,11 @@ npm run eval -- harness list | show [v] | log | rollback [v]
 
 **The harness** lives in `~/.charm/harness` (`CHARM_HARNESS_DIR`). It holds immutable versions in `versions/<v>/` and the active one named in `active`. Restart the agent after a promote: it reads the version at start. A version may hold:
 - `prompt.md`: appended to the system prompt.
-- `tools/<group>.md`: replaces the built-in prompt for one tool group (`vault`, `linkedin`, `gmail`, `drive`, `calendar`, `granola`, `web`, `documents`, `browser`). An empty file drops it.
+- `tools/<group>.md`: replaces the built-in prompt for one tool group (`time`, `vault`, `linkedin`, `gmail`, `drive`, `calendar`, `granola`, `web`, `documents`, `browser`). An empty file drops it.
 - `skills/<name>/SKILL.md`: an Agent Skill, offered to the agent by name. The agent reads it under `/charm-skills/` and can never change it.
 - `approvals.json`: not read by the agent yet.
 
-Replay refuses changes to any file the agent does not apply yet (see `AGENT_READS` in `charm_evals/config`), so a replay never tests a change that does nothing. Tool prompts and skills join that list once `build_agent` calls `charm_agent/service/harness.py`. `memory/` paths join once the agent's memory lives in `CHARM_MEMORY_DIR`.
+Replay refuses changes to any file the agent does not apply yet (see `AGENT_READS` in `charm_evals/config`), so a replay never tests a change that does nothing. Today that is `approvals.json` and `memory/` paths; the latter join once the agent's memory lives in `CHARM_MEMORY_DIR`.
 
 **A scenario** is a suite task with a `replay` object. Discover writes these into `evals/scenarios/*.jsonl`. Every task in a `regression` suite also takes part in every replay.
 

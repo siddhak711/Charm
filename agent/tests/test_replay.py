@@ -263,8 +263,8 @@ class Replay(Isolated):
             asyncio.run(replay(self.patch(REVISED, base="v0", patch_id="p2"), fake_runner({}), GateRules(trials=2)))
 
     def test_unread_paths_are_refused(self):
-        patch = self.patch(REVISED, extra=(("skills/ordering/SKILL.md", "x"),))
-        self.assertEqual(unread(patch), ["skills/ordering/SKILL.md"])
+        patch = self.patch(REVISED, extra=(("approvals.json", "{}"), ("skills/ordering/SKILL.md", "x")))
+        self.assertEqual(unread(patch), ["approvals.json"])
         with self.assertRaisesRegex(EvalError, "does not read"):
             asyncio.run(replay(patch, fake_runner({}), GateRules(trials=2)))
 

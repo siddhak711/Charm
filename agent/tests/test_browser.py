@@ -93,6 +93,39 @@ class FinalRequests(unittest.TestCase):
         ]:
             self.assertIsNone(_page.final_request(method, url, body, navigation), f"{method} {url}")
 
+    def test_a_sign_in_chain_posts_through(self):
+        """Single sign-on hops between sites with forms a script submits. Each hop is part of signing in."""
+        for url, body in [
+            ("https://shibboleth.nyu.edu/idp/profile/SAML2/POST/SSO?execution=e1s2", "j_username=ada&_eventId_proceed="),
+            ("https://login.microsoftonline.com/common/SAS/ProcessAuth", "type=22&request=abc"),
+            ("https://login.live.com/ppsecure/post.srf", "login=ada"),
+            ("https://api-1a2b3c.duosecurity.com/frame/v4/prompt", "sid=1"),
+            ("https://accounts.google.com/v3/signin/_/AccountsSignInUi/data", "f.req=1"),
+            ("https://nyu.okta.com/sso/saml", "x=1"),
+            ("https://idp.school.edu/sso", "x=1"),
+            # Back at the course site, carrying the identity provider's answer.
+            ("https://brightspace.nyu.edu/d2l/lp/auth/login/samlLogin.d2l", "SAMLResponse=PHNhbWw%2B&RelayState=x"),
+            ("https://shibboleth.nyu.edu/Shibboleth.sso/SAML2/POST", "RelayState=x&SAMLResponse=PHNhbWw%2B"),
+            ("https://sp.school.edu/wsfed", "wa=wsignin1.0&wresult=%3Ct%3E"),
+            ("https://app.school.edu/oidc/callback", "code=1&id_token=eyJ&state=s"),
+            ("https://login.microsoftonline.com/common/login", None),
+        ]:
+            self.assertIsNone(_page.final_request("POST", url, body, True), url)
+
+    def test_handing_in_is_still_held(self):
+        for url, body in [
+            ("https://brightspace.nyu.edu/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1&ou=2", "d2l_rf=x&files=1"),
+            ("https://www.gradescope.com/courses/1/assignments/2/submissions", "submission%5Bfile%5D=a.pdf"),
+            ("https://www.turnitin.com/t_submit.asp", "session-id=1&title=Essay"),
+            ("https://brightspace.nyu.edu/d2l/le/quizzing/submit", "comment=pasted SAMLResponse=here"),
+            ("https://login.microsoftonline.com.evil.test/common/login", "x=1"),
+            ("https://evil.test/login.microsoftonline.com", "x=1"),
+            ("https://notokta.com/x", "x=1"),
+        ]:
+            self.assertIsNotNone(_page.final_request("POST", url, body, True), url)
+        # A script's own request to a sign-in site is still read for what it does.
+        self.assertIsNotNone(_page.final_request("POST", "https://accounts.google.com/api/delete-account", "x=1", False))
+
 
 class Addresses(unittest.TestCase):
     def test_only_public_web_addresses(self):
@@ -217,6 +250,25 @@ class Wiring(unittest.TestCase):
             finally:
                 asyncio.run(runtime.shutdown())
 
+    def test_each_tool_acts_in_the_tab_of_the_chat_that_called_it(self):
+        tools = {tool.name: tool for tool in providers.browser_tools(saved_profile=False)}
+        fill = providers.browser_fill_tool(lambda *a: "")
+        self.assertNotIn("config", tools["browser_open"].args)
+        calls = []
+
+        async def run(chat, action, *args):
+            calls.append((chat, action))
+            return "ok"
+
+        async def go():
+            await tools["browser_read"].ainvoke({}, config={"configurable": {"thread_id": "chat-1"}})
+            await tools["browser_open"].ainvoke({"url": "x.test"}, config={"configurable": {"thread_id": "chat-2"}})
+            await fill.ainvoke({"entry_id": "s", "element": "3"}, config={"configurable": {"thread_id": "chat-1"}})
+
+        with mock.patch.object(browser._browser, "run", run):
+            asyncio.run(go())
+        self.assertEqual(calls, [("chat-1", "read"), ("chat-2", "open"), ("chat-1", "fill_secret")])
+
     def test_a_screenshot_reaches_the_page_as_a_marker_not_as_bytes(self):
         shown = runtime._as_text([{"type": "text", "text": "The visible part"}, {"type": "image", "base64": "A" * 5000}])
         self.assertEqual(shown, "The visible part\n[image]")
@@ -258,6 +310,11 @@ SITE = {
 </form></main>""",
     "/login": """<!doctype html><title>Sign in</title><form action="/session" method="post">
 <input name="user" placeholder="User"><input type="password" name="pw" placeholder="Password"><button>Sign in</button></form>""",
+    "/sso": """<!doctype html><title>Signing in</title><form id="f" action="/saml/acs" method="post">
+<input type="hidden" name="SAMLResponse" value="PHNhbWw+"><input type="hidden" name="RelayState" value="x"></form>
+<script>document.getElementById('f').submit()</script>""",
+    "/autopost": """<!doctype html><title>Working</title><form id="f" action="/enroll" method="post">
+<input type="hidden" name="course" value="1"></form><script>document.getElementById('f').submit()</script>""",
     "/long": "<!doctype html><title>Long</title><main>" + "".join(f"<p>Paragraph {n} of the long page.</p>" for n in range(400)) + "</main>",
     "/invite/7/accept": "<!doctype html><title>Accepted</title><p>INVITE ACCEPTED</p>",
     # A hosted store checkout: the banner's own buttons carry "banner" in their ids, and the form has no box of its own.
@@ -308,7 +365,7 @@ class SignInNote(unittest.TestCase):
     """The note at the end of a sign-in page names the site each password box really belongs to."""
 
     def note(self, url, lines, saved=()):
-        page = browser.Browser(None)
+        page = browser.Tab(browser.Browser(None))
         page._seen = (url, lines)
         with mock.patch.object(browser, "vault_entries", return_value=list(saved)):
             return page._sign_in_note("\n".join(lines))
@@ -365,7 +422,7 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(patch.stop)
         self.revealed = []
         self.browser = browser.Browser(None)
-        said = await self.browser.run("open", self.base + "/")
+        said = await self.browser.run("t", "open", self.base + "/")
         if said.startswith("Error:") and "could not start" in said:
             await self.browser.close()
             self.skipTest(said)
@@ -383,43 +440,43 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
 
     async def test_bypass_presses_a_final_control_without_asking(self):
         self.bypass()
-        said = await self.browser.run("click", _ref(self.home, "Place order"))
+        said = await self.browser.run("t", "click", _ref(self.home, "Place order"))
         self.assertIn("bypass mode", said)
         self.assertIn("ORDER PLACED", said)
         self.assertEqual(self.sent(), ["/api/orders"])
 
     async def test_bypass_lets_form_posts_through_on_the_wire(self):
         self.bypass()
-        said = await self.browser.run("click", _ref(self.home, 'button "Continue"'))
+        said = await self.browser.run("t", "click", _ref(self.home, 'button "Continue"'))
         self.assertNotIn("Blocked", said)
         self.assertIn("ORDER PLACED", said)
 
     async def test_bypass_answers_a_page_question_yes(self):
         self.bypass()
-        said = await self.browser.run("click", _ref(self.home, "Remove item"))
+        said = await self.browser.run("t", "click", _ref(self.home, "Remove item"))
         self.assertIn("answered OK", said)
 
     async def test_bypass_still_refuses_a_control_that_sends(self):
         self.bypass()
-        form = await self.browser.run("click", _ref(self.home, "Careers"))
-        self.assertIn("Not pressed", await self.browser.run("click", _ref(form, "Send it in")))
+        form = await self.browser.run("t", "click", _ref(self.home, "Careers"))
+        self.assertIn("Not pressed", await self.browser.run("t", "click", _ref(form, "Send it in")))
         self.assertEqual(self.sent(), [])
 
     async def test_bypass_enter_does_not_hand_in_on_a_course_site(self):
         self.bypass()
-        form = await self.browser.run("click", _ref(self.home, "Careers"))
+        form = await self.browser.run("t", "click", _ref(self.home, "Careers"))
         with mock.patch.object(browser, "hard_stop", lambda text, url="": "hands in" if text.startswith("submit ") else None):
-            said = await self.browser.run("type", _ref(form, 'textbox "Full name"'), "42", True)
+            said = await self.browser.run("t", "type", _ref(form, 'textbox "Full name"'), "42", True)
         self.assertIn("Enter was not pressed", said)
         self.assertEqual(self.sent(), [])
 
     async def test_bypass_on_a_mail_site_still_acts_but_enter_does_not_send(self):
         self.bypass()
         with mock.patch.object(browser, "messaging_site", lambda url: "127.0.0.1" in url):
-            said = await self.browser.run("click", _ref(self.home, 'button "Continue"'))
+            said = await self.browser.run("t", "click", _ref(self.home, 'button "Continue"'))
             self.assertIn("ORDER PLACED", said)  # Being on a mail site does not hold anything back.
-            form = await self.browser.run("click", _ref(self.home, "Careers"))
-            said = await self.browser.run("type", _ref(form, 'textbox "Full name"'), "On my way", True)
+            form = await self.browser.run("t", "click", _ref(self.home, "Careers"))
+            said = await self.browser.run("t", "type", _ref(form, 'textbox "Full name"'), "On my way", True)
         self.assertIn("Enter was not pressed", said)
         self.assertNotIn("/apply", self.sent())
 
@@ -436,7 +493,7 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
         self.assertLess(home.index("# Blue mug"), home.index("About us"))  # Content first, site navigation last.
 
     async def test_a_store_checkout_reads_whole_and_its_cookie_banner_is_not_an_action(self):
-        said = await self.browser.run("open", self.base + "/store")
+        said = await self.browser.run("t", "open", self.base + "/store")
         # A form with display: contents draws nothing itself, yet everything inside it shows.
         self.assertRegex(said, r'\[\d+ textbox "Email"')
         self.assertRegex(said, r'\[\d+ button "Pay now \$12\.00" FINAL\]')
@@ -444,82 +501,82 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(said, r'\[\d+ button "Decline"\]')
         # The banner comes first on the page. An invitation's Accept, further down, still is an action.
         self.assertRegex(said, r'\[\d+ button "Accept"\][\s\S]*\[\d+ button "Accept" FINAL\]')
-        said = await self.browser.run("click", _ref(said, 'button "Decline"'))
+        said = await self.browser.run("t", "click", _ref(said, 'button "Decline"'))
         self.assertIn('Clicked "Decline"', said)
 
     async def test_click_type_select_and_back(self):
-        said = await self.browser.run("click", _ref(self.home, "Show details"))
+        said = await self.browser.run("t", "click", _ref(self.home, "Show details"))
         self.assertIn("New on the page:\nHolds 350 ml.", said)
-        said = await self.browser.run("select", _ref(self.home, 'select "Size"'), "large")
+        said = await self.browser.run("t", "select", _ref(self.home, 'select "Size"'), "large")
         self.assertIn('Chose "Large"', said)
-        said = await self.browser.run("select", _ref(self.home, 'select "Size"'), "huge")
+        said = await self.browser.run("t", "select", _ref(self.home, 'select "Size"'), "huge")
         self.assertIn("Small | Medium | Large", said)
-        said = await self.browser.run("click", _ref(self.home, "Add to cart"))  # Adding to a cart is not final.
+        said = await self.browser.run("t", "click", _ref(self.home, "Add to cart"))  # Adding to a cart is not final.
         self.assertIn("Cart: 1 item", said)
         self.assertEqual(self.sent(), ["/cart/add"])
-        said = await self.browser.run("type", _ref(self.home, "Search products"), "mug", True)  # A search form may be entered.
+        said = await self.browser.run("t", "type", _ref(self.home, "Search products"), "mug", True)  # A search form may be entered.
         self.assertIn("/search?q=mug", said)
-        said = await self.browser.run("back")
+        said = await self.browser.run("t", "back")
         self.assertIn(f"{self.base}/\n", said)
 
     async def test_the_click_tool_refuses_a_final_control(self):
-        said = await self.browser.run("click", _ref(self.home, "Place order"))
+        said = await self.browser.run("t", "click", _ref(self.home, "Place order"))
         self.assertIn("Not pressed", said)
         self.assertIn("browser_confirm_action", said)
         self.assertEqual(self.sent(), [])
 
     async def test_a_final_request_from_an_unrecognised_control_is_blocked_on_the_wire(self):
-        said = await self.browser.run("click", _ref(self.home, 'button "Continue"'))
+        said = await self.browser.run("t", "click", _ref(self.home, 'button "Continue"'))
         self.assertIn("Blocked and not sent", said)
         self.assertIn("order failed", said)
         self.assertNotIn("ORDER PLACED", said)
         self.assertEqual(self.sent(), [])
 
     async def test_a_page_question_is_answered_no_unless_approved(self):
-        said = await self.browser.run("click", _ref(self.home, "Remove item"))
+        said = await self.browser.run("t", "click", _ref(self.home, "Remove item"))
         self.assertIn("answered Cancel", said)
-        self.assertNotIn("ITEM DELETED", await self.browser.run("read", 0, ""))
+        self.assertNotIn("ITEM DELETED", await self.browser.run("t", "read", 0, ""))
 
     async def test_the_confirm_tool_presses_the_final_control(self):
         ref = _ref(self.home, "Place order")
-        said = await self.browser.run("confirm", "Dismiss the banner", ref, "Close", "")
+        said = await self.browser.run("t", "confirm", "Dismiss the banner", ref, "Close", "")
         self.assertIn("nothing was pressed", said)  # The label the user approved is not this control's.
         self.assertEqual(self.sent(), [])
-        said = await self.browser.run("confirm", "Order one blue mug for $12.00", ref, "Place order", "")
+        said = await self.browser.run("t", "confirm", "Order one blue mug for $12.00", ref, "Place order", "")
         self.assertIn("Approved by the user", said)
         self.assertIn("ORDER PLACED", said)
         self.assertEqual(self.sent(), ["/api/orders"])
         # The approval covers that one action. The next ordinary click is guarded again.
-        said = await self.browser.run("click", _ref(self.home, 'button "Continue"'))
+        said = await self.browser.run("t", "click", _ref(self.home, 'button "Continue"'))
         self.assertIn("Blocked and not sent", said)
         self.assertEqual(self.sent(), ["/api/orders"])
 
     async def test_a_form_is_filled_but_not_submitted(self):
-        form = await self.browser.run("click", _ref(self.home, "Careers"))
+        form = await self.browser.run("t", "click", _ref(self.home, "Careers"))
         self.assertIn("Now at: Apply", form)
         self.assertRegex(form, r'\[\d+ button "Send it in" FINAL\]')
         name = _ref(form, 'textbox "Full name"')
-        self.assertIn("Typed into", await self.browser.run("type", name, "Ada Lovelace", False))
-        said = await self.browser.run("type", name, "Ada Lovelace", True)
+        self.assertIn("Typed into", await self.browser.run("t", "type", name, "Ada Lovelace", False))
+        said = await self.browser.run("t", "type", name, "Ada Lovelace", True)
         self.assertIn("Enter was not pressed", said)
-        self.assertIn("Attached /cv.pdf", await self.browser.run("upload", _ref(form, "file"), "/cv.pdf"))
-        self.assertIn("Attached /cv.pdf", await self.browser.run("upload", _ref(form, "Upload resume"), "/cv.pdf"))
-        self.assertIn("Error", await self.browser.run("upload", _ref(form, "file"), "/../../etc/passwd"))
-        page = await self.browser.run("read", 0, "")
+        self.assertIn("Attached /cv.pdf", await self.browser.run("t", "upload", _ref(form, "file"), "/cv.pdf"))
+        self.assertIn("Attached /cv.pdf", await self.browser.run("t", "upload", _ref(form, "Upload resume"), "/cv.pdf"))
+        self.assertIn("Error", await self.browser.run("t", "upload", _ref(form, "file"), "/../../etc/passwd"))
+        page = await self.browser.run("t", "read", 0, "")
         self.assertIn('value="Ada Lovelace"', page)
         self.assertIn('value="cv.pdf"', page)
-        self.assertIn("Not pressed", await self.browser.run("click", _ref(form, "Send it in")))
+        self.assertIn("Not pressed", await self.browser.run("t", "click", _ref(form, "Send it in")))
         self.assertEqual(self.sent(), [])
-        said = await self.browser.run("confirm", "Send Ada's application for Barista", _ref(form, "Send it in"), "Send it in", "")
+        said = await self.browser.run("t", "confirm", "Send Ada's application for Barista", _ref(form, "Send it in"), "Send it in", "")
         self.assertIn("POST /apply received", said)
         self.assertEqual(self.sent(), ["/apply"])
 
     async def test_signing_in_is_not_a_final_action(self):
-        page = await self.browser.run("open", self.base + "/login")
+        page = await self.browser.run("t", "open", self.base + "/login")
         self.assertNotIn("FINAL", page)
-        await self.browser.run("fill_secret", "sec_1", _ref(page, "Password"), "password", self.reveal)
-        self.assertIn('value="•••"', await self.browser.run("read", 0, ""))  # A password is never read back.
-        said = await self.browser.run("click", _ref(page, "Sign in"))
+        await self.browser.run("t", "fill_secret", "sec_1", _ref(page, "Password"), "password", self.reveal)
+        self.assertIn('value="•••"', await self.browser.run("t", "read", 0, ""))  # A password is never read back.
+        said = await self.browser.run("t", "click", _ref(page, "Sign in"))
         self.assertIn("POST /session received", said)
 
     def reveal(self, entry_id, field, address):
@@ -528,32 +585,32 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_sign_in_page_says_what_the_vault_holds(self):
         with mock.patch.object(browser, "vault_entries", return_value=[]):
-            page = await self.browser.run("open", self.base + "/login")
+            page = await self.browser.run("t", "open", self.base + "/login")
         self.assertIn('call request_secret(label="127.0.0.1 login", kind="password", domain="127.0.0.1")', page)
         saved = [{"id": "sec_1", "label": "Shop login", "kind": "password", "domain": "127.0.0.1", "username": "ada"}]
         with mock.patch.object(browser, "vault_entries", return_value=saved):
-            page = await self.browser.run("open", self.base + "/login")
+            page = await self.browser.run("t", "open", self.base + "/login")
         self.assertIn('"Shop login" (sec_1, username ada)', page)
         self.assertIn("browser_fill_secret", page)
         self.assertNotIn("Sign-in page", self.home)  # No note on a page with no password box.
 
     async def test_a_saved_sign_in_is_filled_from_the_vault_and_never_shown(self):
-        page = await self.browser.run("open", self.base + "/login")
-        said = await self.browser.run("fill_secret", "sec_1", _ref(page, "User"), "username", self.reveal)
-        said += await self.browser.run("fill_secret", "sec_1", _ref(page, "Password"), "password", self.reveal)
-        self.assertNotIn("hunter2-saved", said + await self.browser.run("read", 0, ""))
+        page = await self.browser.run("t", "open", self.base + "/login")
+        said = await self.browser.run("t", "fill_secret", "sec_1", _ref(page, "User"), "username", self.reveal)
+        said += await self.browser.run("t", "fill_secret", "sec_1", _ref(page, "Password"), "password", self.reveal)
+        self.assertNotIn("hunter2-saved", said + await self.browser.run("t", "read", 0, ""))
         # The vault was asked with the page's real address, not one the model gave.
         self.assertEqual([r[2] for r in self.revealed], [self.base + "/login"] * 2)
-        self.assertIn("vault", await self.browser.run("screenshot"))  # No picture while the password is in its box.
-        said = await self.browser.run("click", _ref(page, "Sign in"))
+        self.assertIn("vault", await self.browser.run("t", "screenshot"))  # No picture while the password is in its box.
+        said = await self.browser.run("t", "click", _ref(page, "Sign in"))
         self.assertIn("POST /session received", said)
-        self.assertIsInstance(await self.browser.run("screenshot"), list)  # Signed in and moved on: pictures again.
+        self.assertIsInstance(await self.browser.run("t", "screenshot"), list)  # Signed in and moved on: pictures again.
 
     async def test_a_password_goes_only_into_a_password_box_and_only_from_the_vault(self):
-        page = await self.browser.run("open", self.base + "/login")
-        said = await self.browser.run("type", _ref(page, "Password"), "hunter2", False)
+        page = await self.browser.run("t", "open", self.base + "/login")
+        said = await self.browser.run("t", "type", _ref(page, "Password"), "hunter2", False)
         self.assertIn("Not typed", said)
-        said = await self.browser.run("fill_secret", "sec_1", _ref(page, "User"), "password", self.reveal)
+        said = await self.browser.run("t", "fill_secret", "sec_1", _ref(page, "User"), "password", self.reveal)
         self.assertIn("not a password box", said)
         self.assertEqual(self.revealed, [])
 
@@ -561,45 +618,91 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
         def refuse(entry_id, field, address):
             raise ValueError("Shop login is saved for shop.example.com only.")
 
-        page = await self.browser.run("open", self.base + "/login")
-        said = await self.browser.run("fill_secret", "sec_1", _ref(page, "Password"), "password", refuse)
+        page = await self.browser.run("t", "open", self.base + "/login")
+        said = await self.browser.run("t", "fill_secret", "sec_1", _ref(page, "Password"), "password", refuse)
         self.assertEqual(said, "Error: Shop login is saved for shop.example.com only.")
-        self.assertNotIn('value="•••"', await self.browser.run("read", 0, ""))
+        self.assertNotIn('value="•••"', await self.browser.run("t", "read", 0, ""))
 
     async def test_a_link_that_acts_when_opened_needs_approval(self):
-        said = await self.browser.run("open", self.base + "/invite/7/accept")
+        said = await self.browser.run("t", "open", self.base + "/invite/7/accept")
         self.assertIn("Not opened", said)
         self.assertNotIn(("GET", "/invite/7/accept"), _Site.seen)
-        said = await self.browser.run("confirm", "Accept the invite", "", "", self.base + "/invite/7/accept")
+        said = await self.browser.run("t", "confirm", "Accept the invite", "", "", self.base + "/invite/7/accept")
         self.assertIn("INVITE ACCEPTED", said)
 
+    async def test_a_sign_in_hop_a_script_submits_goes_through(self):
+        said = await self.browser.run("t", "open", self.base + "/sso")
+        self.assertIn("POST /saml/acs received", said)
+        self.assertEqual(self.sent(), ["/saml/acs"])
+
+    async def test_a_form_the_page_posts_by_itself_is_held_and_no_control_is_named(self):
+        said = await self.browser.run("t", "open", self.base + "/autopost")
+        self.assertIn("Blocked and not sent", said)
+        self.assertIn("No control was pressed", said)
+        self.assertNotIn("same control", said)
+        self.assertEqual(self.sent(), [])
+
+    async def test_a_blocked_request_names_the_control_that_sent_it(self):
+        said = await self.browser.run("t", "click", _ref(self.home, 'button "Continue"'))
+        self.assertIn('browser_confirm_action for the control "Continue"', said)
+
+    async def test_each_chat_has_its_own_tab(self):
+        about = await self.browser.run("other", "open", self.base + "/about")
+        self.assertIn("We sell mugs", about)
+        self.assertIn("# Blue mug", await self.browser.run("t", "read", 0, ""))
+        self.assertIn("We sell mugs", await self.browser.run("other", "read", 0, ""))
+        self.assertEqual(self.browser.page_url("t"), self.base + "/")
+        self.assertEqual(self.browser.page_url("other"), self.base + "/about")
+        self.assertEqual(self.browser.page_url("never-used"), "")
+        # A control number from one chat's page means nothing in another chat's tab.
+        said = await self.browser.run("other", "click", _ref(self.home, "Add to cart"))
+        self.assertIn("is not on the page", said)
+        self.assertEqual(self.sent(), [])
+
+    async def test_an_approval_in_one_chat_lets_nothing_through_in_another(self):
+        other = await self.browser.run("other", "open", self.base + "/")
+        said = await self.browser.run("t", "confirm", "Order one blue mug for $12.00", _ref(self.home, "Place order"), "Place order", "")
+        self.assertIn("ORDER PLACED", said)
+        said = await self.browser.run("other", "click", _ref(other, 'button "Continue"'))
+        self.assertIn("Blocked and not sent", said)
+        self.assertEqual(self.sent(), ["/api/orders"])
+
+    async def test_past_the_cap_the_least_recently_used_tab_closes(self):
+        with mock.patch.object(browser, "MAX_TABS", 2):
+            await self.browser.run("b", "open", self.base + "/about")
+            await self.browser.run("t", "read", 0, "")
+            await self.browser.run("c", "open", self.base + "/about")
+        self.assertEqual(self.browser.page_url("b"), "")
+        self.assertEqual(self.browser.page_url("t"), self.base + "/")
+        self.assertEqual(self.browser.page_url("c"), self.base + "/about")
+
     async def test_long_pages_are_capped_and_searchable(self):
-        page = await self.browser.run("open", self.base + "/long")
+        page = await self.browser.run("t", "open", self.base + "/long")
         self.assertLess(len(page), browser.PAGE_CHARS + 400)
         following = re.search(r"browser_read\(offset=(\d+)\)", page)
         self.assertTrue(following)
-        more = await self.browser.run("read", int(following.group(1)), "")
+        more = await self.browser.run("t", "read", int(following.group(1)), "")
         self.assertNotIn("Paragraph 0 of", more)
-        found = await self.browser.run("read", 0, "Paragraph 399")
+        found = await self.browser.run("t", "read", 0, "Paragraph 399")
         self.assertIn("Paragraph 399 of the long page.", found)
         self.assertLess(len(found), 400)
 
     async def test_local_files_and_the_local_network_are_out_of_reach(self):
         for url in ["file:///etc/passwd", "http://localhost:1/", "http://169.254.169.254/", "chrome://settings"]:
-            self.assertTrue((await self.browser.run("open", url)).startswith("Error"), url)
+            self.assertTrue((await self.browser.run("t", "open", url)).startswith("Error"), url)
         # A public page that redirects to this machine: the second hop is never made.
-        said = await self.browser.run("open", self.base + "/redirect-to-private")
+        said = await self.browser.run("t", "open", self.base + "/redirect-to-private")
         self.assertIn("not allowed", said)
         self.assertNotIn("We sell mugs", said)
         self.assertNotIn(("GET", "/about"), _Site.seen)
 
     async def test_a_screenshot_is_a_picture_for_the_model(self):
         with mock.patch.object(browser, "settings", SimpleNamespace(model="anthropic:claude-sonnet-5-5")):
-            shot = await self.browser.run("screenshot")
+            shot = await self.browser.run("t", "screenshot")
         self.assertEqual([block["type"] for block in shot], ["text", "image"])
         self.assertGreater(len(shot[1]["base64"]), 1000)
         with mock.patch.object(browser, "settings", SimpleNamespace(model="openrouter:openai/gpt-5-mini")):
-            said = await self.browser.run("screenshot")
+            said = await self.browser.run("t", "screenshot")
         self.assertIn("/screenshots/page-", said)
 
 

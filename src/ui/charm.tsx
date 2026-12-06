@@ -83,7 +83,7 @@ function Detail({ tool }: { tool: ToolCall }) {
 type AccountState = ConnectionsState["accounts"][number];
 
 // Composio's toolkit names, mapped to the account the Connections menu links.
-const TOOLKITS: Record<string, AccountState["key"]> = { gmail: "gmail", googledrive: "drive", googlecalendar: "calendar", granola_mcp: "granola" };
+const TOOLKITS: Record<string, AccountState["key"]> = { gmail: "gmail", googledrive: "drive", googledocs: "drive", googlecalendar: "calendar", granola_mcp: "granola" };
 
 // The account a failed tool needed but the person has not linked, if that is why it failed.
 function missingAccount(output: string, accounts: AccountState[]): AccountState | undefined {

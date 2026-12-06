@@ -16,6 +16,7 @@ from ..providers import (
     WRITE_TOOLS,
     WEB_SEARCH,
     RedactSecrets,
+    NoteUnlinked,
     StampTurns,
     SecretNew,
     ChatRequest,
@@ -77,6 +78,15 @@ VAULT_PROMPT = (
     " you: the file, page, or output itself still holds the real secret. Say so, and never claim it"
     " holds only a placeholder."
 )
+CONNECT_PROMPT = (
+    " Be proactive about access. A user message may end with \"[Accounts not linked yet: ...]\": if the task"
+    " needs one of those, say so first, in one line, and tell the user to click Connect for it in the"
+    " Connections menu, then do whatever parts you can without it. Do not run its tools and do not quietly use a"
+    " weaker source instead. The same goes for any tool that fails because an account is not linked or a site"
+    " needs a sign-in: never report the task as done, say what is missing and how to fix it. When a task would"
+    " clearly go better with an account the user has not linked, suggest connecting it. For a website sign-in,"
+    " start it yourself (the vault, request_secret, or Open browser) rather than asking whether to."
+)
 TIME_PROMPT = (
     " Each message from the user starts with their local date and time in square brackets, like"
     " [Sat Dec 5, 2026, 10:10 PM ET]. Take today's date from the newest one. Today, tomorrow, and every other"
@@ -135,7 +145,7 @@ BROWSER_PROMPT = (
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
-    prompt = settings.system_prompt + TIME_PROMPT + VAULT_PROMPT + WEB_PROMPT + DOCUMENTS_PROMPT
+    prompt = settings.system_prompt + TIME_PROMPT + CONNECT_PROMPT + VAULT_PROMPT + WEB_PROMPT + DOCUMENTS_PROMPT
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
         prompt += LINKEDIN_PROMPT
@@ -164,7 +174,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         interrupt_on={name: True for name in approval},
         # Whatever a tool returns, a saved secret is blanked out before the model reads it.
         # Every user message starts with the user's local time, so relative dates land on the right day.
-        middleware=[RedactSecrets(), StampTurns()],
+        middleware=[RedactSecrets(), StampTurns(), NoteUnlinked()],
         checkpointer=checkpointer,
     )
 

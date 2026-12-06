@@ -157,6 +157,7 @@
 .studio .chat-list li:hover .icon-link, .studio .icon-link:focus-visible { opacity: 1; }
 .studio .icon-link:hover { color: var(--danger); }
 .studio .top-btn:disabled { opacity: 0.45; pointer-events: none; }
+.studio .top-btn.bypass-on, .studio .top-btn.bypass-on:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 
 /* Empty state */
 .studio .hero-wrap { flex: 1; display: grid; place-items: center; padding: 0 20px 12vh; }

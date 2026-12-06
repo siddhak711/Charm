@@ -10,6 +10,8 @@ export { config, deleteChat, listChats, loadMessages, newChat, openChat, saveMes
 export { accountConnectUrl, connectionsEnabled, connectLinkedin, fetchConnections, openBrowser } from "./connections";
 export { addSecret, deleteSecret, fetchSecrets, saveSecret } from "./vault";
 export { fetchHarness, fetchLoop, fetchRun, startRun } from "./harness";
+export { fetchPreferences, savePreferences } from "./preferences";
+export type { Preferences } from "./preferences";
 export type { ChatSummary, Chunk, Config, Connections, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../repo";
 
 const registry: Record<string, Provider> = { [mock.name]: mock, [anthropic.name]: anthropic, [agent.name]: agent };

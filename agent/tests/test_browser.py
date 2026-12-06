@@ -356,7 +356,10 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
         patches = [
             mock.patch.object(browser, "refuse_url", lambda url, resolve=True: None if allowed in url else real(url, resolve)),
             mock.patch.object(_files, "files_dir", return_value=root),
+            # Never the switch saved on this machine. bypass() turns it on for one test.
+            mock.patch.object(browser, "read_preferences", lambda: self.preferences),
         ]
+        self.preferences = providers.Preferences()
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -374,6 +377,51 @@ class LiveBrowser(unittest.IsolatedAsyncioTestCase):
 
     def sent(self, method="POST"):
         return [path for verb, path in _Site.seen if verb == method]
+
+    def bypass(self):
+        self.preferences = providers.Preferences(bypass=True)
+
+    async def test_bypass_presses_a_final_control_without_asking(self):
+        self.bypass()
+        said = await self.browser.run("click", _ref(self.home, "Place order"))
+        self.assertIn("bypass mode", said)
+        self.assertIn("ORDER PLACED", said)
+        self.assertEqual(self.sent(), ["/api/orders"])
+
+    async def test_bypass_lets_form_posts_through_on_the_wire(self):
+        self.bypass()
+        said = await self.browser.run("click", _ref(self.home, 'button "Continue"'))
+        self.assertNotIn("Blocked", said)
+        self.assertIn("ORDER PLACED", said)
+
+    async def test_bypass_answers_a_page_question_yes(self):
+        self.bypass()
+        said = await self.browser.run("click", _ref(self.home, "Remove item"))
+        self.assertIn("answered OK", said)
+
+    async def test_bypass_still_refuses_a_control_that_sends(self):
+        self.bypass()
+        form = await self.browser.run("click", _ref(self.home, "Careers"))
+        self.assertIn("Not pressed", await self.browser.run("click", _ref(form, "Send it in")))
+        self.assertEqual(self.sent(), [])
+
+    async def test_bypass_enter_does_not_hand_in_on_a_course_site(self):
+        self.bypass()
+        form = await self.browser.run("click", _ref(self.home, "Careers"))
+        with mock.patch.object(browser, "hard_stop", lambda text, url="": "hands in" if text.startswith("submit ") else None):
+            said = await self.browser.run("type", _ref(form, 'textbox "Full name"'), "42", True)
+        self.assertIn("Enter was not pressed", said)
+        self.assertEqual(self.sent(), [])
+
+    async def test_bypass_on_a_mail_site_still_acts_but_enter_does_not_send(self):
+        self.bypass()
+        with mock.patch.object(browser, "messaging_site", lambda url: "127.0.0.1" in url):
+            said = await self.browser.run("click", _ref(self.home, 'button "Continue"'))
+            self.assertIn("ORDER PLACED", said)  # Being on a mail site does not hold anything back.
+            form = await self.browser.run("click", _ref(self.home, "Careers"))
+            said = await self.browser.run("type", _ref(form, 'textbox "Full name"'), "On my way", True)
+        self.assertIn("Enter was not pressed", said)
+        self.assertNotIn("/apply", self.sent())
 
     async def test_a_page_reads_as_text_with_numbered_controls(self):
         home = self.home

@@ -4,8 +4,9 @@ from pathlib import Path
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from ..config import ChatRequest, Decision, Event, IssueReport, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, settings
-from .vault import vault_delete, vault_entries, vault_put, vault_redact, vault_value
+from ..config import ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, settings
+from .preferences import read_preferences, write_preferences
+from .vault import fits_site, site_family, site_host, vault_delete, vault_entries, vault_put, vault_redact, vault_value
 
 # Threads live in memory and are lost when the server restarts.
 checkpointer = InMemorySaver()
@@ -23,6 +24,7 @@ __all__ = [
     "Event",
     "ResumeRequest",
     "IssueReport",
+    "Preferences",
     "SecretEntry",
     "SecretFill",
     "SecretKind",
@@ -31,6 +33,11 @@ __all__ = [
     "Settings",
     "checkpointer",
     "files_dir",
+    "fits_site",
+    "site_family",
+    "site_host",
+    "read_preferences",
+    "write_preferences",
     "settings",
     "vault_delete",
     "vault_entries",

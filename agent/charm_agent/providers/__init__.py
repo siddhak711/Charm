@@ -12,6 +12,7 @@ from ..repo import (
     Event,
     ResumeRequest,
     IssueReport,
+    Preferences,
     SecretEntry,
     SecretFill,
     SecretKind,
@@ -20,18 +21,23 @@ from ..repo import (
     Settings,
     checkpointer,
     files_dir,
+    fits_site,
+    read_preferences,
+    site_host,
     settings,
     vault_delete,
     vault_entries,
     vault_put,
     vault_redact,
     vault_value,
+    write_preferences,
 )
 from .browser import (
     BROWSER_NEEDS_APPROVAL,
     BROWSER_WRITES,
     browser_available,
     browser_fill_tool,
+    browser_page_url,
     browser_sign_in,
     browser_tools,
     close_browser,
@@ -45,6 +51,7 @@ from .calendar import (
     calendar_tools,
 )
 from ._files import folder_file
+from ._page import hard_stop
 from .clock import StampTurns, clock_text, session_clock
 from .documents import document_tools
 from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_connect_url, drive_connected, drive_tools
@@ -106,6 +113,13 @@ __all__ = [
     "Event",
     "ResumeRequest",
     "IssueReport",
+    "Preferences",
+    "read_preferences",
+    "write_preferences",
+    "browser_page_url",
+    "fits_site",
+    "site_host",
+    "hard_stop",
     "SecretEntry",
     "SecretFill",
     "SecretKind",

@@ -13,9 +13,11 @@ export {
   fetchLoop,
   fetchRun,
   startRun,
+  fetchPreferences,
   fetchSecrets,
   openBrowser,
   providerLabel,
+  savePreferences,
   saveSecret,
 } from "../providers";
 import type { Chunk, Decision, Message, ToolCall } from "../providers";

@@ -6,6 +6,9 @@ reading, drafting or researching. A click has no name to go by, so:
 - browser_confirm_action is the only tool that presses one, and it is in BROWSER_NEEDS_APPROVAL;
 - while no approved action is under way, requests that carry a final action are refused on the wire,
   so a control that was not recognised still cannot complete one.
+
+In bypass mode (the user's switch) none of that holds back the agent, except a control that sends a
+message or hands in coursework (see _page.hard_stop), and Enter in a text box on a messaging site.
 """
 
 import asyncio
@@ -22,10 +25,10 @@ from urllib.parse import urldefrag, urlsplit
 
 from langchain.tools import tool
 
-from ..repo import settings, vault_entries
+from ..repo import fits_site, read_preferences, settings, vault_entries
 from ._files import inside, shown
 from ._net import Gatekeeper, refuse_url
-from ._page import DESCRIBE_JS, FINAL_LABEL, SNAPSHOT_JS, final_request
+from ._page import DESCRIBE_JS, FINAL_LABEL, SNAPSHOT_JS, final_request, hard_stop, messaging_site
 
 BROWSER_TOOLS = [
     "browser_open",
@@ -302,6 +305,19 @@ class Browser:
     def _gate_open(self) -> bool:
         return time.monotonic() < self._gate
 
+    def _page_url(self) -> str:
+        return self._page.url if self._page is not None and not self._page.is_closed() else ""
+
+    @staticmethod
+    def _bypassed() -> bool:
+        return read_preferences().bypass
+
+    def _bypass_stop(self, label: str) -> str | None:
+        """Why bypass mode does not cover pressing this control, or None if it does."""
+        if not read_preferences().bypass:
+            return "bypass mode is off"
+        return hard_stop(label, self._page_url())
+
     def _shut_gate(self) -> None:
         self._gate = self._login = 0.0
         self._blocked.clear()
@@ -327,7 +343,7 @@ class Browser:
                     self._notes.append(f"Blocked {url[:200]}: {why}.")
                 await route.abort("blockedbyclient")
                 return
-            if not self._gate_open():
+            if not self._gate_open() and not self._bypassed():
                 try:
                     body = request.post_data
                 except Exception:  # Not text.
@@ -352,7 +368,7 @@ class Browser:
                 await dialog.accept()
                 if dialog.type == "alert":
                     self._notes.append(f'The page said: "{dialog.message[:300]}"')
-            elif self._gate_open():
+            elif self._gate_open() or self._bypassed():
                 await dialog.accept()
                 self._notes.append(f'The page asked: "{dialog.message[:300]}" and was answered OK.')
             else:
@@ -446,13 +462,17 @@ class Browser:
     def _host_note(host: str) -> str:
         if "." not in host:
             return ""
-        saved = [e for e in vault_entries() if e["domain"] == host and e["kind"] == "password"]
+        # Exact-site entries first: they are the likeliest match when one site has several.
+        saved = sorted(
+            (e for e in vault_entries() if e["kind"] == "password" and fits_site(e, f"https://{host}/")),
+            key=lambda e: e["domain"] != host,
+        )
         if saved:
             listed = "; ".join(
                 f'"{e["label"]}" ({e["id"]}' + (f', username {e["username"]}' if e["username"] else "") + ")" for e in saved
             )
             return (
-                f"\n\n[Sign-in page for {host}. Saved in the vault for this site: {listed}. If the task needs this"
+                f"\n\n[Sign-in page for {host}. Saved in the vault that may be used here: {listed}. If the task needs this"
                 " sign-in, sign in now without asking: browser_fill_secret the username, then the password, then press"
                 " the sign-in button.]"
             )
@@ -569,15 +589,18 @@ class Browser:
     async def _do_click(self, element: str) -> str:
         control = await self._find(element)
         info = await self._describe(control)
-        if info["final"]:
+        bypass = bool(info["final"]) and self._bypass_stop(info["label"]) is None
+        if info["final"] and not bypass:
             return self._refusal(element, info, info["final"])
         if info["disabled"]:
             return f'Error: [{element}] "{info["label"][:80]}" is disabled. Something else on the page has to be filled in or chosen first.'
         self._shut_gate()
+        if bypass:
+            self._gate = time.monotonic() + GATE_SECONDS
         if info["login"]:
             self._login = time.monotonic() + GATE_SECONDS
         await self._press(control)
-        return await self._after(f'Clicked "{info["label"][:80]}".')
+        return await self._after(f'Clicked "{info["label"][:80]}"' + (" (bypass mode: no approval needed)." if bypass else "."))
 
     async def _do_type(self, element: str, text: str, press_enter: bool) -> str:
         control = await self._find(element)
@@ -594,12 +617,21 @@ class Browser:
         else:
             await control.fill(text, timeout=6_000)
         did = f'Typed into "{info["label"][:80]}".'
-        if press_enter and info["enterFinal"]:
+        searching = info["type"] == "search" or "search" in info["label"].lower()
+        # On a mail or chat site, Enter in a text box sends what was typed, often with no sign of it on the page.
+        sends = press_enter and not searching and self._bypassed() and messaging_site(self._page_url())
+        if sends:
+            info["enterFinal"] = "here Enter sends the message"
+        # Enter here submits the form, so it counts as pressing its submit control: on a course site, that hands in.
+        bypass = bool(info["enterFinal"]) and not sends and self._bypass_stop(f'submit {info["label"]} {text}') is None
+        if press_enter and info["enterFinal"] and not bypass:
             did += (
                 f" Enter was not pressed: here it would submit the form ({info['enterFinal']}), which needs the user's"
                 " approval. Use browser_confirm_action on the form's submit control."
             )
         elif press_enter:
+            if bypass:
+                self._gate = time.monotonic() + GATE_SECONDS
             if info["login"]:
                 self._login = time.monotonic() + GATE_SECONDS
             await control.press("Enter")
@@ -747,6 +779,11 @@ class Browser:
 
 
 _browser: Browser | None = None
+
+
+def browser_page_url() -> str:
+    """The address of the page the agent's browser is on, or "" when it has none open."""
+    return _browser._page_url() if _browser else ""
 
 
 def browser_available() -> bool:

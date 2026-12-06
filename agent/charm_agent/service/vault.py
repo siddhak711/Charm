@@ -1,9 +1,8 @@
 """The vault's rules: what may be saved, and the one site each secret may be used on."""
 
 from typing import get_args
-from urllib.parse import urlsplit
 
-from ..providers import SecretEntry, SecretKind, vault_entries, vault_put, vault_value
+from ..providers import SecretEntry, SecretKind, fits_site, site_host, vault_entries, vault_put, vault_value
 
 SECRET_TOOL = "request_secret"
 KINDS: tuple[str, ...] = get_args(SecretKind)
@@ -14,11 +13,7 @@ class VaultError(ValueError):
     """A request the vault refuses. The message is safe to show to the user and to the model."""
 
 
-def site_of(address: str) -> str:
-    """The host of a web address or bare domain, lower case. Empty if there is none."""
-    text = address.strip().lower()
-    host = urlsplit(text if "//" in text else f"//{text}").hostname or ""
-    return host.rstrip(".")
+site_of = site_host
 
 
 def _is_card_number(value: str) -> bool:
@@ -68,7 +63,7 @@ def fill_value(entry_id: str, field: str, address: str) -> str:
 
 
 def secret_for_site(entry_id: str, address: str) -> tuple[SecretEntry, str]:
-    """The value of one entry, released only for the exact site it was saved for.
+    """The value of one entry, released only for the site it was saved for (see fits_site).
 
     This is the only way a value leaves the vault. The caller must type it straight into the
     page at `address` and must never put it in a tool result, a log, or anything the model reads.
@@ -77,6 +72,6 @@ def secret_for_site(entry_id: str, address: str) -> tuple[SecretEntry, str]:
     if found is None:
         raise VaultError(f"There is no vault entry {entry_id}.")
     entry, value = found
-    if site_of(address) != entry["domain"]:
-        raise VaultError(f"{entry['label']} is saved for {entry['domain']} only. It cannot be used on {site_of(address) or address!r}.")
+    if not fits_site(entry, address):
+        raise VaultError(f"{entry['label']} is saved for {entry['domain']}. It cannot be used on {site_of(address) or address!r}.")
     return entry, value

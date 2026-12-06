@@ -11,6 +11,8 @@ export { useConnections } from "./connections";
 export { STAGES, useHarness } from "./harness";
 export type { HarnessState } from "./harness";
 export type { ConnectionsState } from "./connections";
+export { useBypass } from "./preferences";
+export type { BypassState } from "./preferences";
 export type { ChatSummary, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../service";
 
 export interface Chat {

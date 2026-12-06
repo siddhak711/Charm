@@ -48,7 +48,9 @@ async def _judge(rubric: str, transcript: str) -> tuple[Verdict, str]:
     if _judge_model is None:
         from langchain.chat_models import init_chat_model
 
-        _judge_model = init_chat_model(judge_model()).with_structured_output(_VERDICT)
+        # json_schema, as in charm_improve: a forced tool call is refused by models that always think
+        # (Opus 5.5 through OpenRouter), which would fail every judged check.
+        _judge_model = init_chat_model(judge_model()).with_structured_output(_VERDICT, method="json_schema")
     verdict = await _judge_model.ainvoke(
         [
             ("system", _JUDGE_SYSTEM),

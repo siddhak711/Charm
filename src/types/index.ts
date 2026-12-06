@@ -57,6 +57,10 @@ export interface Provider {
   name: string;
   stream(history: Message[], signal: AbortSignal): AsyncIterable<Chunk>;
   resume?(decisions: Decision[], signal: AbortSignal): AsyncIterable<Chunk>;
+  // A chat's turn from its first event, for a page that lost its stream. Only a provider whose turns
+  // run apart from the page has one.
+  attach?(chat: string, signal: AbortSignal): AsyncIterable<Chunk>;
+  stop?(chat: string): Promise<void>;
 }
 
 // One saved chat, as the chat list shows it. Its id is the agent's thread id.

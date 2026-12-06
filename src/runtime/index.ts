@@ -1,6 +1,6 @@
 // Layer 6: runtime. Live state while the app is running. Imports: service.
-import { useCallback, useRef, useState } from "react";
-import { deleteChat, listChats, loadMessages, newChat, openChat, recordDecision, recordLateSave, resumeTurn, runTurn, threadId } from "../service";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { LEAVING, deleteChat, leftRunning, listChats, loadMessages, newChat, openChat, recordDecision, recordLateSave, rejoinTurn, resumeTurn, runTurn, stopTurn, threadId } from "../service";
 import type { ChatSummary, Decision, Message } from "../service";
 
 export { hasCardNumber, madeFile, providerLabel, reportIssue, spotSecret, withoutSecret } from "../service";
@@ -67,6 +67,22 @@ export function useChat(): Chat {
     });
   }, [update]);
 
+  // A chat that was left mid-turn by a reload picks its turn back up when it is shown.
+  const rejoin = useCallback(
+    (messages: Message[]) => {
+      if (leftRunning(messages) && !runs.current.has(shown.current)) run((signal, onChange) => rejoinTurn(messages, onChange, signal));
+    },
+    [run],
+  );
+
+  useEffect(() => {
+    rejoin(latest.current);
+    // Leaving the page leaves every turn running at the agent, to be picked up on the next load.
+    const leave = () => runs.current.forEach((controller) => controller.abort(LEAVING));
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, [rejoin]);
+
   const send = useCallback(
     (text: string) => {
       const trimmed = text.trim();
@@ -101,7 +117,12 @@ export function useChat(): Chat {
     [send, update],
   );
 
-  const stop = useCallback(() => runs.current.get(shown.current)?.abort(), []);
+  const stop = useCallback(() => {
+    const controller = runs.current.get(shown.current);
+    if (!controller) return;
+    stopTurn(shown.current);
+    controller.abort();
+  }, []);
 
   const show = useCallback(
     (switchTo: () => void) => {
@@ -114,15 +135,18 @@ export function useChat(): Chat {
       setChatId(shown.current);
       setBusy(runs.current.has(shown.current));
       setChats(listChats());
-      update(kept?.messages ?? loadMessages(shown.current));
+      const next = kept?.messages ?? loadMessages(shown.current);
+      update(next);
+      if (!kept) rejoin(next);
     },
-    [update],
+    [update, rejoin],
   );
 
   const startNew = useCallback(() => show(newChat), [show]);
   const open = useCallback((id: string) => id !== shown.current && show(() => openChat(id)), [show]);
   const remove = useCallback(() => {
     const id = shown.current;
+    if (runs.current.has(id) || leftRunning(latest.current)) stopTurn(id);
     runs.current.get(id)?.abort();
     runs.current.delete(id);
     latest.current = [];

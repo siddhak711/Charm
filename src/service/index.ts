@@ -65,15 +65,21 @@ export function recordLateSave(messages: Message[], toolId: string): Message[] {
   return next;
 }
 
+// The abort reason for a page that is going away. Its turn runs on at the agent and is picked up
+// again on the next load, so nothing is saved over the turn's place in the chat.
+export const LEAVING = "leaving";
+
 async function play(
   chat: string,
   base: Message[],
   start: Message,
   chunks: () => AsyncIterable<Chunk>,
   onChange: (messages: Message[]) => void,
+  signal: AbortSignal,
 ): Promise<Message[]> {
   let reply: Message = { ...start, pending: true };
   const emit = () => onChange([...base, reply]);
+  saveMessages(chat, [...base, reply]);
   emit();
 
   try {
@@ -82,6 +88,7 @@ async function play(
       emit();
     }
   } catch (error) {
+    if (signal.reason === LEAVING) return [...base, reply];
     const stopped = error instanceof DOMException && error.name === "AbortError";
     if (!stopped) reply = { ...reply, text: `${reply.text}\n[error] ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -102,7 +109,7 @@ export function runTurn(
   const user: Message = { id: crypto.randomUUID(), role: "user", text, tools: [], pending: false };
   const reply: Message = { id: crypto.randomUUID(), role: "assistant", text: "", tools: [], pending: true };
   const base = [...history, user];
-  return play(threadId(), base, reply, () => getProvider().stream(base, signal), onChange);
+  return play(threadId(), base, reply, () => getProvider().stream(base, signal), onChange, signal);
 }
 
 export function resumeTurn(
@@ -122,5 +129,33 @@ export function resumeTurn(
       return provider.resume(decisions, signal);
     },
     onChange,
+    signal,
   );
+}
+
+// A turn the page left while it ran: the chat was saved with the reply as it stood when the turn
+// began, so the turn's events, read again from the first, rebuild it. Whether it ran on or ended.
+export function rejoinTurn(history: Message[], onChange: (messages: Message[]) => void, signal: AbortSignal): Promise<Message[]> {
+  const chat = threadId();
+  return play(
+    chat,
+    history.slice(0, -1),
+    history[history.length - 1],
+    () => {
+      const provider = getProvider();
+      if (!provider.attach) throw new Error("This reply stopped when the page reloaded.");
+      return provider.attach(chat, signal);
+    },
+    onChange,
+    signal,
+  );
+}
+
+export function leftRunning(messages: Message[]): boolean {
+  return messages.at(-1)?.pending ?? false;
+}
+
+// Stops the agent's side of the chat's turn. The page's own reading stops with its abort signal.
+export function stopTurn(chat: string): void {
+  void getProvider().stop?.(chat);
 }

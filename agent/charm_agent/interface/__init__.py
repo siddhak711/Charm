@@ -37,6 +37,7 @@ from ..runtime import (
     shutdown,
     startup,
 )
+from . import turns
 
 
 @asynccontextmanager
@@ -45,21 +46,33 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await turns.stop_all()
         await shutdown()
 
 
 app = FastAPI(title="Charm agent", lifespan=lifespan)
 
 
-def _respond(events: AsyncIterator[Event]) -> StreamingResponse:
+def _lines(events: AsyncIterator[Event]) -> StreamingResponse:
     async def lines() -> AsyncIterator[str]:
-        if not settings.has_api_key:
-            yield json.dumps({"type": "error", "message": f"{settings.api_key_name} is not set in .env.local"}) + "\n"
-            return
         async for event in events:
             yield json.dumps(event, ensure_ascii=False) + "\n"
 
     return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"cache-control": "no-store"})
+
+
+async def _one(event: Event) -> AsyncIterator[Event]:
+    yield event
+
+
+def _respond(thread_id: str, events: Callable[[], AsyncIterator[Event]]) -> StreamingResponse:
+    """Start a chat's turn and stream it. The turn runs on whether or not anyone is reading."""
+    if not settings.has_api_key:
+        return _lines(_one({"type": "error", "message": f"{settings.api_key_name} is not set in .env.local"}))
+    turn = turns.start(thread_id, events)
+    if turn is None:
+        raise HTTPException(status_code=409, detail="This chat is still answering")
+    return _lines(turn.read())
 
 
 @app.get("/files/{path:path}")
@@ -79,7 +92,21 @@ def health() -> dict[str, object]:
 
 @app.post("/chat")
 async def chat(request: ChatRequest) -> StreamingResponse:
-    return _respond(run_turn(request))
+    return _respond(request.thread_id, lambda: run_turn(request))
+
+
+@app.get("/turn/{thread_id}")
+def read_turn(thread_id: str, since: int = 0) -> StreamingResponse:
+    """A chat's latest turn from event `since` on: still running, or finished while no page was open."""
+    turn = turns.find(thread_id)
+    if turn is None:
+        raise HTTPException(status_code=404, detail="No turn for this chat")
+    return _lines(turn.read(since))
+
+
+@app.post("/turn/{thread_id}/stop")
+def stop_turn(thread_id: str) -> dict[str, bool]:
+    return {"stopped": turns.stop(thread_id)}
 
 
 @app.post("/report")
@@ -91,7 +118,7 @@ def report(issue: IssueReport) -> dict[str, bool]:
 
 @app.post("/resume")
 async def resume(request: ResumeRequest) -> StreamingResponse:
-    return _respond(resume_turn(request))
+    return _respond(request.thread_id, lambda: resume_turn(request))
 
 
 @app.get("/connections")

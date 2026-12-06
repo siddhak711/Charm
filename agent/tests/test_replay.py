@@ -42,6 +42,13 @@ from charm_evals.runtime import (
 )
 import charm_evals.runtime.improve as replay_impl  # The module itself, for patching.
 
+try:
+    import dotenv  # noqa: F401  The agent's config needs it; CI runs these tests without the agent's packages.
+
+    HAS_AGENT = True
+except ImportError:
+    HAS_AGENT = False
+
 ORIGIN = {
     "id": "new-supplier",
     "tags": ["ordering"],
@@ -168,6 +175,8 @@ class HarnessStore(Isolated):
         init_harness()
         report = asyncio.run(replay(self.patch(REVISED), fake_runner({}), GateRules(trials=3)))
         self.assertTrue(report["promoted"])
+        if not HAS_AGENT:
+            self.skipTest("the agent's packages are not installed")
         from charm_agent.config import _harness  # noqa: PLC0415  the reader under test
 
         self.assertEqual(_harness(settings.harness_dir), ("v1", REVISED))
@@ -182,10 +191,13 @@ class Off(Isolated):
         self.assertEqual((report["decision"], report["promoted"], active_version()), ("promote", False, "v0"))
         with self.assertRaisesRegex(EvalError, "loop is off"):
             promote(report["id"])
+        self.on.start()
+        if not HAS_AGENT:
+            self.skipTest("the agent's packages are not installed")
         from charm_agent.config import _harness  # noqa: PLC0415
 
-        self.assertEqual(_harness(settings.harness_dir), ("", ""))
-        self.on.start()
+        with mock.patch.dict(os.environ, {"CHARM_SELF_IMPROVE": ""}):
+            self.assertEqual(_harness(settings.harness_dir), ("", ""))
 
 
 class Reproduce(Isolated):

@@ -92,6 +92,11 @@ Each run is saved to `agent/evals/runs/<run id>/` (not committed): what was run 
 
 The second half of the self-improvement loop (discover → reproduce → propose → replay → promote). A proposed change is tested on recorded conversations before it goes live, and goes live only if it fixes what it was for and breaks nothing else.
 
+**The loop is off by default.** Until `CHARM_SELF_IMPROVE=1` is set:
+- `reproduce` and `replay` still test and gate changes.
+- Nothing is promoted: `promote` refuses.
+- The agent ignores the harness folder and runs its built-in harness.
+
 ```bash
 npm run eval -- harness init              # once: v0, the built-in harness, becomes active
 npm run eval -- reproduce <scenario>...   # does it fail on the active harness? propose only if so

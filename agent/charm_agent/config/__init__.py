@@ -27,6 +27,10 @@ def _harness(root: Path) -> tuple[str, str]:
     text added after the base prompt."""
     version = os.environ.get("CHARM_HARNESS_VERSION", "")
     if not version:
+        # The self-improvement loop is off unless switched on: the agent runs its built-in
+        # harness and ignores any promoted version. Replays still pin a version explicitly.
+        if os.environ.get("CHARM_SELF_IMPROVE", "") not in ("1", "true", "on"):
+            return "", ""
         try:
             version = (root / "active").read_text().strip()
         except FileNotFoundError:

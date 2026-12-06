@@ -21,6 +21,12 @@ settings = EvalSettings(
 
 GATE = GateRules()
 
+
+def self_improve() -> bool:
+    """The loop's off switch, shared with the agent. Off (the default): replays still test and
+    gate changes, but nothing is promoted, and the agent ignores the harness folder."""
+    return os.environ.get("CHARM_SELF_IMPROVE", "") in ("1", "true", "on")
+
 # Harness files the agent applies today. A patch touching anything else would replay as no
 # change at all, so replay refuses it. Add to this as the agent learns to read each one:
 # tools/ and skills/ and approvals.json need build_agent to load them from the version folder,
@@ -56,4 +62,4 @@ def price_of(model: str) -> Price | None:
     return PRICES[max(known, key=len)] if known else None
 
 
-__all__ = [*_types, "AGENT_READS", "GATE", "stand_in_model", "PRICES", "WEB_SEARCH_USD", "judge_model", "price_of", "settings"]
+__all__ = [*_types, "AGENT_READS", "GATE", "self_improve", "stand_in_model", "PRICES", "WEB_SEARCH_USD", "judge_model", "price_of", "settings"]

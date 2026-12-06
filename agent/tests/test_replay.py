@@ -11,6 +11,7 @@ import contextlib
 import dataclasses
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -135,8 +136,12 @@ class Isolated(unittest.TestCase):
         self.head = mock.patch.object(replay_impl, "git_head", return_value="abc123")
         self.git.start()
         self.head.start()
+        # The loop is off by default. These tests exercise it switched on; Off tests it off.
+        self.on = mock.patch.dict(os.environ, {"CHARM_SELF_IMPROVE": "1"})
+        self.on.start()
 
     def tearDown(self):
+        self.on.stop()
         self.git.stop()
         self.head.stop()
         for field, value in self.saved.items():
@@ -166,6 +171,21 @@ class HarnessStore(Isolated):
         from charm_agent.config import _harness  # noqa: PLC0415  the reader under test
 
         self.assertEqual(_harness(settings.harness_dir), ("v1", REVISED))
+
+
+class Off(Isolated):
+    def test_off_by_default_nothing_is_promoted_and_the_agent_ignores_the_harness(self):
+        self.on.stop()
+        os.environ.pop("CHARM_SELF_IMPROVE", None)
+        init_harness()
+        report = asyncio.run(replay(self.patch(REVISED), fake_runner({}), GateRules(trials=2)))
+        self.assertEqual((report["decision"], report["promoted"], active_version()), ("promote", False, "v0"))
+        with self.assertRaisesRegex(EvalError, "loop is off"):
+            promote(report["id"])
+        from charm_agent.config import _harness  # noqa: PLC0415
+
+        self.assertEqual(_harness(settings.harness_dir), ("", ""))
+        self.on.start()
 
 
 class Reproduce(Isolated):

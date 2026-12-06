@@ -50,6 +50,7 @@ from ..service import (
     replay_folder,
     safety,
     scenario_lines,
+    self_improve,
     set_active,
     summarize,
     unread,
@@ -249,7 +250,7 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
         "promoted": False,
     }
     write_replay(replay_id, report)
-    if auto_promote and decision["decision"] == "promote":
+    if auto_promote and decision["decision"] == "promote" and self_improve():
         report = promote(replay_id)
     return report
 
@@ -257,6 +258,8 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
 def promote(replay_id: str, approve: bool = False) -> dict[str, Any]:
     """Make a replay's candidate the active harness. A change the gate held needs approve=True,
     which only a person may give."""
+    if not self_improve():
+        raise EvalError("the self-improvement loop is off; set CHARM_SELF_IMPROVE=1 to promote changes")
     report = read_replay(replay_id)
     if report.get("kind") != "replay":
         raise EvalError(f"{replay_id} is a {report.get('kind')} run, not a replay of a change")

@@ -1,7 +1,6 @@
-"""Layer 6: runtime. The two steps of the loop: discover and propose. Imports: service."""
+"""Layer 6: runtime. The loop: discover, propose, and cycle (the whole loop on the most-seen issues). Imports: service."""
 
 from collections.abc import Callable
-from pathlib import Path
 
 from ..service import *  # noqa: F403
 from ..service import (
@@ -9,7 +8,6 @@ from ..service import (
     FINDINGS_SCHEMA,
     MERGE_SCHEMA,
     MERGE_SYSTEM,
-    PROPOSE_SYSTEM,
     Finding,
     ImproveError,
     Issue,
@@ -19,22 +17,21 @@ from ..service import (
     apply_groups,
     eval_traces,
     findings_from,
-    harness_files,
-    harness_snapshot,
     live_traces,
     load_issues,
     load_reviewed,
     merge_prompt,
     now,
-    propose_prompt,
     ranked,
     render_trace,
     save_issues,
-    save_proposal,
     save_reviewed,
     without_traces,
 )
 from ..service import __all__ as _service
+from .cycle import cycle
+from .issues import find_issue
+from .propose import propose
 
 
 def traces(source: str = "all", reviewed: dict[str, str] | None = None) -> list[Trace]:
@@ -87,28 +84,4 @@ def discover(
     return len(todo), findings, ranked(issues)
 
 
-def find_issue(issue_id: str) -> Issue:
-    issues = load_issues()
-    match = next((i for i in issues if i["id"].lower() == issue_id.lower()), None)
-    if match is None:
-        known = ", ".join(i["id"] for i in ranked(issues)) or "none yet: run discover first"
-        raise ImproveError(f"no issue {issue_id!r}. Known issues: {known}")
-    return match
-
-
-def propose(issue_id: str, model: Model | None = None) -> Path:
-    """Write a proposed harness change for one issue. Nothing is applied."""
-    issue = find_issue(issue_id)
-    model = model or LiveModel()
-    body = model.text(PROPOSE_SYSTEM, propose_prompt(issue, harness_snapshot(harness_files(), issue)))
-    evidence = "\n".join(f"- `{e['trace_id']}`: {e['quote']}" for e in issue["evidence"])
-    header = (
-        f"# Proposal for {issue['id']}: {issue['title']}\n\n"
-        f"_Written {now()}. Not applied: read it, then make the change yourself if it holds up._\n\n"
-        f"**Problem.** {issue['problem']}\n\n**Why it matters.** {issue['why_it_matters']}\n\n"
-        f"**Seen in {issue['count']} trace(s).**\n{evidence}\n\n---\n\n"
-    )
-    return save_proposal(issue["id"], header + body.strip() + "\n")
-
-
-__all__ = [*_service, "discover", "find_issue", "propose", "traces"]
+__all__ = [*_service, "cycle", "discover", "find_issue", "propose", "traces"]

@@ -23,6 +23,9 @@ settings = ImproveSettings(
     eval_runs_dir=Path(os.environ.get("CHARM_EVAL_RUNS_DIR") or _AGENT / "evals" / "runs").expanduser(),
     out_dir=Path(os.environ.get("CHARM_IMPROVE_DIR") or "~/.charm/improve").expanduser(),
     harness_dir=_AGENT / "charm_agent",
+    agent_dir=_AGENT,
+    harness_store=Path(os.environ.get("CHARM_HARNESS_DIR", "~/.charm/harness")).expanduser(),
+    memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
 )
 
 
@@ -31,4 +34,14 @@ def improve_model() -> str:
     return os.environ.get("CHARM_IMPROVE_MODEL", "openrouter:anthropic/claude-opus-5.5")
 
 
-__all__ = [*_types, "improve_model", "settings"]
+def improve_price() -> tuple[float, float]:
+    """Dollars per million tokens, (in, out), to estimate what the review model costs. The default
+    is a rough list price; set CHARM_IMPROVE_PRICE=<in>,<out> to match the model in use."""
+    try:
+        low, high = os.environ.get("CHARM_IMPROVE_PRICE", "5,25").split(",")
+        return float(low), float(high)
+    except ValueError:
+        return 5.0, 25.0
+
+
+__all__ = [*_types, "improve_model", "improve_price", "settings"]

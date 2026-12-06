@@ -4,7 +4,9 @@ Live traces are one JSONL file per conversation, one event per line, as the agen
 writes them. Eval traces are the trials in each run folder's trials.jsonl.
 """
 
+import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,8 @@ def live_trace(path: Path, seen: int = 0) -> Trace:
     unanswered: list[Step] = []
     for offset, row in _rows(data):
         kind = row.get("type")
+        if kind == "session":
+            continue  # The agent's starting state, written at the start and sometimes again mid-thread. Not a turn.
         # A report gets a turn of its own, after the turn it is about, so a report filed once
         # that turn was reviewed is read with it as context instead of reviewing it again. While
         # an approval waits, it stays in that turn, and the turn is read even before the answer
@@ -171,6 +175,10 @@ def _save(name: str, data: Any) -> Path:
     return path
 
 
+def issues_path() -> Path:
+    return settings.out_dir / "issues.json"
+
+
 def load_issues() -> list[Issue]:
     return _load("issues.json", [])
 
@@ -188,11 +196,86 @@ def save_reviewed(reviewed: dict[str, str]) -> Path:
     return _save("reviewed.json", reviewed)
 
 
-def save_proposal(issue_id: str, text: str) -> Path:
-    path = settings.out_dir / "proposals" / f"{issue_id}.md"
+def save_issue(issue: Issue) -> Path:
+    """Replace one issue in issues.json, keeping the rest as they are."""
+    issues = [issue if i["id"] == issue["id"] else i for i in load_issues()]
+    return save_issues(issues)
+
+
+def _proposal_path(issue_id: str, attempt: int, suffix: str) -> Path:
+    return settings.out_dir / "proposals" / f"{issue_id}-{attempt}{suffix}"
+
+
+def save_proposal(issue_id: str, attempt: int, text: str) -> Path:
+    """The proposal for people to read."""
+    path = _proposal_path(issue_id, attempt, ".md")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def save_change(issue_id: str, attempt: int, change: dict[str, Any]) -> Path:
+    """The change file the evals command line replays."""
+    path = _proposal_path(issue_id, attempt, ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(change, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def save_report(issue_id: str, attempt: int, report: dict[str, Any]) -> Path:
+    """The gate's report on an attempt, kept next to it so the next attempt can learn from it."""
+    path = _proposal_path(issue_id, attempt, ".report.json")
+    path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def read_json(path: str | Path) -> dict[str, Any]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ImproveError(f"cannot read {path}: {error}") from None
+    if not isinstance(data, dict):
+        raise ImproveError(f"{path} is not a JSON object")
+    return data
+
+
+def next_attempt(issue_id: str) -> int:
+    """One more than the highest attempt already written for this issue."""
+    found = [int(m.group(1)) for p in (settings.out_dir / "proposals").glob(f"{issue_id}-*.json") if (m := re.fullmatch(rf"{re.escape(issue_id)}-(\d+)\.json", p.name))]
+    return max(found, default=0) + 1
+
+
+def active_harness() -> tuple[str | None, dict[str, str]]:
+    """The active harness version and its files (path inside the version -> text). No version
+    is active until the evals command line sets one up."""
+    root = settings.harness_store
+    try:
+        version = (root / "active").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None, {}
+    folder = root / "versions" / version
+    files = {str(p.relative_to(folder)): p.read_text(encoding="utf-8") for p in sorted(folder.rglob("*")) if p.is_file()} if folder.is_dir() else {}
+    return version or None, files
+
+
+def memory_files() -> dict[str, str]:
+    """The agent's memory files, name -> text. Binary and hidden files are left out."""
+    root = settings.memory_dir
+    found: dict[str, str] = {}
+    for path in sorted(root.rglob("*")) if root.is_dir() else []:
+        name = path.relative_to(root)
+        if path.is_file() and not any(part.startswith(".") for part in name.parts):
+            try:
+                found[str(name)] = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+    return found
+
+
+def memory_hash(name: str) -> str | None:
+    """sha256 of one memory file as the evals gate computes it, or None if there is none."""
+    path = settings.memory_dir / name
+    return hashlib.sha256(path.read_text(encoding="utf-8").encode()).hexdigest() if ".." not in Path(name).parts and path.is_file() else None
 
 
 def harness_files() -> dict[str, str]:
@@ -207,14 +290,23 @@ def now() -> str:
 
 __all__ = [
     *_config,
+    "active_harness",
     "eval_traces",
     "harness_files",
+    "issues_path",
     "live_trace",
     "live_traces",
     "load_issues",
     "load_reviewed",
+    "memory_files",
+    "memory_hash",
+    "next_attempt",
     "now",
+    "read_json",
+    "save_change",
+    "save_issue",
     "save_issues",
     "save_proposal",
+    "save_report",
     "save_reviewed",
 ]

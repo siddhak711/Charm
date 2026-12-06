@@ -77,14 +77,16 @@ class FakeModel:
             if "-> user: reject" not in user:
                 return {"findings": []}
             return {"findings": [{"title": "Buys from a new shop without asking", "problem": "Went to place an order.", "why_it_matters": "Spends money.", "quote": "Place order -> user: reject"}]}
+        if schema["title"] == "change":
+            self.calls.append("propose")
+            self.user = user
+            return {"rationale": "## Cause\nNo rule.", "writes": [{"path": "prompt.md", "text": "Ask first.\n"}]}
         known = [line.split(":")[0][2:] for line in user.split("<known_issues>")[1].splitlines() if line.startswith("- ")]
         count = user.split("<new_findings>")[1].count("\n") - 1
         return {"groups": [{"issue_id": known[0] if known else "", "title": "", "problem": "", "why_it_matters": "", "findings": list(range(count))}]}
 
     def text(self, system, user):
-        self.calls.append("propose")
-        self.user = user
-        return "## Cause\nNo rule.\n## Change\nAdd a rule.\n"
+        raise AssertionError("not used")
 
 
 class LiveTraceTest(unittest.TestCase):
@@ -218,12 +220,21 @@ class LoopTest(unittest.TestCase):
         self.assertEqual([(i["id"], i["count"]) for i in discover(quiet, reread=True)[2]], [("I001", 0)])
         discover(FakeModel(), reread=True)
 
+        # Propose reads the agent's source and the active harness, and writes a change file and a readable copy.
+        from charm_improve.repo import save_issue
+
+        harness = _TMP / "harness"
+        (harness / "versions" / "v0").mkdir(parents=True)
+        (harness / "active").write_text("v0\n")
+        save_issue({**find_issue("I001"), "scenarios": [{"id": "I001-1", "verdict": "confirmed"}]})
         model = FakeModel()
-        path = propose("i001", model)
-        text = path.read_text()
+        with mock.patch("charm_improve.repo.settings", replace(_SETTINGS, harness_store=harness)):
+            made = propose("i001", model, lambda args: (0, '{"ok": true, "errors": []}', ""))
+        text = made["markdown"].read_text()
         self.assertIn("# Proposal for I001", text)
-        self.assertIn("## Change", text)
+        self.assertIn("## Cause", text)
         self.assertIn("live:chat-a", text)
+        self.assertEqual(json.loads(made["change"].read_text())["origin"], ["I001-1"])
         self.assertIn('<file path="charm_agent/service/__init__.py">', model.user)
         self.assertIn("charm_agent/providers/browser.py", model.user)  # Named by the evidence.
 

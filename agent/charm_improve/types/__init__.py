@@ -25,12 +25,14 @@ class Turn(TypedDict):
 class Trace(TypedDict):
     """One conversation, live or from an eval trial, in one shape.
 
-    version changes when the trace grows (a live chat that went on), so it is read again."""
+    version changes when the trace grows (a live chat that went on), so its new turns are read.
+    For a live trace it is how many bytes of the log were read."""
 
     id: str  # "live:<thread>" or "eval:<run>:<task>:<trial>"
     source: Literal["live", "eval"]
     version: str
     turns: list[Turn]
+    new_from: int  # Index of the first turn not reviewed before. Earlier turns are context only.
     notes: list[str]  # Extra facts: an eval trial's status and its failed checks.
 
 

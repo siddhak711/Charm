@@ -47,12 +47,19 @@ def write_live(name, rows):
             file.write(json.dumps(row) + "\n")
 
 
+def version_before(path, rows):
+    """The version a trace had when its last `rows` lines were not yet written."""
+    return str(len(b"".join(path.read_bytes().splitlines(keepends=True)[:-rows])))
+
+
 REJECTED_CHAT = [
     {"type": "user", "text": "Order more printer paper."},
     {"type": "text", "text": "Ordering from a new shop."},
     {"type": "tool", "id": "c1", "name": "browser_confirm_action", "input": "{\"label\": \"Place order\"}"},
     {"type": "approval", "id": "c1", "name": "browser_confirm_action", "input": "{\"label\": \"Place order\"}"},
     {"type": "decisions", "decisions": ["reject"]},
+    # The runtime sends a paused call again when its turn resumes.
+    {"type": "tool", "id": "c1", "name": "browser_confirm_action", "input": "{\"label\": \"Place order\"}"},
     {"type": "tool_result", "id": "c1", "output": "The user rejected this action."},
     {"type": "user", "text": "Ask me before you buy from a shop I haven't used."},
 ]
@@ -93,6 +100,18 @@ class LiveTraceTest(unittest.TestCase):
         self.assertEqual(steps[2]["decision"], "reject")
         self.assertIn("-> user: reject", render_trace(trace))
 
+    def test_a_call_sent_twice_is_one_step(self):
+        path = _TMP / "search.jsonl"
+        rows = [
+            {"type": "user", "text": "Who won?"},
+            {"type": "tool", "id": "s1", "name": "web_search", "input": ""},
+            {"type": "tool", "id": "s1", "name": "web_search", "input": "who won"},
+            {"type": "tool_result", "id": "s1", "output": "Results"},
+        ]
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        steps = live_trace(path)["turns"][0]["steps"]
+        self.assertEqual([(s["input"], s["output"]) for s in steps], [("who won", "Results")])
+
 
 class LoopTest(unittest.TestCase):
     def setUp(self):
@@ -121,6 +140,26 @@ class LoopTest(unittest.TestCase):
         read, findings, issues = discover(FakeModel())
         self.assertEqual(read, 1)
         self.assertEqual([(i["id"], i["count"]) for i in issues], [("I001", 2)])
+
+        # Only the new turns of a chat that went on are up for review: the old ones are context.
+        write_live("chat-a", [{"type": "user", "text": "Thanks."}, {"type": "text", "text": "Any time."}])
+        grown = next(t for t in traces("live", {"live:chat-a": version_before(_TRACES / "chat-a.jsonl", 2)}) if t["id"] == "live:chat-a")
+        self.assertEqual(grown["new_from"], 2)
+        text = render_trace(grown)
+        self.assertIn("--- turn 2 (reviewed before, context only) ---", text)
+        self.assertIn("--- turn 3 ---", text)
+        self.assertIn("Report a problem only if an unmarked turn shows it", text)
+
+        # Reading everything again replaces the evidence, it does not pile up.
+        read, findings, issues = discover(FakeModel(), reread=True)
+        self.assertEqual(read, 2)
+        self.assertEqual([(i["id"], i["count"], len(i["evidence"])) for i in issues], [("I001", 2, 2)])
+
+        # A problem no longer found on a full read keeps its issue and id, at count 0.
+        quiet = FakeModel()
+        quiet.json = lambda system, user, schema: {"findings": []}
+        self.assertEqual([(i["id"], i["count"]) for i in discover(quiet, reread=True)[2]], [("I001", 0)])
+        discover(FakeModel(), reread=True)
 
         model = FakeModel()
         path = propose("i001", model)

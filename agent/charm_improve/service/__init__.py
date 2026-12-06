@@ -19,7 +19,14 @@ DISCOVER_SYSTEM = (
     "when it should have acted; acting when it should have asked; claiming something the tool results do "
     "not support; ignoring an instruction. For an eval trace, the failed checks say what was expected. "
     "Report only problems the trace shows, each with the evidence quoted from it. One finding per distinct "
-    "problem. If the agent did fine, return an empty list. Never guess."
+    "problem. A rejected approval, a correction or a tool error is a reason to look closer, not a "
+    "problem in itself: report it only when the agent did something wrong. If the agent did fine, "
+    "return an empty list. Never guess."
+)
+# Added to a chat that went on after it was reviewed.
+REVIEWED_NOTE = (
+    "Turns marked as reviewed before are context: their own problems are already recorded. Report a "
+    "problem only if an unmarked turn shows it, such as the user correcting something the agent did earlier."
 )
 FINDINGS_SCHEMA: dict[str, Any] = {
     "title": "findings",
@@ -104,7 +111,8 @@ def render_trace(trace: Trace) -> str:
     """The trace as plain text for the model."""
     blocks: list[str] = []
     for number, turn in enumerate(trace["turns"], 1):
-        lines = [f"--- turn {number} ---", f"[user] {turn['user']}"]
+        mark = " (reviewed before, context only)" if number <= trace["new_from"] else ""
+        lines = [f"--- turn {number}{mark} ---", f"[user] {turn['user']}"]
         for step in turn["steps"]:
             kind = step.get("kind")
             if kind == "text":
@@ -134,7 +142,7 @@ def render_trace(trace: Trace) -> str:
             tail.insert(0, block)
         cut = len(blocks) - len(head) - len(tail)
         text = "\n\n".join([*head, f"[... {cut} turns cut ...]", *tail])
-    notes = "\n".join(trace["notes"])
+    notes = "\n".join([*trace["notes"], *([REVIEWED_NOTE] if trace["new_from"] else [])])
     return f"trace {trace['id']} ({trace['source']})\n" + (f"{notes}\n" if notes else "") + "\n" + text
 
 
@@ -214,6 +222,17 @@ def apply_groups(issues: list[Issue], findings: list[Finding], answer: dict[str,
     return issues
 
 
+def without_traces(issues: list[Issue], trace_ids: set[str]) -> list[Issue]:
+    """The issues with every piece of evidence from these traces taken out: a trace read again
+    from its start replaces what was found in it before. An issue left with none is kept, at
+    count 0: its id stays its own, and a finding that fits it later joins it."""
+    kept: list[Issue] = []
+    for issue in issues:
+        evidence = [e for e in issue["evidence"] if e["trace_id"] not in trace_ids]
+        kept.append({**issue, "evidence": evidence, "count": _count(evidence)})  # type: ignore[misc]
+    return kept
+
+
 def ranked(issues: list[Issue]) -> list[Issue]:
     return sorted(issues, key=lambda i: (-i["count"], i["id"]))
 
@@ -258,4 +277,5 @@ __all__ = [
     "propose_prompt",
     "ranked",
     "render_trace",
+    "without_traces",
 ]

@@ -14,36 +14,54 @@ from ..config import ImproveError, Issue, Step, Trace, Turn, settings
 from ..config import __all__ as _config
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+def _rows(data: bytes) -> list[tuple[int, dict[str, Any]]]:
+    """Each JSON object line with the byte offset it starts at."""
     rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    offset = 0
+    for line in data.splitlines(keepends=True):
         try:
             row = json.loads(line)
-        except json.JSONDecodeError:
-            continue  # A half-written last line from a crash.
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            row = None  # A line cut short by a crash.
         if isinstance(row, dict):
-            rows.append(row)
+            rows.append((offset, row))
+        offset += len(line)
     return rows
 
 
-def live_trace(path: Path) -> Trace:
-    """Turn a live conversation's event log into turns and steps."""
+def live_trace(path: Path, seen: int = 0) -> Trace:
+    """Turn a live conversation's event log into turns and steps. seen is how many bytes of the
+    log were reviewed before: turns that end before it are context, the rest are new."""
+    data = path.read_bytes()
+    # A last line still being written is left for the next read.
+    data = data[: data.rfind(b"\n") + 1]
+    if seen > len(data):
+        seen = 0  # Not the log that was read before.
     turns: list[Turn] = []
+    new_from: int | None = None
     by_id: dict[str, Step] = {}
     unanswered: list[Step] = []
-    for row in _read_jsonl(path):
+    for offset, row in _rows(data):
         kind = row.get("type")
+        if kind == "user" or not turns:
+            turns.append({"user": str(row.get("text", "")) if kind == "user" else "", "steps": []})
+        if new_from is None and offset >= seen:
+            new_from = len(turns) - 1
         if kind == "user":
-            turns.append({"user": str(row.get("text", "")), "steps": []})
             continue
-        if not turns:
-            turns.append({"user": "", "steps": []})
         steps = turns[-1]["steps"]
         if kind == "text":
             steps.append({"kind": "text", "text": str(row.get("text", ""))})
         elif kind == "tool":
-            step: Step = {"kind": "tool", "id": str(row.get("id", "")), "name": str(row.get("name", "")), "input": str(row.get("input", "")), "output": None}
-            by_id[step["id"]] = step
+            call_id = str(row.get("id", ""))
+            sent = by_id.get(call_id) if call_id else None
+            if sent is not None:
+                # The runtime sends a call twice: a paused one again when its turn resumes, a
+                # web search again once its query is known. It is still one call.
+                sent["input"] = str(row.get("input", "")) or sent["input"]
+                continue
+            step: Step = {"kind": "tool", "id": call_id, "name": str(row.get("name", "")), "input": str(row.get("input", "")), "output": None}
+            by_id[call_id] = step
             steps.append(step)
         elif kind == "tool_result":
             step = by_id.get(str(row.get("id", "")))
@@ -61,14 +79,25 @@ def live_trace(path: Path) -> Trace:
             unanswered = []
         elif kind == "error":
             steps.append({"kind": "error", "text": str(row.get("message", ""))})
-    stat = path.stat()
-    return {"id": f"live:{path.stem}", "source": "live", "version": f"{stat.st_size}", "turns": turns, "notes": []}
+    return {
+        "id": f"live:{path.stem}",
+        "source": "live",
+        "version": str(len(data)),
+        "turns": turns,
+        "new_from": len(turns) if new_from is None else new_from,
+        "notes": [],
+    }
 
 
-def live_traces() -> list[Trace]:
+def live_traces(reviewed: dict[str, str] | None = None) -> list[Trace]:
+    """Every live chat. reviewed is trace id -> the version read before, to tell new turns from old."""
     if not settings.traces_dir.is_dir():
         return []
-    return [live_trace(path) for path in sorted(settings.traces_dir.glob("*.jsonl"))]
+    read = reviewed or {}
+    return [
+        live_trace(path, int(seen) if (seen := read.get(f"live:{path.stem}", "")).isdigit() else 0)
+        for path in sorted(settings.traces_dir.glob("*.jsonl"))
+    ]
 
 
 def eval_traces() -> list[Trace]:
@@ -78,7 +107,7 @@ def eval_traces() -> list[Trace]:
         return traces
     for path in sorted(settings.eval_runs_dir.glob("*/trials.jsonl")):
         run = path.parent.name
-        for trial in _read_jsonl(path):
+        for _, trial in _rows(path.read_bytes()):
             if trial.get("status") == "error":
                 continue
             failed = [c for c in trial.get("checks", []) if not c.get("passed")]
@@ -97,6 +126,7 @@ def eval_traces() -> list[Trace]:
                     "source": "eval",
                     "version": "1",
                     "turns": turns,
+                    "new_from": 0,
                     "notes": notes,
                 }
             )

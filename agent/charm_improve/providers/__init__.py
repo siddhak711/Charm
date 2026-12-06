@@ -22,7 +22,9 @@ class LiveModel:
         self._model = init_chat_model(self.name, max_tokens=16000)
 
     def json(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
-        answer = self._model.with_structured_output(schema).invoke([("system", system), ("user", user)])
+        # json_schema makes the provider hold the answer to the schema. The default, a forced tool
+        # call, cannot be forced on models that always think, so they may answer in prose instead.
+        answer = self._model.with_structured_output(schema, method="json_schema").invoke([("system", system), ("user", user)])
         if not isinstance(answer, dict):
             raise ImproveError(f"the model returned {type(answer).__name__}, not an object")
         return answer

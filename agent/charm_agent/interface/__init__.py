@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from ..runtime import (
     ChatRequest,
@@ -17,6 +17,7 @@ from ..runtime import (
     connect_linkedin,
     connections,
     drive_connect_url,
+    folder_file,
     SecretEntry,
     SecretFill,
     SecretNew,
@@ -57,6 +58,16 @@ def _respond(events: AsyncIterator[Event]) -> StreamingResponse:
             yield json.dumps(event, ensure_ascii=False) + "\n"
 
     return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"cache-control": "no-store"})
+
+
+@app.get("/files/{path:path}")
+def download(path: str) -> FileResponse:
+    """A file the agent made in the files folder, sent as a download."""
+    try:
+        target = folder_file(path)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return FileResponse(target, filename=target.name)
 
 
 @app.get("/health")

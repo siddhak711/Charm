@@ -2,6 +2,7 @@
 import { config } from "../repo";
 import type { Provider } from "../repo";
 import { agent } from "./agent";
+export { fileUrl } from "./agent";
 import { anthropic } from "./anthropic";
 import { mock } from "./mock";
 

@@ -42,6 +42,7 @@ from .calendar import (
     calendar_connected,
     calendar_tools,
 )
+from ._files import folder_file
 from .clock import StampTurns, clock_text
 from .documents import document_tools
 from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_connect_url, drive_connected, drive_tools
@@ -120,6 +121,7 @@ __all__ = [
     "drive_connected",
     "drive_tools",
     "files_dir",
+    "folder_file",
     "gmail_available",
     "gmail_connect_url",
     "gmail_connected",

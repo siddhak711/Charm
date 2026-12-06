@@ -15,6 +15,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
 from ..service import (
+    folder_file,
     ChatRequest,
     Event,
     ResumeRequest,
@@ -418,6 +419,7 @@ def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
 
 
 __all__ = [
+    "folder_file",
     "ChatRequest",
     "Event",
     "ResumeRequest",

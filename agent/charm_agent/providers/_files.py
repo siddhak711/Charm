@@ -19,3 +19,8 @@ def inside(path: str, must_exist: bool = False) -> Path:
 def shown(target: Path) -> str:
     """A real path, written the way the agent's file tools write it."""
     return "/" + target.relative_to(files_dir().resolve()).as_posix()
+
+
+def folder_file(path: str) -> Path:
+    """An existing file in the files folder, for the person to download. Raises ValueError outside it."""
+    return inside(path, must_exist=True)

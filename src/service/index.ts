@@ -15,6 +15,8 @@ export {
 } from "../providers";
 import type { Chunk, Decision, Message, ToolCall } from "../providers";
 
+export { madeFile } from "./files";
+export type { MadeFile } from "./files";
 export { hasCardNumber, spotSecret, withoutSecret } from "./secrets";
 export type { SpottedSecret } from "./secrets";
 

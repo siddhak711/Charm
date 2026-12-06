@@ -1,5 +1,5 @@
 // Layer 5: service. The rules of one conversation turn. Imports: providers.
-import { clearMessages, getProvider, loadMessages, saveMessages, spent } from "../providers";
+import { deleteChat, getProvider, listChats, loadMessages, newChat, openChat, saveMessages, spent, threadId } from "../providers";
 
 export {
   accountConnectUrl,
@@ -20,15 +20,9 @@ export type { MadeFile } from "./files";
 export { hasCardNumber, spotSecret, withoutSecret } from "./secrets";
 export type { SpottedSecret } from "./secrets";
 
-export type { Connections, Decision, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
+export type { ChatSummary, Connections, Decision, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
 
-export function loadHistory(): Message[] {
-  return loadMessages();
-}
-
-export function resetHistory(): void {
-  clearMessages();
-}
+export { deleteChat, listChats, loadMessages, newChat, openChat, threadId };
 
 function upsert(tools: ToolCall[], tool: ToolCall): ToolCall[] {
   if (!tools.some((t) => t.id === tool.id)) return [...tools, tool];
@@ -66,11 +60,12 @@ export function recordLateSave(messages: Message[], toolId: string): Message[] {
     ...m,
     tools: m.tools.map((t) => (t.id === toolId ? { ...t, status: "approved" as const, output: "Saved to vault." } : t)),
   }));
-  saveMessages(next);
+  saveMessages(threadId(), next);
   return next;
 }
 
 async function play(
+  chat: string,
   base: Message[],
   start: Message,
   chunks: () => AsyncIterable<Chunk>,
@@ -93,7 +88,7 @@ async function play(
   reply = { ...reply, text: reply.text.trimEnd(), pending: false };
   const done = [...base, reply];
   onChange(done);
-  saveMessages(done);
+  saveMessages(chat, done);
   return done;
 }
 
@@ -106,7 +101,7 @@ export function runTurn(
   const user: Message = { id: crypto.randomUUID(), role: "user", text, tools: [], pending: false };
   const reply: Message = { id: crypto.randomUUID(), role: "assistant", text: "", tools: [], pending: true };
   const base = [...history, user];
-  return play(base, reply, () => getProvider().stream(base, signal), onChange);
+  return play(threadId(), base, reply, () => getProvider().stream(base, signal), onChange);
 }
 
 export function resumeTurn(
@@ -117,6 +112,7 @@ export function resumeTurn(
 ): Promise<Message[]> {
   const last = history[history.length - 1];
   return play(
+    threadId(),
     history.slice(0, -1),
     { ...last, text: `${last.text}${last.text ? "\n" : ""}` },
     () => {

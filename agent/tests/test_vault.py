@@ -173,6 +173,11 @@ class Turn(unittest.TestCase):
         state = asyncio.run(runtime._agent.aget_state({"configurable": {"thread_id": self.id()}}))
         self.assertNotIn(SECRET, str(state.values))
 
+    def test_the_model_is_told_a_hidden_value_is_still_in_the_source(self):
+        # Without this, the model reads a scrubbed file and tells the user the file holds no password.
+        self.assertIn("[vault secret: name]", service.VAULT_PROMPT)
+        self.assertIn("still holds the real secret", service.VAULT_PROMPT)
+
     def test_card_request_gets_no_form(self):
         events = self._start({"label": "Visa", "kind": "card", "domain": "shop.example.com"})
         self.assertFalse(any(e["type"] == "secret_request" for e in events))

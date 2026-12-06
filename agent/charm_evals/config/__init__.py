@@ -17,6 +17,7 @@ settings = EvalSettings(
     # The same defaults the agent uses, so promote moves the harness the agent actually runs.
     harness_dir=Path(os.environ.get("CHARM_HARNESS_DIR", "~/.charm/harness")).expanduser(),
     memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
+    director_dir=Path(os.environ.get("CHARM_DIRECTOR_DIR", "~/.charm/director")).expanduser(),
 )
 
 GATE = GateRules()

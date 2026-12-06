@@ -10,6 +10,9 @@ from typing import Any
 from ..runtime import (
     ArmRunner,
     Backend,
+    E2ERunner,
+    ExamModels,
+    ExamOptions,
     Comparison,
     EvalError,
     Manifest,
@@ -20,7 +23,18 @@ from ..runtime import (
     active_version,
     agent_backend,
     compare,
+    director_status,
+    exam,
+    exam_models,
     init_harness,
+    is_unverified,
+    learn,
+    load_corpus,
+    made_up_share,
+    active_director,
+    read_director,
+    subprocess_exam_runner,
+    UNVERIFIED_ABOVE,
     list_versions,
     promote,
     read_log,
@@ -118,6 +132,10 @@ def render_report(manifest: Manifest, trials: list[Trial], summary: Summary) -> 
         lines.append(f"time    {summary['mean_seconds']:.1f}s mean per trial")
     if summary["errors"] or summary["missing"]:
         lines.append(f"INCOMPLETE: the score leaves out errored and unrun trials. Finish with: run --resume {manifest['run_id']}")
+    shaky = [t for t in trials if is_unverified(t)]
+    if shaky:
+        lines.append(f"UNVERIFIED: {len(shaky)} replay trial(s) had over {100 * UNVERIFIED_ABOVE:.0f}% of tool answers made up by the stand-in, so they say little about the agent:")
+        lines += [f"  {t['task_id']} #{t['trial']}: {100 * (made_up_share(t) or 0):.0f}% made up ({t.get('made_up')} of {t.get('played', 0) + t.get('made_up', 0)})" for t in shaky]
     lines += _hints(manifest, summary)
     bad = [c for c in summary["tasks"] if c["failed"] or c["errors"]]
     if bad:
@@ -241,6 +259,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--resume", metavar="RUN", help="finish an earlier run: redo its errored and unrun trials")
     run.add_argument("--min-score", type=float, help="exit 1 if the score is below this fraction, e.g. 0.9")
     run.add_argument("--harness-version", help="run this harness version instead of the active one")
+    run.add_argument("--director-version", help="replay with this director version instead of the active one")
     run.add_argument("--replay", action="store_true", help="answer every account tool from the task's recording or a stand-in model; never reach a real account")
 
     again = commands.add_parser("reproduce", help="run scenarios on the active harness and say which fail there")
@@ -270,6 +289,17 @@ def _parser() -> argparse.ArgumentParser:
     diff.add_argument("a")
     diff.add_argument("b")
 
+    director = commands.add_parser("director", help="the director that plays the outside world in replays: exam, learn, status")
+    director.add_argument("action", choices=["exam", "learn", "status"])
+    director.add_argument("--traces", type=Path, help="folder of traces (default: the agent's trace folder)")
+    director.add_argument("--labels", type=Path, help="labels file (default: evals/director/labels.jsonl)")
+    director.add_argument("--limit", type=int, help="use only this many traces")
+    director.add_argument("--end-to-end", action="store_true", help="exam: also replay each exam trace from its first turn (expensive)")
+    director.add_argument("--trials", type=int, default=3, help="exam --end-to-end: replays per trace (default 3)")
+    director.add_argument("--concurrency", type=int, default=6, help="traces graded at once (default 6)")
+    director.add_argument("--version", help="exam: which director version (default: the active one)")
+    director.add_argument("--dry-run", action="store_true", help="learn: show what it would change; save nothing")
+
     commands.add_parser("list", help="list runs, oldest first")
     check = commands.add_parser("validate", help="check suite files without running them")
     check.add_argument("suite", nargs="*", help="default: every suite")
@@ -281,7 +311,7 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
         raise EvalError("give a suite, or --resume RUN, not both")
     if backend is None:
         prompt = args.system_prompt_file.read_text() if args.system_prompt_file else None
-        backend = agent_backend(args.model, prompt, accounts=not args.no_accounts, harness_version=args.harness_version, replay=args.replay)
+        backend = agent_backend(args.model, prompt, accounts=not args.no_accounts, harness_version=args.harness_version, replay=args.replay, director_version=args.director_version)
     if backend.max_concurrency and args.concurrency > backend.max_concurrency and not args.resume:
         print(f"note: running {backend.max_concurrency} trial(s) at a time, not {args.concurrency}: the agent has one files folder, shared by every conversation", file=sys.stderr)
     options = RunOptions(
@@ -312,8 +342,90 @@ def _run(args: argparse.Namespace, backend: Backend | None) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, backend: Backend | None = None, runner: ArmRunner | None = None) -> int:
-    """backend and runner are for tests. The command line always uses the real agent."""
+def _score(part: dict[str, Any] | None) -> str:
+    if not part or part["score"] is None:
+        return "n/a"
+    ci = part.get("ci95")
+    return f"{_pct(part['score'])}  ({_range(tuple(ci) if ci else None)}; {part['yes']} agree, {part['no']} differ, {part['unknown']} unknown, {part['n']} traces)"
+
+
+def render_exam(report: dict[str, Any]) -> str:
+    lines = [f"exam       {report['id']}", f"director   {report['director_version']}  stand-in {report['model']}  judge {report['judge_model']}", f"traces     {report['traces']} ({report['wrong_labeled_traces']} labeled wrong)"]
+    lines += [f"WARNING: {w}" for w in report["warnings"] if "noise" in w]
+    for part, score in report["parts"].items():
+        target = score["target"]
+        lines.append(f"{part:10} {_score(score)}  target {_pct(target)}: {'met' if score['met'] else 'NOT met'}")
+        control = report["controls"].get(part)
+        if control:
+            lines.append(f"  control  {_score(control)}  {'cleared' if report['clears_controls'].get(part) else 'NOT cleared'}")
+    if report.get("end_to_end_wrong_labeled"):
+        lines.append(f"  on wrong-labeled traces only: {_score(report['end_to_end_wrong_labeled'])}")
+    if report.get("unverified_trials"):
+        lines.append(f"  {report['unverified_trials']} replay trial(s) unverified (over {100 * UNVERIFIED_ABOVE:.0f}% of tool answers made up)")
+    if "exam cannot tell directors apart" in report["warnings"]:
+        lines.append(f"exam cannot tell directors apart (not cleared: {', '.join(report['cannot_tell'])})")
+    lines.append(f"result     {'CERTIFIED' if report['passed'] else 'not certified'}")
+    spend = report["cost"]
+    lines.append("cost       unknown: no price on file for " + ", ".join(spend["unpriced_models"]) if spend["total_usd"] is None else f"cost       ${spend['total_usd']:.2f} at list prices (stand-in ${spend['stand_in_usd']:.2f}, judge ${spend['judge_usd']:.2f})")
+    for finding in report["findings"][:20]:
+        lines.append(f"miss       {finding['trace_id']} {finding['part']} {finding['kind']}: {finding['lesson']}")
+    if len(report["findings"]) > 20:
+        lines.append(f"           ... {len(report['findings']) - 20} more in the saved exam file")
+    return "\n".join(lines)
+
+
+def render_learn(report: dict[str, Any]) -> str:
+    lines = [f"active     {report['active']}", f"learn set  {report['learn_traces']} traces; misses {report['misses']}"]
+    lines += [f"lesson     {lesson['text']}" for lesson in report["new_lessons"]]
+    if report["world_changed"]:
+        lines.append("world instructions rewritten")
+    if report["note"]:
+        lines.append(f"note       {report['note']}")
+    lines += [f"gap        {g['trace_id']}: the recording lacked: {g['request']}" for g in report["gaps"]]
+    lines.append(f"candidate  {report['candidate'] or 'none'}: {'KEPT, now active' if report['kept'] else 'not kept'}")
+    lines += [f"           - {r}" for r in report["reasons"]]
+    return "\n".join(lines)
+
+
+def render_status(info: dict[str, Any]) -> str:
+    cert = info["certificate"]
+    lines = [
+        f"active     {info['active']}  ({info['lessons']} lessons)",
+        f"certificate  {'valid: ' if info['certificate_valid'] else 'not valid: '}{info['certificate_why']}" + (f"  (issued {cert['at']})" if cert else ""),
+    ]
+    latest = info["latest_exam"]
+    if latest:
+        scores = ", ".join(f"{p} {_pct(s)}" for p, s in latest["scores"].items())
+        lines.append(f"last exam  {latest['id']}: {scores}; {'certified' if latest['passed'] else 'not certified'}")
+    for side in ("learn", "exam"):
+        c = info[side]
+        lines.append(f"{side:10} {c['total']} traces ({c['right']} right, {c['wrong']} wrong)")
+    if info["skipped"]:
+        lines.append(f"skipped    {info['skipped']} trace(s) without a session record (version 1)")
+    return "\n".join(lines)
+
+
+def _director(args: argparse.Namespace, models: ExamModels | None, runner: E2ERunner | None) -> int:
+    if args.action == "status":
+        print(render_status(director_status(args.traces, args.labels)))
+        return 0
+    corpus = load_corpus(args.traces, args.labels)
+    options = ExamOptions(limit=args.limit, end_to_end=args.end_to_end, trials=args.trials, concurrency=args.concurrency)
+    models = models or exam_models()
+    if args.action == "learn":
+        print(render_learn(asyncio.run(learn(models, corpus, options, dry_run=args.dry_run))))
+        return 0
+    version = active_director()
+    if args.version:
+        version = read_director(args.version)
+    print(f"{len(corpus.learn)} learn and {len(corpus.exam)} exam traces ({corpus.skipped} skipped: no session record)", file=sys.stderr)
+    report = asyncio.run(exam(models, corpus, version, options, runner or subprocess_exam_runner(), certify=version.version == active_director().version))
+    print(render_exam(report))
+    return 0 if report["passed"] else 1
+
+
+def main(argv: list[str] | None = None, backend: Backend | None = None, runner: ArmRunner | None = None, models: ExamModels | None = None, e2e: E2ERunner | None = None) -> int:
+    """backend, runner, models and e2e are for tests. The command line always uses the real agent."""
     args = _parser().parse_args(argv)
     try:
         if args.command == "run":
@@ -333,6 +445,8 @@ def main(argv: list[str] | None = None, backend: Backend | None = None, runner: 
         if args.command == "harness":
             _harness(args)
             return 0
+        if args.command == "director":
+            return _director(args, models, e2e)
         if args.command == "report":
             manifest, trials, summary = _load(args.run)
             if args.task:

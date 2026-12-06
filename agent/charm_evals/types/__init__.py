@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 
 class EvalError(Exception):
@@ -153,6 +153,8 @@ class Trial(TypedDict):
     judge_usage: Usage  # The judge's tokens for grading this trial.
     web_searches: int  # Billed per search, on top of tokens.
     earlier_attempts: list[Attempt]
+    played: NotRequired[int]  # Replay only: tool answers taken from the recording.
+    made_up: NotRequired[int]  # Replay only: tool answers the stand-in model wrote.
 
 
 class Manifest(TypedDict):
@@ -293,6 +295,7 @@ class Backend:
     max_concurrency: int | None = None  # Most trials the backend can keep apart at once. None: no limit.
     stage: Stage | None = None  # None: the backend cannot replay recorded conversations.
     director: Director | None = None  # None: recorded turns always play as written.
+    answers: Callable[[], tuple[int, int]] | None = None  # (played, made up) tool answers of the trial just run.
 
 
 @dataclass(frozen=True)
@@ -328,6 +331,7 @@ class EvalSettings:
     replays_dir: Path  # One folder per replay or reproduce, holding its suite and report.
     harness_dir: Path  # The versioned harness the agent runs. The agent reads the same folder.
     memory_dir: Path  # The agent's live memory files.
+    director_dir: Path  # The director's versions, exams and certificate.
 
 
 @dataclass(frozen=True)
@@ -387,7 +391,11 @@ class GateDecision(TypedDict):
     scenarios: list[ScenarioResult]
 
 
+from .director import *  # noqa: E402,F403
+from .director import __all__ as _director  # noqa: E402
+
 __all__ = [
+    *_director,
     "Stage",
     "ScenarioResult",
     "Replay",

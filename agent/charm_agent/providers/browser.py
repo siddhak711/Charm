@@ -121,7 +121,9 @@ class Browser:
         self._head = ""
         self._gate = 0.0  # Until this moment an approved action is under way and final requests pass.
         self._login = 0.0  # Until this moment a sign-in form may post.
-        self._filled: list[Any] = []  # The password boxes the vault filled, while any may still hold a value.
+        # The password boxes the vault filled, each with its frame and that frame's address at the time, while any
+        # may still hold a value.
+        self._filled: list[tuple[Any, Any, str]] = []
         self._blocked: list[str] = []
         self._notes: list[str] = []
         self._hosts: dict[str, str | None] = {}
@@ -655,15 +657,20 @@ class Browser:
         return await self._after(did)
 
     async def _secret_on_page(self) -> bool:
-        """Whether a box the vault filled still holds a value. Each box is checked itself, wherever it is: any frame,
-        inside a shadow root. A box whose page has gone cannot be checked, and is gone from the screen too."""
+        """Whether a box the vault filled may still be on the screen with its value. Each box is checked itself,
+        wherever it is: any frame, inside a shadow root. When a box cannot be checked, it counts as still there,
+        unless its frame is gone or has since loaded another address: then the page on screen is a new one."""
+        if not self._filled:
+            return False
+        await self._settle()  # A page still loading may show the old document.
         still = []
-        for box in self._filled:
+        for box, frame, address in self._filled:
             try:
                 if await box.evaluate(_STILL_FILLED_JS):
-                    still.append(box)
-            except Exception:  # Its document was replaced or closed: nothing of it is on the screen.
-                continue
+                    still.append((box, frame, address))
+            except Exception:
+                if not frame.is_detached() and urldefrag(frame.url)[0] == urldefrag(address)[0]:
+                    still.append((box, frame, address))  # Cannot tell. Assume the value is showing.
         self._filled = still
         return bool(still)
 
@@ -704,7 +711,8 @@ class Browser:
         try:
             if field == "password":
                 box = await control.element_handle(timeout=6_000)
-                self._filled.append(box)
+                frame = await box.owner_frame()
+                self._filled.append((box, frame, frame.url))
                 await box.fill(value, timeout=6_000)
             else:
                 await control.fill(value, timeout=6_000)

@@ -1,12 +1,12 @@
 // Secrets typed into a chat message. Caught before the message is sent, so they go to the vault, not the model.
 
 export interface SpottedSecret {
-  value: string; // Everything held back, as the form's first guess. The user can correct it.
+  value: string; // The form's first guess: the secret up to the end of its sentence. The user can correct it.
   kind: "password" | "api_key";
   label: string; // A guess. The user can change it before saving.
   domain: string; // A guess, or empty when there is nothing to go on.
-  // The part of the message that is held back: from the secret's first character to the end of its line,
-  // so a passphrase of several words never reaches the model even when only its first word was guessed.
+  // The part of the message that is held back: from the secret's first character to the end of its line.
+  // Punctuation does not end it, since a passphrase can hold any of it.
   start: number;
   end: number;
 }
@@ -66,16 +66,17 @@ export function spotSecret(text: string): SpottedSecret | null {
     const word = password[1];
     const start = password.index + password[0].length - word.length;
     const after = start + word.length;
-    // Held back to the end of the sentence: every word of a passphrase. A first word that itself ends in
-    // punctuation ("Cheese-77!", "hunter22.") ends the sentence there.
-    const stop = /[.,;!?]$/.test(word) ? null : /[.,;!?](?=\s|$)|\n/.exec(text.slice(after));
-    const end = /[.,;!?]$/.test(word) ? after : stop ? after + stop.index : lineEnd(text, after);
+    const end = lineEnd(text, after);
+    // The guess for the form ends where the sentence seems to: a first word that itself ends in punctuation
+    // ("Cheese-77!"), or the next punctuation and space. Only a guess; the whole line is held back regardless.
+    const stop = /[.,;!?]$/.test(word) ? null : /[.,;!?](?=\s|$)/.exec(text.slice(after, end));
+    const guessEnd = /[.,;!?]$/.test(word) ? after : stop ? after + stop.index : end;
     const bare = word.replace(/[.,;!?]+$/, "");
     const endsClause = bare !== word || /^\s*(?:$|[.,;!?\n])/.test(text.slice(start + word.length));
     if (!(NOT_PASSWORDS.has(bare.toLowerCase()) && endsClause)) {
       // The guess for the form is all that is held back, so what is saved matches what leaves the message.
       const site = guessSite(text.slice(0, start));
-      const value = text.slice(start, end).trim().replace(/[.,;]+$/, "");
+      const value = text.slice(start, guessEnd).trim().replace(/[.,;]+$/, "");
       return { value, kind: "password", label: site.name ? `${site.name} login` : "", domain: site.domain, start, end };
     }
   }
@@ -104,10 +105,25 @@ export function hasCardNumber(text: string): boolean {
   return false;
 }
 
-// The message as it is sent once the secret is in the vault. The held-back part is replaced by where the secret
-// went, whatever the user saved. If what they saved also appears elsewhere in the message, it goes too.
+// The message as it is sent once the secret is in the vault. Removed: the held-back part, and every place the
+// saved value appears in the original message, even where it runs past the held-back part. Overlapping pieces
+// become one marker.
 export function withoutSecret(text: string, spotted: SpottedSecret, saved: string, label: string): string {
-  const marker = `[saved in the vault as "${label}"]`;
-  const rest = text.slice(0, spotted.start) + marker + text.slice(spotted.end);
-  return saved.length >= 4 ? rest.split(saved).join(marker) : rest;
+  const cuts: [number, number][] = [[spotted.start, spotted.end]];
+  if (saved.length >= 4)
+    for (let at = text.indexOf(saved); at !== -1; at = text.indexOf(saved, at + 1)) cuts.push([at, at + saved.length]);
+  cuts.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const [from, to] of cuts) {
+    const last = merged.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  let out = "";
+  let at = 0;
+  for (const [from, to] of merged) {
+    out += text.slice(at, from) + `[saved in the vault as "${label}"]`;
+    at = to;
+  }
+  return out + text.slice(at);
 }

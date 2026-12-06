@@ -48,12 +48,14 @@ test("ordinary talk about passwords is not caught", () => {
 });
 
 test("no part of the secret reaches the message", () => {
-  assert.equal(sent("my netflix password is Cheese-77! can you remember it"), 'my netflix password is [saved in the vault as "X"] can you remember it');
-  // A passphrase: every word is held back, and the form's guess is the whole phrase.
+  // Everything to the end of the line is held back: punctuation can be part of a passphrase.
+  assert.equal(sent("my netflix password is Cheese-77! can you remember it"), 'my netflix password is [saved in the vault as "X"]');
+  assert.equal(spotSecret("my netflix password is Cheese-77! can you remember it").value, "Cheese-77!");
+  const phrase = sent("my password is purple otter, quilt seven! use it for the bank");
+  assert.equal(phrase, 'my password is [saved in the vault as "X"]');
+  assert.ok(!/otter|quilt|seven/.test(phrase));
+  // The form's guess stops where the sentence seems to.
   assert.equal(spotSecret("my password is correct horse battery staple, ok").value, "correct horse battery staple");
-  const phrase = sent("my password is correct horse battery staple, use it for the bank");
-  assert.equal(phrase, 'my password is [saved in the vault as "X"], use it for the bank');
-  assert.ok(!/horse|battery|staple/.test(phrase));
   // A passphrase whose first word reads like talk about a password is still held.
   assert.ok(spotSecret("my password is correct horse battery staple"));
   assert.equal(sent("pw: hunter22.\nThanks"), 'pw: [saved in the vault as "X"]\nThanks');
@@ -67,6 +69,9 @@ test("what the user corrects in the form is what leaves the message", () => {
   assert.ok(!out.includes("hunter22"), out);
   // Saved as a short word that happens to be in the message: the span still goes, the word stays.
   assert.ok(!withoutSecret("my password is hunter22 ok", spotSecret("my password is hunter22 ok"), "ok", "X").includes("hunter22"));
+  // Saved longer than what was held back, running onto the next line: all of it goes, as one marker.
+  const two = "pw: alpha beta\ngamma delta. thanks";
+  assert.equal(withoutSecret(two, spotSecret(two), "alpha beta\ngamma delta", "X"), 'pw: [saved in the vault as "X"]. thanks');
 });
 
 test("card numbers are recognised and other long numbers are not", () => {

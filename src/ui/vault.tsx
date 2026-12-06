@@ -195,7 +195,10 @@ export function SpottedForm(props: {
         <Lock />
         <div>
           <strong>That looks like {spotted.kind === "password" ? "a password" : "an API key"}</strong>
-          <p>Save it to the vault instead of sending it in chat. The agent can use it, but never sees it.</p>
+          <p>
+            Save it to the vault instead of sending it in chat. The agent can use it, but never sees it. The rest of
+            that line stays out of the chat too.
+          </p>
         </div>
       </div>
       <Field label="Name">

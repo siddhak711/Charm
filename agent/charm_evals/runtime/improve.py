@@ -13,6 +13,7 @@ can only ever run one harness version.
 """
 
 import asyncio
+import dataclasses
 import hashlib
 import json
 import sys
@@ -35,6 +36,8 @@ from ..service import (
     compare,
     create_replay,
     create_version,
+    director_certified,
+    feedback,
     gate,
     git_dirty,
     git_head,
@@ -54,6 +57,7 @@ from ..service import (
     set_active,
     summarize,
     unread,
+    verdict,
     version_info,
     write_replay,
 )
@@ -121,8 +125,11 @@ async def _baseline(
     return found
 
 
-async def reproduce(ids: list[str], runner: ArmRunner, rules: GateRules = GATE, model: str | None = None) -> dict[str, Any]:
-    """Run scenarios on the active harness and say which ones fail there."""
+async def reproduce(ids: list[str], runner: ArmRunner, rules: GateRules = GATE, model: str | None = None, trials: int | None = None) -> dict[str, Any]:
+    """Run scenarios on the active harness (trials each, default the gate's 5) and give each a
+    verdict: confirmed (3 or more fails), flaky (1 or 2), false_alarm (none, and the director is
+    certified), unverified (none, but the director is not certified: a clean run proves little)."""
+    rules = dataclasses.replace(rules, trials=trials) if trials else rules
     version = active_version()
     if version is None:
         raise EvalError("no harness set up yet; run: harness init")
@@ -132,13 +139,14 @@ async def reproduce(ids: list[str], runner: ArmRunner, rules: GateRules = GATE, 
         raise EvalError(f"no scenario(s) {', '.join(unknown)} in the scenario files or regression suites")
     replay_id = create_replay("reproduce", ids[0] if len(ids) == 1 else f"{len(ids)}-scenarios")
     suite = _write_suite(replay_folder(replay_id), ids, lines)
-    trials = await _baseline(version, ids, lines, suite, runner, rules.trials, f"{replay_id}-baseline", model)
+    done = await _baseline(version, ids, lines, suite, runner, rules.trials, f"{replay_id}-baseline", model)
+    certified = director_certified()
     results = []
     for task_id in ids:
-        counts = rates(trials, task_id)
-        rate = counts["passed"] / counts["scored"] if counts["scored"] else None
-        results.append({"task_id": task_id, "baseline": counts, "reproduced": rate is not None and rate <= rules.reproduced_at_most})
-    report = {"kind": "reproduce", "id": replay_id, "version": version, "scenarios": results}
+        counts = rates(done, task_id)
+        found = verdict(counts, certified)
+        results.append({"task_id": task_id, "baseline": counts, "verdict": found, "reproduced": found == "confirmed"})
+    report = {"kind": "reproduce", "id": replay_id, "version": version, "director_certified": certified, "scenarios": results}
     write_replay(replay_id, report)
     return report
 
@@ -160,6 +168,19 @@ def _choose(patch: HarnessPatch, lines: dict[str, dict[str, Any]], rules: GateRu
     for task_id in near[: rules.max_scenarios]:
         roles[task_id] = "neighbour"
     return roles, gone
+
+
+def _why_failed(trials: list[Trial], ids: list[str], per_task: int = 3) -> dict[str, list[str]]:
+    """For each scenario, the distinct reasons its trials did not pass: the failed checks, or the error."""
+    found: dict[str, list[str]] = {}
+    for task_id in ids:
+        reasons: list[str] = []
+        for t in (t for t in trials if t["task_id"] == task_id and t["status"] != "pass"):
+            reason = t["error"] or "; ".join(f"{c['type']}: {c['detail']}" for c in t["checks"] if not c["passed"])
+            if reason and reason[:400] not in reasons:
+                reasons.append(reason[:400])
+        found[task_id] = reasons[:per_task]
+    return found
 
 
 def _per_trial_tokens(trials: list[Trial], ids: list[str]) -> float | None:
@@ -236,6 +257,7 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
         rechecked = set(again)
         decision = decide()
 
+    counts = [rates(arm, i) for arm in (base_trials, cand_trials) for i in ids]
     report: dict[str, Any] = {
         "kind": "replay",
         "id": replay_id,
@@ -247,6 +269,14 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
         "ratchet_missing": gone,
         "runs": sorted({t["run_id"] for t in [*base_trials, *cand_trials]}),  # type: ignore[typeddict-item]
         **decision,
+        "feedback": feedback(
+            decision,
+            rules,
+            tokens_per_trial=(_per_trial_tokens(base_trials, ids), _per_trial_tokens(cand_trials, ids)),
+            aggregate=compare(summarize(base_trials, ids, rules.trials), summarize(cand_trials, ids, rules.trials))["verdict"],
+            errors=(sum(c["errors"] for c in counts), sum(c["scored"] + c["errors"] for c in counts)),
+            failures=_why_failed(cand_trials, ids),
+        ),
         "promoted": False,
     }
     write_replay(replay_id, report)

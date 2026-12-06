@@ -38,6 +38,7 @@ from .harness import (
     version_info,
     write_replay,
 )
+from .rebuild import director_certified, read_issue, read_issue_file, read_records, trace_file, write_scenarios
 
 
 def _texts(raw: Any, where: str, field: str) -> tuple[tuple[str, str], ...]:
@@ -170,6 +171,9 @@ def _task(raw: Any, where: str) -> Task:
     )
 
 
+parse_task = _task  # A scenario line as a Task. Rebuild checks what it writes with the same parser.
+
+
 def suite_path(name: str) -> Path:
     """A suite is named by its file in the suites folder, or given as a path to a .jsonl file."""
     return Path(name) if name.endswith(".jsonl") else settings.suites_dir / f"{name}.jsonl"
@@ -297,6 +301,13 @@ __all__ = [
     "set_active",
     "version_info",
     "write_replay",
+    "director_certified",
+    "parse_task",
+    "read_issue",
+    "read_issue_file",
+    "read_records",
+    "trace_file",
+    "write_scenarios",
     "append_trial",
     "create_run",
     "list_runs",

@@ -278,5 +278,6 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
 
 
 from .improve import ArmRunner, init_harness, promote, replay, reproduce, rollback, subprocess_runner  # noqa: E402
+from .rebuild import rebuild, validate_patch  # noqa: E402
 
-__all__ = [*_service, "ArmRunner", "init_harness", "promote", "replay", "reproduce", "rollback", "run_suite", "stamp", "subprocess_runner"]
+__all__ = [*_service, "ArmRunner", "init_harness", "promote", "rebuild", "replay", "reproduce", "rollback", "run_suite", "stamp", "subprocess_runner", "validate_patch"]

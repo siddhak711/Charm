@@ -5,7 +5,9 @@ It checks each scenario on its own, never only the average, because a change tha
 thing and breaks another can leave the average where it was.
 """
 
-from ..providers import AGENT_READS, GateDecision, GateRules, HarnessPatch, Rates, ScenarioResult, Trial
+from typing import Any
+
+from ..providers import AGENT_READS, GateDecision, GateRules, HarnessPatch, Rates, Reproduction, ScenarioResult, Trial
 
 Role = str  # "origin", "ratchet" or "neighbour"
 
@@ -110,4 +112,59 @@ def gate(
     return {"decision": "promote", "reasons": ["fixes every origin scenario and keeps every other one"], "recheck": [], "scenarios": scenarios}
 
 
-__all__ = ["gate", "rates", "safety", "unread"]
+def verdict(counts: Rates, certified: bool) -> Reproduction:
+    """What reproduce concludes from a scenario's trials on the active harness. Three fails or
+    more: confirmed. One or two: flaky. None: a false alarm, but only if the director that plays
+    the user is certified; otherwise a clean run proves little, so it stays unverified."""
+    failed = counts["scored"] - counts["passed"]
+    if failed >= 3:
+        return "confirmed"
+    if failed:
+        return "flaky"
+    return "false_alarm" if certified and counts["scored"] else "unverified"
+
+
+def _pair(counts: Rates) -> dict[str, int]:
+    return {"passed": counts["passed"], "scored": counts["scored"]}
+
+
+def feedback(
+    decision: GateDecision,
+    rules: GateRules,
+    *,
+    tokens_per_trial: tuple[float | None, float | None],
+    aggregate: str,
+    errors: tuple[int, int],
+    failures: dict[str, list[str]],
+) -> dict[str, Any]:
+    """The gate's decision in a form a model writing the next attempt can use directly: which
+    scenarios failed in each role with their counts on both harnesses, why the candidate failed
+    them, and the cost, error and held reasons. errors: (errored trials, all trials).
+    failures: scenario id -> why its candidate trials did not pass."""
+    scenarios = decision["scenarios"]
+    row = lambda s, **more: {"task_id": s["task_id"], "verdict": s["verdict"], "baseline": _pair(s["baseline"]), "candidate": _pair(s["candidate"]), "why_candidate_failed": failures.get(s["task_id"], []), **more}  # noqa: E731
+    before, after = tokens_per_trial
+    return {
+        "decision": decision["decision"],
+        "reasons": decision["reasons"],
+        "origin_not_fixed": [
+            row(s, needs=f"fail on the current harness (at most {rules.reproduced_at_most:.0%} pass) and pass with the change (at least {rules.fixed_at_least:.0%})")
+            for s in scenarios
+            if s["role"] == "origin" and s["verdict"] != "fixed"
+        ],
+        "ratchet_regressions": [row(s, needs="no drop at all against the current harness") for s in scenarios if s["role"] == "ratchet" and s["verdict"] == "regressed"],
+        "neighbour_regressions": [row(s, needs=f"drop by at most {rules.tolerance:.0%} against the current harness") for s in scenarios if s["role"] == "neighbour" and s["verdict"] == "regressed"],
+        "aggregate_worse": aggregate == "B is worse",
+        "cost": {
+            "tokens_per_trial_current": before,
+            "tokens_per_trial_candidate": after,
+            "ratio": after / before if before and after else None,
+            "limit": rules.max_token_ratio,
+            "over_limit": bool(before and after and after / before > rules.max_token_ratio),
+        },
+        "errors": {"errored_trials": errors[0], "trials": errors[1], "limit_share": rules.max_error_share},
+        "held": [r for r in decision["reasons"] if decision["decision"] == "held"],
+    }
+
+
+__all__ = ["feedback", "gate", "rates", "safety", "unread", "verdict"]

@@ -28,12 +28,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..config import EvalError, HarnessPatch, settings
+from ..config import TOOL_GROUPS, EvalError, HarnessPatch, settings
 
 JOURNAL = ".journal.jsonl"
-# Tool groups must match TOOL_PROMPTS in charm_agent/service/harness.py. Skill names follow the
-# Agent Skills rules: lowercase letters, digits and hyphens, at most 64.
-_TOOLS = "time|connect|linkedin|gmail|drive|calendar|granola|web|documents|browser"
+# Tool groups: TOOL_GROUPS in config, kept equal to the agent's TOOL_PROMPTS by a test. Skill names
+# follow the Agent Skills rules: lowercase letters, digits and hyphens, at most 64.
+_TOOLS = "|".join(TOOL_GROUPS)
 _VERSION_PATH = re.compile(rf"^(prompt\.md|approvals\.json|tools/({_TOOLS})\.md|skills/[a-z0-9][a-z0-9-]{{0,63}}/SKILL\.md)$")
 
 

@@ -328,6 +328,7 @@ class EvalSettings:
     replays_dir: Path  # One folder per replay or reproduce, holding its suite and report.
     harness_dir: Path  # The versioned harness the agent runs. The agent reads the same folder.
     memory_dir: Path  # The agent's live memory files.
+    director_dir: Path  # The director's lessons and certificate.json (the exam's verdict).
 
 
 @dataclass(frozen=True)
@@ -377,6 +378,27 @@ class ScenarioResult(TypedDict):
     rechecked: bool
 
 
+Reproduction = Literal["confirmed", "false_alarm", "unverified", "flaky"]
+"""What reproduce concluded about one scenario. confirmed: it fails on the active harness.
+false_alarm: it never fails, and the director is certified, so the replay is trustworthy.
+unverified: it never fails, but the director is not certified, so that proves little.
+flaky: it fails sometimes."""
+
+Ask = Callable[[str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
+"""(system, user, JSON schema) -> the model's answer as an object that follows the schema."""
+
+
+@dataclass(frozen=True)
+class TraceView:
+    """A recorded live conversation, read for rebuild. Everything is index-aligned by turn."""
+
+    turns: tuple[Turn, ...]
+    at: tuple[str, ...]  # When each turn's user message arrived, as the trace wrote it (UTC).
+    sessions: tuple[dict[str, Any], ...]  # The session record in effect at the start of each turn.
+    calls: tuple[Recorded, ...]  # Every tool call that has a result, in order.
+    reports: tuple[tuple[str, str], ...]  # (problem, wanted) of each user report.
+
+
 Decision = Literal["promote", "reject", "held", "inconclusive", "recheck"]
 
 
@@ -388,8 +410,11 @@ class GateDecision(TypedDict):
 
 
 __all__ = [
+    "Ask",
+    "Reproduction",
     "Stage",
     "ScenarioResult",
+    "TraceView",
     "Replay",
     "Recorded",
     "Rates",

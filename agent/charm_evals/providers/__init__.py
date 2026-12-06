@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..repo import *  # noqa: F403
-from ..repo import Backend, Director, EvalError, Replay, Verdict, judge_model, settings, version_info
+from ..repo import Backend, Director, EvalError, Replay, Verdict, judge_model, rebuild_model, settings, version_info
 from ..repo import __all__ as _repo
 from .stand_in import Recording, decide, say
 
@@ -61,6 +61,23 @@ async def _judge(rubric: str, transcript: str) -> tuple[Verdict, str]:
     if answer not in ("pass", "fail", "unknown"):
         raise ValueError(f"judge returned verdict {answer!r}")
     return answer, str(verdict["reasoning"])
+
+
+_ask_models: dict[str, Any] = {}
+
+
+async def ask_model(system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+    """One structured answer from the rebuild model (CHARM_EVAL_REBUILD_MODEL, default the judge
+    model). json_schema output, for the same reason as the judge."""
+    key = schema["title"]
+    if key not in _ask_models:
+        from langchain.chat_models import init_chat_model
+
+        _ask_models[key] = init_chat_model(rebuild_model()).with_structured_output(schema, method="json_schema")
+    answer = await _ask_models[key].ainvoke([("system", system), ("user", user)])
+    if not isinstance(answer, dict):
+        raise ValueError(f"the model did not return an object ({type(answer).__name__})")
+    return answer
 
 
 @contextmanager
@@ -281,4 +298,6 @@ def agent_backend(
     )
 
 
-__all__ = [*_repo, "agent_backend", "git_dirty", "git_head"]
+__all__ = [*_repo, "agent_backend", "ask_model", "git_dirty", "git_head", "model_judge"]
+
+model_judge = _judge  # The judge model, for code outside a backend (rebuild's sanity check).

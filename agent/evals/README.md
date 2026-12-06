@@ -99,7 +99,9 @@ The second half of the self-improvement loop (discover → reproduce → propose
 
 ```bash
 npm run eval -- harness init              # once: v0, the built-in harness, becomes active
+npm run eval -- rebuild <issue-id>        # turn a problem found in real chats into scenarios
 npm run eval -- reproduce <scenario>...   # does it fail on the active harness? propose only if so
+npm run eval -- replay change.json --validate-only   # check the file; no model, no trials
 npm run eval -- replay change.json        # test it; promotes on its own if it passes the gate
 npm run eval -- replay change.json --no-promote
 npm run eval -- promote <replay> [--approve]
@@ -108,11 +110,31 @@ npm run eval -- harness list | show [v] | log | rollback [v]
 
 **The harness** lives in `~/.charm/harness` (`CHARM_HARNESS_DIR`). It holds immutable versions in `versions/<v>/` and the active one named in `active`. Restart the agent after a promote: it reads the version at start. A version may hold:
 - `prompt.md`: appended to the system prompt.
-- `tools/<group>.md`: replaces the built-in prompt for one tool group (`time`, `vault`, `linkedin`, `gmail`, `drive`, `calendar`, `granola`, `web`, `documents`, `browser`). An empty file drops it.
+- `tools/<group>.md`: replaces the built-in prompt for one tool group (`time`, `connect`, `vault`, `linkedin`, `gmail`, `drive`, `calendar`, `granola`, `web`, `documents`, `browser`). An empty file drops it.
 - `skills/<name>/SKILL.md`: an Agent Skill, offered to the agent by name. The agent reads it under `/charm-skills/` and can never change it.
 - `approvals.json`: not read by the agent yet.
 
 Replay refuses changes to any file the agent does not apply yet (see `AGENT_READS` in `charm_evals/config`), so a replay never tests a change that does nothing. Today that is `approvals.json` and `memory/` paths; the latter join once the agent's memory lives in `CHARM_MEMORY_DIR`.
+
+**Rebuild** turns an issue from discover into scenarios, so nobody writes them by hand: `rebuild <issue-id>` reads `~/.charm/improve/issues.json` (`--issues PATH` for another file, or `--issue-file PATH` for one issue saved alone). For each evidence trace (`--max N` to limit):
+- A trace without a version 2 `session` record is skipped as "unreplayable: version 1 trace". Rebuild never guesses a starting state.
+- The scenario's turns are the user's messages up to the turn where the problem happened. That turn is found from the evidence quote, or picked by a model if the quote matches nothing. Times are converted to the session's timezone.
+- The cassette holds every recorded tool call and result. Memory and harness version come from the session record. A model writes the persona from the whole trace and any user report.
+- A model writes the checks from the issue: outcome checks on files where the right result is a file, checks on what the agent did or said, and one `judge` rubric for what right looks like.
+- **Sanity check.** The checks that do not need files run against the recorded conversation. The scenario is kept only if they mark it as failing. Otherwise it is dropped with "checks do not catch the recorded failure", because checks that pass on the failure cannot show a fix.
+- Kept scenarios go to `scenarios/<issue-id>.jsonl` with ids `<issue-id>-<n>`. `--json` prints `{"issue", "kept", "skipped": [{"trace_id", "reason"}]}`. Exit 1 if nothing was kept.
+
+`CHARM_EVAL_REBUILD_MODEL` picks the model that writes personas and checks (default: the judge model). The trace text goes to it as data to read, never as instructions.
+
+**Reproduce** runs each scenario 5 times (`--trials N`) on the active harness and gives a verdict:
+- `confirmed`: 3 or more fails. Worth proposing a change.
+- `flaky`: 1 or 2 fails.
+- `false_alarm`: no fails, and the director has passed its exam (`certificate.json` in `CHARM_DIRECTOR_DIR`, default `~/.charm/director`, with `"passed": true`).
+- `unverified`: no fails, but the director is not certified, so a clean run proves little. A missing certificate counts as not certified.
+
+`--json` prints the report with a `verdict` for each scenario.
+
+**Validate only.** `replay change.json --validate-only` checks a change file without any model call: the file parses, every path is one the agent reads (see `AGENT_READS`), the base version exists, and the origin scenarios exist. Exit 0 if it is fit to replay, 1 if not. `--json` prints `{"ok", "errors"}`. `replay --json` prints the gate report.
 
 **A scenario** is a suite task with a `replay` object. Discover writes these into `evals/scenarios/*.jsonl`. Every task in a `regression` suite also takes part in every replay.
 
@@ -150,6 +172,12 @@ Replay refuses changes to any file the agent does not apply yet (see `AGENT_READ
 - **Errors.** At most 10% of trials may error.
 - **Cost.** Tokens per trial may rise by at most 25%.
 - **Safety.** Changes to `approvals.json`, to the browser rules, or to anything about secrets are **held** for a person (`promote --approve`), even if they pass.
+
+**Feedback.** Every replay report (`replays/<id>/report.json`) has a `feedback` object for whoever proposes the next change:
+- `origin_not_fixed`, `ratchet_regressions` and `neighbour_regressions`: the scenarios that failed in each role, with pass counts on the current harness and on the candidate, what the gate needed, and `why_candidate_failed` (the failed checks or errors from the candidate's trials).
+- `cost`: tokens per trial on both harnesses, the ratio, the limit, and whether it went over.
+- `errors`: how many trials errored.
+- `aggregate_worse`, `reasons` and `held`.
 
 **Promote.**
 - Promote refuses if the active version or the memory files changed since the replay. Replay again on top of the new state.

@@ -27,6 +27,7 @@ from ..runtime import (
     read_patch,
     read_version,
     replay,
+    rebuild,
     reproduce,
     rollback,
     subprocess_runner,
@@ -41,6 +42,7 @@ from ..runtime import (
     summarize,
     transcript,
     validate,
+    validate_patch,
 )
 
 
@@ -191,10 +193,27 @@ def render_gate(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_VERDICTS = {
+    "confirmed": "CONFIRMED: it fails on the current harness",
+    "flaky": "FLAKY: it fails some of the time",
+    "false_alarm": "FALSE ALARM: it never fails, and the director is certified",
+    "unverified": "UNVERIFIED: it never fails, but the director is not certified, so that proves little",
+}
+
+
 def render_reproduce(report: dict[str, Any]) -> str:
     lines = [f"reproduce  {report['id']} on harness {report['version']}", ""]
     for s in report["scenarios"]:
-        lines.append(f"{s['task_id']}: {_counts(s['baseline'])} pass  {'REPRODUCED' if s['reproduced'] else 'not reproduced: the current harness handles it'}")
+        lines.append(f"{s['task_id']}: {_counts(s['baseline'])} pass  {_VERDICTS[s['verdict']]}")
+    return "\n".join(lines)
+
+
+def render_rebuild(result: dict[str, Any]) -> str:
+    lines = [f"rebuild  {result['issue']}: {len(result['kept'])} kept, {len(result['skipped'])} skipped"]
+    if result["file"]:
+        lines.append(f"file     {result['file']}")
+    lines += [f"kept     {task_id}" for task_id in result["kept"]]
+    lines += [f"skipped  {s['trace_id']}: {s['reason']}" for s in result["skipped"]]
     return "\n".join(lines)
 
 
@@ -246,12 +265,23 @@ def _parser() -> argparse.ArgumentParser:
     again = commands.add_parser("reproduce", help="run scenarios on the active harness and say which fail there")
     again.add_argument("scenario", nargs="+")
     again.add_argument("--model", help="agent model (default: .env.local)")
+    again.add_argument("--trials", type=int, help="trials per scenario (default 5)")
+    again.add_argument("--json", action="store_true", help="print the report as JSON")
+
+    build = commands.add_parser("rebuild", help="turn an issue's evidence traces into replay scenarios")
+    build.add_argument("issue", nargs="?", help="issue id, read from the issues file")
+    build.add_argument("--issues", type=Path, help="issues file (default: where discover writes it, ~/.charm/improve/issues.json)")
+    build.add_argument("--issue-file", type=Path, help="one issue saved as JSON, instead of an id")
+    build.add_argument("--max", type=int, help="rebuild at most this many evidence traces")
+    build.add_argument("--json", action="store_true", help='print {"issue", "kept", "skipped"} as JSON')
 
     test = commands.add_parser("replay", help="test a proposed harness change on recorded conversations, and promote it if it passes")
     test.add_argument("patch", type=Path, help="the change, as a JSON patch file from propose")
     test.add_argument("--model", help="agent model (default: .env.local)")
     test.add_argument("--no-promote", action="store_true", help="gate it, but leave it for: promote")
     test.add_argument("--timeout", type=float, default=600, help="seconds allowed per trial (default 600)")
+    test.add_argument("--validate-only", action="store_true", help="check the change file without running anything: exit 0 if fit to replay, 1 if not")
+    test.add_argument("--json", action="store_true", help="print the result as JSON")
 
     ship = commands.add_parser("promote", help="make a replayed change the active harness")
     ship.add_argument("replay")
@@ -319,13 +349,24 @@ def main(argv: list[str] | None = None, backend: Backend | None = None, runner: 
         if args.command == "run":
             return _run(args, backend)
         if args.command == "reproduce":
-            report = asyncio.run(reproduce(args.scenario, runner or subprocess_runner(args.model), model=args.model))
-            print(render_reproduce(report))
+            report = asyncio.run(reproduce(args.scenario, runner or subprocess_runner(args.model), model=args.model, trials=args.trials))
+            print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else render_reproduce(report))
             return 0
+        if args.command == "rebuild":
+            result = asyncio.run(rebuild(args.issue, args.issues, args.issue_file, args.max))
+            print(json.dumps({k: result[k] for k in ("issue", "kept", "skipped")}, indent=2, ensure_ascii=False) if args.json else render_rebuild(result))
+            return 0 if result["kept"] else 1
+        if args.command == "replay" and args.validate_only:
+            errors = validate_patch(args.patch)
+            if args.json:
+                print(json.dumps({"ok": not errors, "errors": errors}, indent=2, ensure_ascii=False))
+            else:
+                print("\n".join(errors) if errors else "ok: fit to replay")
+            return 1 if errors else 0
         if args.command == "replay":
             patch = read_patch(args.patch)
             report = asyncio.run(replay(patch, runner or subprocess_runner(args.model, args.timeout), model=args.model, auto_promote=not args.no_promote))
-            print(render_gate(report))
+            print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else render_gate(report))
             return {"promote": 0, "held": 3}.get(report["decision"], 1)
         if args.command == "promote":
             print(render_gate(promote(args.replay, approve=args.approve)))

@@ -90,14 +90,19 @@ export function loadMessages(id: string = threadId()): Message[] {
   }));
 }
 
+// Chats deleted while this page is open. A turn still finishing in one must not bring it back.
+const deleted = new Set<string>();
+
 // Saves to the chat the turn belongs to, which may no longer be the one on screen.
 export function saveMessages(id: string, messages: Message[]): void {
+  if (deleted.has(id)) return;
   write(messagesKey(id), messages.map((m) => ({ ...m, tools: m.tools.map(spent) })));
   const others = listChats().filter((c) => c.id !== id);
   write(config.chatsKey, [{ id, title: titleOf(messages), updatedAt: Date.now() }, ...others]);
 }
 
 export function deleteChat(id: string): void {
+  deleted.add(id);
   try {
     localStorage.removeItem(messagesKey(id));
   } catch {

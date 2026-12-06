@@ -309,6 +309,11 @@ export function Charm() {
   const asking = waiting && waiting.id !== hidden ? waiting : tools.find((tool) => tool.secret && tool.id === reopened && tool.status === "rejected");
   const empty = chat.messages.length === 0;
 
+  // Another chat opens at its latest message, whatever the last one was scrolled to.
+  useEffect(() => {
+    pinned.current = true;
+  }, [chat.chatId]);
+
   // Follow new content only while the reader is at the bottom, so scrolling back to read is never interrupted.
   useEffect(() => {
     const el = scroller.current;
@@ -431,7 +436,7 @@ export function Charm() {
           ) : (
             <main className="thread-wrap">
               <div className="scroll" ref={scroller} onScroll={onScroll}>
-                <ul className="thread">
+                <ul className="thread" key={chat.chatId}>
                   <AnimatePresence initial={false}>
                     {chat.messages.map((message) => (
                       <Turn key={message.id} message={message} accounts={connections.accounts} onDecide={chat.decide} onReopen={reopen} />

@@ -1,13 +1,14 @@
-// The live chat: one persistent conversation with the agent.
+// The live chat: one conversation with the agent per task, with a list to switch between them.
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { Download, KeyRound, MoreHorizontal, Plug, Trash2, X } from "lucide-react";
+import { Check, Download, Flag, KeyRound, MessagesSquare, MoreHorizontal, Plug, SquarePen, Trash2, X } from "lucide-react";
 import { hasCardNumber, madeFile, providerLabel, spotSecret, useChat, useConnections, useVault, withoutSecret } from "../runtime";
-import type { ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
+import type { Chat, ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
 import { describe, email, fields, request } from "./tools";
 import { rise } from "./studio-motion";
+import { ReportForm } from "./report";
 import { Popup, SecretForm, SecretLine, SpottedForm, VaultContent } from "./vault";
 
 const demo = providerLabel() === "mock";
@@ -225,7 +226,7 @@ function MoreContent({ onClear, close, empty }: { onClear: () => void; close: ()
   const [confirm, setConfirm] = useState(false);
   return confirm ? (
     <div className="confirm-box">
-      <p>Clear the whole conversation? Charm forgets it on this page.</p>
+      <p>Delete this chat? Charm forgets it on this page.</p>
       <div className="card-actions">
         <button
           className="btn small danger-btn"
@@ -234,7 +235,7 @@ function MoreContent({ onClear, close, empty }: { onClear: () => void; close: ()
             close();
           }}
         >
-          Clear
+          Delete
         </button>
         <button className="btn small" onClick={() => setConfirm(false)}>
           Keep
@@ -243,8 +244,49 @@ function MoreContent({ onClear, close, empty }: { onClear: () => void; close: ()
     </div>
   ) : (
     <button className="menu-item" onClick={() => setConfirm(true)} disabled={empty}>
-      <Trash2 size={14} strokeWidth={stroke} /> Clear conversation
+      <Trash2 size={14} strokeWidth={stroke} /> Delete this chat
     </button>
+  );
+}
+
+function ChatsContent({ chat, close }: { chat: Chat; close: () => void }) {
+  return (
+    <>
+      <div className="pop-head">
+        <strong>Chats</strong>
+        <span>One chat per task keeps each one on its own.</span>
+      </div>
+      {chat.chats.length === 0 ? (
+        <p className="pop-empty">No saved chats yet.</p>
+      ) : (
+        <ul className="pop-list chat-list">
+          {chat.chats.map((c) => (
+            <li key={c.id}>
+              <button
+                className="chat-item"
+                aria-current={c.id === chat.chatId}
+                onClick={() => {
+                  chat.open(c.id);
+                  close();
+                }}
+              >
+                <span className="chat-title">{c.title}</span>
+                {c.id === chat.chatId && <Check size={14} strokeWidth={stroke} />}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button
+        className="pop-foot"
+        onClick={() => {
+          chat.newChat();
+          close();
+        }}
+      >
+        <SquarePen size={14} strokeWidth={stroke} /> New chat
+      </button>
+    </>
   );
 }
 
@@ -261,12 +303,18 @@ export function Charm() {
   const [hidden, setHidden] = useState<string | null>(null);
   const [reopened, setReopened] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const tools = chat.messages.flatMap((message) => message.tools);
   const waiting = tools.find((tool) => tool.secret && tool.status === "pending-approval");
   const asking = waiting && waiting.id !== hidden ? waiting : tools.find((tool) => tool.secret && tool.id === reopened && tool.status === "rejected");
   const empty = chat.messages.length === 0;
+
+  // Another chat opens at its latest message, whatever the last one was scrolled to.
+  useEffect(() => {
+    pinned.current = true;
+  }, [chat.chatId]);
 
   // Follow new content only while the reader is at the bottom, so scrolling back to read is never interrupted.
   useEffect(() => {
@@ -352,6 +400,19 @@ export function Charm() {
             </span>
           </div>
           <div className="top-actions">
+            {!demo && (
+              <button type="button" className="top-btn" onClick={() => setReporting(true)} disabled={empty || chat.busy}>
+                <Flag size={15} strokeWidth={stroke} />
+                <span className="top-btn-label">Report issue</span>
+              </button>
+            )}
+            <button type="button" className="top-btn" onClick={chat.newChat} disabled={empty}>
+              <SquarePen size={15} strokeWidth={stroke} />
+              <span className="top-btn-label">New chat</span>
+            </button>
+            <Popover label="Chats" icon={<MessagesSquare size={15} strokeWidth={stroke} />} meta={chat.chats.length ? `${chat.chats.length}` : undefined}>
+              {(close) => <ChatsContent chat={chat} close={close} />}
+            </Popover>
             <Popover label="Connections" icon={<Plug size={15} strokeWidth={stroke} />}>
               <ConnectionsContent connections={connections} />
             </Popover>
@@ -361,7 +422,7 @@ export function Charm() {
               </Popover>
             )}
             <Popover label="More" hideLabel icon={<MoreHorizontal size={16} strokeWidth={stroke} />}>
-              {(close) => <MoreContent onClear={chat.reset} close={close} empty={empty} />}
+              {(close) => <MoreContent onClear={chat.remove} close={close} empty={empty} />}
             </Popover>
           </div>
         </header>
@@ -383,7 +444,7 @@ export function Charm() {
           ) : (
             <main className="thread-wrap">
               <div className="scroll" ref={scroller} onScroll={onScroll}>
-                <ul className="thread">
+                <ul className="thread" key={chat.chatId}>
                   <AnimatePresence initial={false}>
                     {chat.messages.map((message) => (
                       <Turn key={message.id} message={message} accounts={connections.accounts} onDecide={chat.decide} onReopen={reopen} />
@@ -414,6 +475,16 @@ export function Charm() {
           {asking && (
             <Popup key={asking.id} label={asking.secret!.label} onClose={() => (asking === waiting ? setHidden(asking.id) : setReopened(null))}>
               <SecretForm tool={asking} onDecide={(decision) => answer(asking, decision)} />
+            </Popup>
+          )}
+          {reporting && (
+            <Popup key="report" label="Report an issue" onClose={() => setReporting(false)}>
+              <ReportForm
+                onDone={() => {
+                  setReporting(false);
+                  setNotice("Report saved. The review step will read it with this chat.");
+                }}
+              />
             </Popup>
           )}
           {spotted && !asking && (

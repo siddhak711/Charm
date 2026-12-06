@@ -77,3 +77,22 @@ export const agent: Provider = {
     return events("/resume", { thread_id: threadId(), decisions }, signal);
   },
 };
+
+// The user flagging a problem in the chat on screen. Goes into that chat's trace for the review
+// step; the agent never sees it.
+export async function reportIssue(problem: string, wanted: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`${config.agentUrl}/report`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ thread_id: threadId(), problem, wanted }),
+    });
+  } catch {
+    throw new Error(NOT_RUNNING);
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Agent server error ${response.status}`);
+  }
+}

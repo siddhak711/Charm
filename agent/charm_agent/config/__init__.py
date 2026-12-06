@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from ..types import ChatRequest, Decision, Event, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, Settings
+from ..types import ChatRequest, Decision, Event, IssueReport, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, Settings
 
 # The key lives in the repo-root .env.local, shared with the web app.
 _ROOT = Path(__file__).resolve().parents[3]
@@ -76,4 +76,4 @@ settings = Settings(
     harness_dir=_HARNESS_DIR,
 )
 
-__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "Settings", "settings"]
+__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "IssueReport", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "Settings", "settings"]

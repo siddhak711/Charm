@@ -4,7 +4,7 @@ from pathlib import Path
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from ..config import ChatRequest, Decision, Event, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, Settings, settings
+from ..config import ChatRequest, Decision, Event, IssueReport, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, Settings, settings
 from .vault import vault_delete, vault_entries, vault_put, vault_redact, vault_value
 
 # Threads live in memory and are lost when the server restarts.
@@ -22,6 +22,7 @@ __all__ = [
     "Decision",
     "Event",
     "ResumeRequest",
+    "IssueReport",
     "SecretEntry",
     "SecretFill",
     "SecretKind",

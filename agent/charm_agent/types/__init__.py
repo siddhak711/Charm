@@ -90,6 +90,14 @@ Event = TextEvent | ToolEvent | ToolResultEvent | ApprovalEvent | SecretRequestE
 Decision = Literal["approve", "reject"]
 
 
+class IssueReport(BaseModel):
+    """The user flagging a problem in a chat: what went wrong and what they wanted instead."""
+
+    thread_id: str = Field(min_length=1, max_length=200)
+    problem: str = Field(min_length=1, max_length=4000)
+    wanted: str = Field(default="", max_length=4000)
+
+
 class ResumeRequest(BaseModel):
     thread_id: str = Field(min_length=1, max_length=200)
     decisions: list[Decision] = Field(min_length=1)
@@ -126,6 +134,7 @@ class Settings:
 __all__ = [
     "ApprovalEvent",
     "ChatRequest",
+    "IssueReport",
     "Decision",
     "ErrorEvent",
     "Event",

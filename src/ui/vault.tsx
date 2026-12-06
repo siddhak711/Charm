@@ -13,7 +13,7 @@ const KINDS: Record<string, string> = { password: "Password", api_key: "API key"
 const kindName = (kind: string) => KINDS[kind] ?? KINDS.other;
 const message = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
 
-function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+export function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
     <div className="s-field">
@@ -60,7 +60,7 @@ function Head({ title, children }: { title: ReactNode; children: ReactNode }) {
   );
 }
 
-function Failure({ error }: { error: string | null }) {
+export function Failure({ error }: { error: string | null }) {
   return error ? (
     <p className="form-error" role="alert">
       {error}

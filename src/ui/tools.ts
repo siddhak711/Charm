@@ -1,7 +1,7 @@
 // Turns the agent's raw tool calls into short plain-language lines for the activity list.
 import type { ToolCall } from "../runtime";
 
-export type ActivityIcon = "calendar" | "search" | "mail" | "globe" | "file" | "clock" | "list" | "lock" | "tool" | "video" | "user";
+export type ActivityIcon = "calendar" | "search" | "mail" | "globe" | "file" | "clock" | "list" | "lock" | "tool" | "video" | "user" | "message";
 
 export interface Described {
   icon: ActivityIcon;
@@ -97,6 +97,9 @@ const PHRASES: Record<string, [ActivityIcon, Phrase]> = {
   GRANOLA_MCP_GET_MEETINGS: ["video", () => ["Reading meeting notes", "Read meeting notes"]],
   GRANOLA_MCP_SEARCH_MEETINGS: ["video", (a) => [`Searching meetings for${quote(pick(a, "query"))}`, `Searched meetings for${quote(pick(a, "query"))}`]],
   GRANOLA_MCP_GET_MEETING_TRANSCRIPT: ["video", () => ["Reading a meeting transcript", "Read a meeting transcript"]],
+  messages_chats: ["message", (a) => [`Checking your messages${pick(a, "person") ? ` with${quote(pick(a, "person"))}` : ""}`, `Checked your messages${pick(a, "person") ? ` with${quote(pick(a, "person"))}` : ""}`]],
+  messages_read: ["message", () => ["Reading a conversation", "Read a conversation"]],
+  messages_search: ["message", (a) => [`Searching your messages for${quote(pick(a, "query"))}`, `Searched your messages for${quote(pick(a, "query"))}`]],
   GRANOLA_MCP_SEARCH_TRANSCRIPTS: ["video", (a) => [`Searching transcripts for${quote(pick(a, "query"))}`, `Searched transcripts for${quote(pick(a, "query"))}`]],
 };
 
@@ -108,6 +111,7 @@ const SERVICES: [RegExp, ActivityIcon, string][] = [
   [/^GRANOLA_(MCP_)?/, "video", "Granola"],
   [/^(linkedin_|LINKEDIN_)/, "user", "LinkedIn"],
   [/^browser_/, "globe", "Browser"],
+  [/^messages_/, "message", "Messages"],
 ];
 
 // "GMAIL_FETCH_EMAILS" → "Gmail: fetch emails". "some_tool" → "Some tool".

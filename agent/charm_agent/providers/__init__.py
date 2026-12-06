@@ -82,7 +82,10 @@ def contained(tool: Any, record: Callable[[str, dict[str, Any]], str]) -> Any:
 def build_model() -> BaseChatModel:
     """The configured model: anthropic:<model>, or openrouter:<vendor>/<model> for anything OpenRouter serves."""
     if settings.model.startswith("openrouter:"):
-        return OpenRouterModel(model=settings.model.removeprefix("openrouter:"))
+        # OpenRouter holds back the cost of the longest possible reply from its own credit before each
+        # request, even when your own provider key pays. Uncapped, a Claude reply can need more than
+        # the balance holds and every request is refused, so cap it.
+        return OpenRouterModel(model=settings.model.removeprefix("openrouter:"), max_tokens=16000)
     return init_chat_model(settings.model)
 
 

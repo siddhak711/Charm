@@ -8,13 +8,15 @@ from typing import Any, Literal, Protocol, TypedDict
 class Step(TypedDict, total=False):
     """One thing the agent did inside a turn, in order."""
 
-    kind: Literal["text", "tool", "approval", "error"]
+    kind: Literal["text", "tool", "approval", "error", "report"]
     text: str
     id: str
     name: str
     input: str
     output: str | None
     decision: str  # For an approval: what the user answered, "" if never answered.
+    problem: str  # For a report: what the user said went wrong.
+    wanted: str  # For a report: what the user wanted instead, "" if not said.
 
 
 class Turn(TypedDict):

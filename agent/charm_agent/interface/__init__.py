@@ -11,7 +11,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from ..runtime import (
     ChatRequest,
     Event,
+    IssueReport,
     ResumeRequest,
+    file_report,
     calendar_connect_url,
     connect_browser,
     connect_linkedin,
@@ -78,6 +80,13 @@ def health() -> dict[str, object]:
 @app.post("/chat")
 async def chat(request: ChatRequest) -> StreamingResponse:
     return _respond(run_turn(request))
+
+
+@app.post("/report")
+def report(issue: IssueReport) -> dict[str, bool]:
+    if not file_report(issue):
+        raise HTTPException(503, "Transcripts are off or could not be written, so the report was not saved.")
+    return {"saved": True}
 
 
 @app.post("/resume")

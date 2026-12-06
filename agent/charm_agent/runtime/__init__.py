@@ -19,6 +19,7 @@ from ..service import (
     ChatRequest,
     Event,
     ResumeRequest,
+    IssueReport,
     WRITE_TOOLS,
     Settings,
     browser_available,
@@ -323,11 +324,11 @@ def _search_events(chunk: AIMessage, seen: set[str]) -> list[Event]:
     return events
 
 
-def _trace(thread_id: str, record: dict[str, Any]) -> None:
+def _trace(thread_id: str, record: dict[str, Any]) -> bool:
     """Append one line to this conversation's trace, for the self-improvement loop (charm_improve).
-    Never breaks a chat: a failed write is logged and dropped."""
+    Never breaks a chat: a failed write is logged and dropped. True if the line was written."""
     if settings.traces_dir is None:
-        return
+        return False
     name = thread_id if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", thread_id) else hashlib.sha256(thread_id.encode()).hexdigest()[:32]
     line = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "thread_id": thread_id, **record}
     try:
@@ -336,6 +337,8 @@ def _trace(thread_id: str, record: dict[str, Any]) -> None:
             file.write(json.dumps(line, ensure_ascii=False) + "\n")
     except OSError as error:
         _log.warning("could not write trace: %s", error)
+        return False
+    return True
 
 
 async def _traced(events: AsyncIterator[Event], thread_id: str) -> AsyncIterator[Event]:
@@ -412,6 +415,12 @@ def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
     return _traced(_stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id), request.thread_id)
 
 
+def file_report(report: IssueReport) -> bool:
+    """Write the user's report into the chat's trace, after the turn it is about. The agent never
+    sees it: it is for the review step. False if traces are off or the write failed."""
+    return _trace(report.thread_id, {"type": "report", "problem": report.problem.strip(), "wanted": report.wanted.strip()})
+
+
 def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
     """Continue a turn that paused for approval."""
     _trace(request.thread_id, {"type": "decisions", "decisions": list(request.decisions)})
@@ -423,6 +432,8 @@ __all__ = [
     "ChatRequest",
     "Event",
     "ResumeRequest",
+    "IssueReport",
+    "file_report",
     "SecretEntry",
     "SecretFill",
     "SecretNew",

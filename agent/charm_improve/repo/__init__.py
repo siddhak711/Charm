@@ -47,7 +47,14 @@ def live_trace(path: Path, seen: int = 0) -> Trace:
     unanswered: list[Step] = []
     for offset, row in _rows(data):
         kind = row.get("type")
-        if kind == "user" or not turns:
+        # A report gets a turn of its own, after the turn it is about, so a report filed once
+        # that turn was reviewed is read with it as context instead of reviewing it again. While
+        # an approval waits, it stays in that turn, and the turn is read even before the answer
+        # comes: the user may never answer, and the report must still be read.
+        if kind == "report" and turns and not unanswered:
+            turns.append({"user": "", "steps": []})
+            starts.append(offset)
+        elif kind == "user" or not turns:
             turns.append({"user": str(row.get("text", "")) if kind == "user" else "", "steps": []})
             starts.append(offset)
             unanswered = []  # A new message leaves an earlier pause behind.
@@ -85,8 +92,10 @@ def live_trace(path: Path, seen: int = 0) -> Trace:
             unanswered = []
         elif kind == "error":
             steps.append({"kind": "error", "text": str(row.get("message", ""))})
+        elif kind == "report":
+            steps.append({"kind": "report", "problem": str(row.get("problem", "")), "wanted": str(row.get("wanted", ""))})
     read = len(data)
-    if unanswered:
+    if unanswered and not any(step.get("kind") == "report" for step in turns[-1]["steps"]):
         turns.pop()
         read = starts[-1]
     return {

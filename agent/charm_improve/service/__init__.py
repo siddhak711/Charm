@@ -21,8 +21,11 @@ DISCOVER_SYSTEM = (
     "not support; ignoring an instruction. For an eval trace, the failed checks say what was expected. "
     "Report only problems the trace shows, each with the evidence quoted from it. One finding per distinct "
     "problem. A rejected approval, a correction or a tool error is a reason to look closer, not a "
-    "problem in itself: report it only when the agent did something wrong. If the agent did fine, "
-    "return an empty list. Never guess."
+    "problem in itself: report it only when the agent did something wrong. "
+    "A user report is the user telling you directly that the turn before it went wrong. Always file a "
+    "finding for every report in a turn up for review: build it from what they said and what the turns "
+    "before it show, quote the report, and take what they wanted as what the agent should have done. "
+    "If the agent did fine and there is no report, return an empty list. Never guess."
 )
 # Added to a chat that went on after it was reviewed.
 REVIEWED_NOTE = (
@@ -109,7 +112,7 @@ def _cut(text: str, limit: int = STEP_CHARS) -> str:
 
 
 def _body(turn: Turn) -> str:
-    lines = [f"[user] {turn['user']}"]
+    lines = [f"[user] {turn['user']}"] if turn["user"] or not turn["steps"] else []
     for step in turn["steps"]:
         kind = step.get("kind")
         if kind == "text":
@@ -123,6 +126,9 @@ def _body(turn: Turn) -> str:
             lines.append(f"[asked user to approve: {step.get('name')}] {_cut(step.get('input') or '')} -> user: {decision}")
         elif kind == "error":
             lines.append(f"[error] {step.get('text')}")
+        elif kind == "report":
+            wanted = step.get("wanted") or "(not said)"
+            lines.append(f"[user report] What went wrong: {step.get('problem')} | What they wanted instead: {wanted}")
     return "\n".join(lines)
 
 

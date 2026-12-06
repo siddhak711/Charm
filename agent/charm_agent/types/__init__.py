@@ -116,6 +116,11 @@ class Settings:
     # "" for Playwright's own Chromium, a channel name such as "chrome", or the path of a browser binary.
     browser: str = ""
     browser_visible: bool = False
+    # Where each live conversation is logged for the self-improvement loop. None turns logging off.
+    traces_dir: Path | None = None
+    # The harness version in use: a folder under harness_dir/versions. "" when none is set up.
+    harness_version: str = ""
+    harness_dir: Path = Path("~/.charm/harness")
 
 
 __all__ = [

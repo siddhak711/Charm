@@ -1,12 +1,15 @@
 """Layer 6: runtime. Runs one live turn and turns it into a stream of events. Imports: service."""
 
 import asyncio
+import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
@@ -69,11 +72,16 @@ _browser_signing_in = False
 _browser_error: str | None = None
 # Set by evals: write tools report here instead of acting. None in normal use.
 _contain: Callable[[str, dict[str, Any]], str] | None = None
+# Set by replays: every account tool, reads included, answers from here instead of the account.
+_replay: Callable[[str, dict[str, Any]], str] | None = None
 
 
 def _tools() -> list[Any]:
-    """Every account tool now loaded. Under containment, the ones that change anything only record."""
+    """Every account tool now loaded. Under containment, the ones that change anything only record.
+    Under replay, none of them reach the outside world: each answers from the replay."""
     tools = [*_gmail, *_drive, *_calendar, *_granola, *_linkedin, *_browser]
+    if _replay:
+        return [contained(tool, _replay) for tool in tools]
     if _contain:
         tools = [contained(tool, _contain) if tool.name in WRITE_TOOLS else tool for tool in tools]
     return tools
@@ -102,16 +110,23 @@ async def _open_linkedin_tools() -> None:
         await previous.aclose()
 
 
-async def startup(accounts: bool = True, contain: Callable[[str, dict[str, Any]], str] | None = None) -> None:
+async def startup(
+    accounts: bool = True,
+    contain: Callable[[str, dict[str, Any]], str] | None = None,
+    replay: Callable[[str, dict[str, Any]], str] | None = None,
+) -> None:
     """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown().
 
     accounts=False builds the agent with no account tools at all, and a browser that is signed in nowhere.
 
     contain is for evals: every tool that would send, change or delete something in an account
     calls contain(name, arguments) instead and returns what it answers. Reading still works.
+
+    replay is for replays of recorded conversations: every account tool, reading ones too, calls
+    replay(name, arguments) and returns what it answers. Nothing reaches a real account.
     """
-    global _agent, _gmail, _drive, _calendar, _granola, _browser, _linkedin_state, _contain
-    _contain = contain
+    global _agent, _gmail, _drive, _calendar, _granola, _browser, _linkedin_state, _contain, _replay
+    _contain, _replay = contain, replay
     if browser_available():
         # With no accounts the browser keeps no profile either: the public web only, no sign-ins.
         _browser = browser_tools(saved_profile=accounts)
@@ -203,13 +218,13 @@ def connections() -> dict[str, dict[str, Any]]:
 
 async def shutdown() -> None:
     global _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin, _linkedin_state, _linkedin_error, _contain
-    global _browser, _browser_error
+    global _browser, _browser_error, _replay
     if _stack:
         await _stack.aclose()
     await close_browser()
     _agent, _stack, _gmail, _drive, _calendar, _granola, _linkedin = None, None, [], [], [], [], []
     _browser, _browser_error = [], None
-    _contain = None
+    _contain, _replay = None, None
     _linkedin_state, _linkedin_error = "disconnected", None
 
 
@@ -307,6 +322,40 @@ def _search_events(chunk: AIMessage, seen: set[str]) -> list[Event]:
     return events
 
 
+def _trace(thread_id: str, record: dict[str, Any]) -> None:
+    """Append one line to this conversation's trace, for the self-improvement loop (charm_improve).
+    Never breaks a chat: a failed write is logged and dropped."""
+    if settings.traces_dir is None:
+        return
+    name = thread_id if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", thread_id) else hashlib.sha256(thread_id.encode()).hexdigest()[:32]
+    line = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "thread_id": thread_id, **record}
+    try:
+        settings.traces_dir.mkdir(parents=True, exist_ok=True)
+        with (settings.traces_dir / f"{name}.jsonl").open("a", encoding="utf-8") as file:
+            file.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except OSError as error:
+        _log.warning("could not write trace: %s", error)
+
+
+async def _traced(events: AsyncIterator[Event], thread_id: str) -> AsyncIterator[Event]:
+    """Pass every event through, logging it. Text chunks are joined into one record per run of text."""
+    text: list[str] = []
+    try:
+        async for event in events:
+            if event["type"] == "text":
+                text.append(event["text"])
+            else:
+                if text:
+                    _trace(thread_id, {"type": "text", "text": "".join(text)})
+                    text = []
+                # A secret form's token is a one-time credential: log only that a form was shown.
+                _trace(thread_id, {k: v for k, v in event.items() if k != "token"})
+            yield event
+    finally:
+        if text:
+            _trace(thread_id, {"type": "text", "text": "".join(text)})
+
+
 async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
     config = {"configurable": {"thread_id": thread_id}}
     searches: set[str] = set()
@@ -358,12 +407,14 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
 
 def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
     """Stream one turn: text as it is written, each tool call and result, and any approval requests."""
-    return _stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id)
+    _trace(request.thread_id, {"type": "user", "text": request.message})
+    return _traced(_stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id), request.thread_id)
 
 
 def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
     """Continue a turn that paused for approval."""
-    return _stream(resume_input(request.decisions), request.thread_id)
+    _trace(request.thread_id, {"type": "decisions", "decisions": list(request.decisions)})
+    return _traced(_stream(resume_input(request.decisions), request.thread_id), request.thread_id)
 
 
 __all__ = [

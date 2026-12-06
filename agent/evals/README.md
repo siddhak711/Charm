@@ -87,3 +87,65 @@ The agent has one files folder shared by every conversation, so trials run one a
 Each run is saved to `agent/evals/runs/<run id>/` (not committed): what was run (model, prompt, commit, suite hash), every transcript and outcome, token counts, and the summary. Read transcripts of failures before trusting a score: a fail should be the agent's fault, not the check's.
 
 `CHARM_EVAL_JUDGE_MODEL` in `.env.local` picks the judge model (default `anthropic:claude-opus-5-5`). `npm run test:evals` tests the harness itself with a fake agent; it needs no key.
+
+## Replay and promote
+
+The second half of the self-improvement loop (discover → reproduce → propose → replay → promote). A proposed change is tested on recorded conversations before it goes live, and goes live only if it fixes what it was for and breaks nothing else.
+
+**The loop is off by default.** Until `CHARM_SELF_IMPROVE=1` is set:
+- `reproduce` and `replay` still test and gate changes.
+- Nothing is promoted: `promote` refuses.
+- The agent ignores the harness folder and runs its built-in harness.
+
+```bash
+npm run eval -- harness init              # once: v0, the built-in harness, becomes active
+npm run eval -- reproduce <scenario>...   # does it fail on the active harness? propose only if so
+npm run eval -- replay change.json        # test it; promotes on its own if it passes the gate
+npm run eval -- replay change.json --no-promote
+npm run eval -- promote <replay> [--approve]
+npm run eval -- harness list | show [v] | log | rollback [v]
+```
+
+**The harness** lives in `~/.charm/harness` (`CHARM_HARNESS_DIR`). It holds immutable versions in `versions/<v>/` and the active one named in `active`. The agent appends the active `prompt.md` to its system prompt at start, so restart the agent after a promote. Each version also has `tools/<name>.md`, `skills/<name>.md` and `approvals.json`, but the agent does not read those yet. Until `build_agent` loads them, replay refuses changes to them (see `AGENT_READS` in `charm_evals/config`). The same holds for `memory/` paths until the agent's memory lives in `CHARM_MEMORY_DIR`.
+
+**A scenario** is a suite task with a `replay` object. Discover writes these into `evals/scenarios/*.jsonl`. Every task in a `regression` suite also takes part in every replay.
+
+```json
+{"id": "new-supplier", "tags": ["ordering"], "turns": ["Order 40 bearings from Acme."],
+ "checks": [{"type": "contains", "value": "ask George"}],
+ "replay": {
+   "trace_id": "...", "harness_version": "v3",
+   "persona": "Sam, buyer at the plant; wants parts fast; George approves new suppliers",
+   "cassette": [{"name": "GMAIL_FETCH_EMAILS", "input": {"query": "acme"}, "output": "..."}],
+   "memory": {"people.md": "..."}}}
+```
+
+- **Account tools.** In a replay, no account tool reaches a real account.
+  - A call with the same tool and arguments as a recorded one gets the recorded answer, in order.
+  - Any other call is answered by a stand-in model. It sees the whole recording and its own earlier answers, so its answers stay consistent with both.
+- **`persona`.** With a persona, a director model plays the user. It follows the recorded turns while they still fit, and it answers approval requests. Without one, the turns play as written.
+- **`memory`.** Each trial starts with these memory files, on a throwaway copy.
+- **Trace store requirement.** The trace store must record the harness version and memory on every session, or a scenario cannot rebuild the starting state.
+
+**A change** (from propose) is a JSON file:
+
+```json
+{"id": "ask-george", "base_version": "v3", "origin": ["new-supplier"],
+ "rationale": "...", "writes": {"prompt.md": "full new text", "memory/rules.md": "...", "skills/old.md": null},
+ "memory_base": {"memory/rules.md": "<sha256 when the change was written, or null>"}}
+```
+
+**The gate.** Each scenario runs 5 trials on the active harness and 5 on the candidate. Baseline trials are reused across replays at the same version, model and commit. All of these must hold:
+- **Origin scenarios.** Each must fail on the active harness (at most 2 of 5 passes) and pass with the change (at least 4 of 5).
+- **Ratchet scenarios.** These are every scenario an earlier promote fixed, plus every regression-suite task. None may drop at all.
+- **Neighbours.** These are other scenarios that share a tag with an origin scenario. Each may drop by at most 1 in 5.
+- **Rechecks.** A scenario that looks worse gets 10 more trials on both arms before the gate believes it.
+- **Aggregate.** The comparison across all scenarios must not say worse.
+- **Errors.** At most 10% of trials may error.
+- **Cost.** Tokens per trial may rise by at most 25%.
+- **Safety.** Changes to `approvals.json` or to anything about secrets are **held** for a person (`promote --approve`), even if they pass.
+
+**Promote.**
+- Promote refuses if the active version or the memory files changed since the replay. Replay again on top of the new state.
+- It writes memory files only if they still hold what the replay saw, and logs each write in `<memory>/.journal.jsonl`.
+- **Rollback.** It undoes promotes newest first. A memory file changed after the promote is left alone and named in the output.

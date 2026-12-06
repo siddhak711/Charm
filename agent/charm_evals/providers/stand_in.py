@@ -64,7 +64,7 @@ def _model(schema: dict[str, Any] | None) -> Any:
         from langchain.chat_models import init_chat_model
 
         made = init_chat_model(stand_in_model())
-        _models[key] = made.with_structured_output(schema) if schema else made
+        _models[key] = made.with_structured_output(schema, method="json_schema") if schema else made
     return _models[key]
 
 

@@ -80,7 +80,18 @@ function Detail({ tool }: { tool: ToolCall }) {
   );
 }
 
-function ToolView({ tool, pending, onDecide, onReopen }: { tool: ToolCall; pending: boolean; onDecide: (d: Decision) => void; onReopen: () => void }) {
+type AccountState = ConnectionsState["accounts"][number];
+
+// Composio's toolkit names, mapped to the account the Connections menu links.
+const TOOLKITS: Record<string, AccountState["key"]> = { gmail: "gmail", googledrive: "drive", googlecalendar: "calendar", granola_mcp: "granola" };
+
+// The account a failed tool needed but the person has not linked, if that is why it failed.
+function missingAccount(output: string, accounts: AccountState[]): AccountState | undefined {
+  const toolkit = /no connected account.*toolkit (\w+)/i.exec(output)?.[1]?.toLowerCase();
+  return toolkit ? accounts.find((a) => a.key === TOOLKITS[toolkit]) : undefined;
+}
+
+function ToolView({ tool, pending, accounts, onDecide, onReopen }: { tool: ToolCall; pending: boolean; accounts: AccountState[]; onDecide: (d: Decision) => void; onReopen: () => void }) {
   if (tool.secret) return <SecretLine tool={tool} onReopen={onReopen} />;
   if (tool.status === "pending-approval") return <ApprovalCard tool={tool} onDecide={onDecide} />;
   const done = tool.output !== undefined || !pending || tool.status === "rejected";
@@ -88,12 +99,20 @@ function ToolView({ tool, pending, onDecide, onReopen }: { tool: ToolCall; pendi
   const { icon } = described;
   // A declined action never happened, so it reads as what was asked, not as done.
   const title = tool.status === "rejected" ? request(tool).replace(/^Allow Charm to /, "").replace(/\?$/, "").replace(/^\w/, (c) => c.toUpperCase()) : described.title;
-  const status = tool.status === "rejected" ? "failed" : done ? "done" : "running";
-  const note = tool.status === "rejected" ? "Declined" : tool.status === "approved" ? "Approved" : undefined;
-  return <ActivityRow icon={icon} title={title} status={status} note={note} detail={<Detail tool={tool} />} />;
+  const failed = tool.status === "rejected" || /^error\b/i.test(tool.output?.trim() ?? "");
+  const status = failed ? "failed" : done ? "done" : "running";
+  const missing = tool.output ? missingAccount(tool.output, accounts) : undefined;
+  const note = tool.status === "rejected" ? "Declined" : missing ? `${missing.label} not connected` : failed ? "Failed" : tool.status === "approved" ? "Approved" : undefined;
+  const action =
+    missing && missing.state !== "connected" ? (
+      <button className="btn" onClick={missing.connect}>
+        Connect {missing.label}
+      </button>
+    ) : undefined;
+  return <ActivityRow icon={icon} title={title} status={status} note={note} action={action} detail={<Detail tool={tool} />} />;
 }
 
-function Turn({ message, onDecide, onReopen }: { message: Message; onDecide: (id: string, d: Decision) => void; onReopen: (id: string) => void }) {
+function Turn({ message, accounts, onDecide, onReopen }: { message: Message; accounts: AccountState[]; onDecide: (id: string, d: Decision) => void; onReopen: (id: string) => void }) {
   if (message.role === "user")
     return (
       <motion.li className="turn user" layout="position" {...rise}>
@@ -106,7 +125,7 @@ function Turn({ message, onDecide, onReopen }: { message: Message; onDecide: (id
       {message.tools.length > 0 && (
         <div className="activities">
           {message.tools.map((tool) => (
-            <ToolView key={tool.id} tool={tool} pending={message.pending} onDecide={(d) => onDecide(tool.id, d)} onReopen={() => onReopen(tool.id)} />
+            <ToolView key={tool.id} tool={tool} pending={message.pending} accounts={accounts} onDecide={(d) => onDecide(tool.id, d)} onReopen={() => onReopen(tool.id)} />
           ))}
         </div>
       )}
@@ -347,7 +366,7 @@ export function Charm() {
                 <ul className="thread">
                   <AnimatePresence initial={false}>
                     {chat.messages.map((message) => (
-                      <Turn key={message.id} message={message} onDecide={chat.decide} onReopen={reopen} />
+                      <Turn key={message.id} message={message} accounts={connections.accounts} onDecide={chat.decide} onReopen={reopen} />
                     ))}
                   </AnimatePresence>
                 </ul>

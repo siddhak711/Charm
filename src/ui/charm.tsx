@@ -1,9 +1,9 @@
-// The live chat: one persistent conversation with the agent.
+// The live chat: one conversation with the agent per task, with a list to switch between them.
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { Download, KeyRound, MoreHorizontal, Plug, Trash2, X } from "lucide-react";
+import { Check, Download, KeyRound, MessagesSquare, MoreHorizontal, Plug, SquarePen, Trash2, X } from "lucide-react";
 import { hasCardNumber, madeFile, providerLabel, spotSecret, useChat, useConnections, useVault, withoutSecret } from "../runtime";
-import type { ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
+import type { Chat, ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
 import { describe, email, fields, request } from "./tools";
@@ -225,7 +225,7 @@ function MoreContent({ onClear, close, empty }: { onClear: () => void; close: ()
   const [confirm, setConfirm] = useState(false);
   return confirm ? (
     <div className="confirm-box">
-      <p>Clear the whole conversation? Charm forgets it on this page.</p>
+      <p>Delete this chat? Charm forgets it on this page.</p>
       <div className="card-actions">
         <button
           className="btn small danger-btn"
@@ -234,7 +234,7 @@ function MoreContent({ onClear, close, empty }: { onClear: () => void; close: ()
             close();
           }}
         >
-          Clear
+          Delete
         </button>
         <button className="btn small" onClick={() => setConfirm(false)}>
           Keep
@@ -243,8 +243,49 @@ function MoreContent({ onClear, close, empty }: { onClear: () => void; close: ()
     </div>
   ) : (
     <button className="menu-item" onClick={() => setConfirm(true)} disabled={empty}>
-      <Trash2 size={14} strokeWidth={stroke} /> Clear conversation
+      <Trash2 size={14} strokeWidth={stroke} /> Delete this chat
     </button>
+  );
+}
+
+function ChatsContent({ chat, close }: { chat: Chat; close: () => void }) {
+  return (
+    <>
+      <div className="pop-head">
+        <strong>Chats</strong>
+        <span>One chat per task keeps each one on its own.</span>
+      </div>
+      {chat.chats.length === 0 ? (
+        <p className="pop-empty">No saved chats yet.</p>
+      ) : (
+        <ul className="pop-list chat-list">
+          {chat.chats.map((c) => (
+            <li key={c.id}>
+              <button
+                className="chat-item"
+                aria-current={c.id === chat.chatId}
+                onClick={() => {
+                  chat.open(c.id);
+                  close();
+                }}
+              >
+                <span className="chat-title">{c.title}</span>
+                {c.id === chat.chatId && <Check size={14} strokeWidth={stroke} />}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button
+        className="pop-foot"
+        onClick={() => {
+          chat.newChat();
+          close();
+        }}
+      >
+        <SquarePen size={14} strokeWidth={stroke} /> New chat
+      </button>
+    </>
   );
 }
 
@@ -352,6 +393,13 @@ export function Charm() {
             </span>
           </div>
           <div className="top-actions">
+            <button type="button" className="top-btn" onClick={chat.newChat} disabled={empty}>
+              <SquarePen size={15} strokeWidth={stroke} />
+              <span className="top-btn-label">New chat</span>
+            </button>
+            <Popover label="Chats" icon={<MessagesSquare size={15} strokeWidth={stroke} />} meta={chat.chats.length ? `${chat.chats.length}` : undefined}>
+              {(close) => <ChatsContent chat={chat} close={close} />}
+            </Popover>
             <Popover label="Connections" icon={<Plug size={15} strokeWidth={stroke} />}>
               <ConnectionsContent connections={connections} />
             </Popover>
@@ -361,7 +409,7 @@ export function Charm() {
               </Popover>
             )}
             <Popover label="More" hideLabel icon={<MoreHorizontal size={16} strokeWidth={stroke} />}>
-              {(close) => <MoreContent onClear={chat.reset} close={close} empty={empty} />}
+              {(close) => <MoreContent onClear={chat.remove} close={close} empty={empty} />}
             </Popover>
           </div>
         </header>

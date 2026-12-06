@@ -59,6 +59,13 @@ export interface Provider {
   resume?(decisions: Decision[], signal: AbortSignal): AsyncIterable<Chunk>;
 }
 
+// One saved chat, as the chat list shows it. Its id is the agent's thread id.
+export interface ChatSummary {
+  id: string;
+  title: string;
+  updatedAt: number;
+}
+
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface Config {
@@ -69,6 +76,7 @@ export interface Config {
   tokenDelayMs: number;
   storageKey: string;
   threadKey: string;
+  chatsKey: string;
   agentUrl: string;
 }
 

@@ -1,7 +1,7 @@
 // Layer 6: runtime. Live state while the app is running. Imports: service.
 import { useCallback, useRef, useState } from "react";
-import { loadHistory, recordDecision, recordLateSave, resetHistory, resumeTurn, runTurn } from "../service";
-import type { Decision, Message } from "../service";
+import { deleteChat, listChats, loadMessages, newChat, openChat, recordDecision, recordLateSave, resumeTurn, runTurn, threadId } from "../service";
+import type { ChatSummary, Decision, Message } from "../service";
 
 export { hasCardNumber, madeFile, providerLabel, spotSecret, withoutSecret } from "../service";
 export type { SpottedSecret } from "../service";
@@ -9,7 +9,7 @@ export { addSecret, saveSecret, useVault } from "./vault";
 export type { VaultState } from "./vault";
 export { useConnections } from "./connections";
 export type { ConnectionsState } from "./connections";
-export type { Decision, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../service";
+export type { ChatSummary, Decision, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../service";
 
 export interface Chat {
   messages: Message[];
@@ -20,11 +20,19 @@ export interface Chat {
   // A declined secret request was filled in after all: record it and tell the agent.
   secretSaved(toolId: string, label: string): void;
   stop(): void;
-  reset(): void;
+  // Saved chats, most recent first, and the one on screen. Each chat is its own agent thread.
+  chats: ChatSummary[];
+  chatId: string;
+  newChat(): void;
+  open(id: string): void;
+  remove(): void;
 }
 
 export function useChat(): Chat {
-  const [messages, setMessages] = useState<Message[]>(loadHistory);
+  const [messages, setMessages] = useState<Message[]>(() => loadMessages());
+  const [chats, setChats] = useState<ChatSummary[]>(listChats);
+  const [chatId, setChatId] = useState(threadId);
+  const shown = useRef(chatId);
   const [busy, setBusy] = useState(false);
   const latest = useRef(messages);
   const abort = useRef<AbortController | null>(null);
@@ -36,24 +44,28 @@ export function useChat(): Chat {
     setMessages(next);
   }, []);
 
-  const run = useCallback((start: (signal: AbortSignal) => Promise<Message[]>) => {
+  // A turn draws only while its chat is on screen. Once the user switches away it stops, and its
+  // last state is still saved to its own chat.
+  const run = useCallback((start: (signal: AbortSignal, onChange: (next: Message[]) => void) => Promise<Message[]>) => {
     const controller = new AbortController();
+    const chat = shown.current;
     abort.current = controller;
     setBusy(true);
-    void start(controller.signal).finally(() => {
-      abort.current = null;
-      setBusy(false);
+    void start(controller.signal, (next) => shown.current === chat && update(next)).finally(() => {
+      if (abort.current === controller) abort.current = null;
+      setBusy(abort.current !== null);
+      setChats(listChats());
     });
-  }, []);
+  }, [update]);
 
   const send = useCallback(
     (text: string) => {
       const trimmed = text.trim();
       const last = latest.current.at(-1);
       if (!trimmed || abort.current || last?.tools.some((t) => t.status === "pending-approval")) return;
-      run((signal) => runTurn(latest.current, trimmed, update, signal));
+      run((signal, onChange) => runTurn(latest.current, trimmed, onChange, signal));
     },
-    [run, update],
+    [run],
   );
 
   const decide = useCallback(
@@ -66,7 +78,7 @@ export function useChat(): Chat {
       if (batch.some((t) => t.status === "pending-approval")) return;
       const decisions = batch.map((t) => decided.current.get(t.id)!);
       decided.current.clear();
-      run((signal) => resumeTurn(next, decisions, update, signal));
+      run((signal, onChange) => resumeTurn(next, decisions, onChange, signal));
     },
     [run, update],
   );
@@ -82,12 +94,24 @@ export function useChat(): Chat {
 
   const stop = useCallback(() => abort.current?.abort(), []);
 
-  const reset = useCallback(() => {
-    abort.current?.abort();
-    decided.current.clear();
-    resetHistory();
-    update([]);
-  }, [update]);
+  const show = useCallback(
+    (switchTo: () => void) => {
+      abort.current?.abort();
+      abort.current = null;
+      setBusy(false);
+      decided.current.clear();
+      switchTo();
+      shown.current = threadId();
+      setChatId(shown.current);
+      setChats(listChats());
+      update(loadMessages(shown.current));
+    },
+    [update],
+  );
 
-  return { messages, busy, awaitingApproval, send, decide, secretSaved, stop, reset };
+  const startNew = useCallback(() => show(newChat), [show]);
+  const open = useCallback((id: string) => show(() => openChat(id)), [show]);
+  const remove = useCallback(() => show(() => deleteChat(shown.current)), [show]);
+
+  return { messages, busy, awaitingApproval, send, decide, secretSaved, stop, chats, chatId, newChat: startNew, open, remove };
 }

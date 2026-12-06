@@ -6,10 +6,10 @@ export { fileUrl } from "./agent";
 import { anthropic } from "./anthropic";
 import { mock } from "./mock";
 
-export { clearMessages, config, loadMessages, saveMessages, spent } from "../repo";
+export { config, deleteChat, listChats, loadMessages, newChat, openChat, saveMessages, spent, threadId } from "../repo";
 export { accountConnectUrl, connectionsEnabled, connectLinkedin, fetchConnections, openBrowser } from "./connections";
 export { addSecret, deleteSecret, fetchSecrets, saveSecret } from "./vault";
-export type { Chunk, Config, Connections, Decision, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../repo";
+export type { ChatSummary, Chunk, Config, Connections, Decision, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../repo";
 
 const registry: Record<string, Provider> = { [mock.name]: mock, [anthropic.name]: anthropic, [agent.name]: agent };
 

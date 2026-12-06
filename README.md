@@ -20,6 +20,8 @@ That starts both the web app and the agent server. Needs [uv](https://docs.astra
 
 ### Other models
 
+**Models.** Everything runs through OpenRouter, so `OPENROUTER_API_KEY` is the one key needed. The agent works on DeepSeek v4.1 Flash. Grading (the evals judge) and review (the self-improvement loop) run on Claude Opus 5.5 through OpenRouter, and replays play the user with Claude Sonnet 5.5. With either key in `.env.local`, the web app talks to the agent; with neither, it shows simulated replies.
+
 `CHARM_AGENT_MODEL=openrouter:<vendor>/<model>` runs the agent on any model [OpenRouter](https://openrouter.ai) serves, with `OPENROUTER_API_KEY` in `.env.local`. Anthropic's own models search the web on Anthropic's servers; any other model gets a `web_search` tool of the same name that searches through OpenRouter (about $0.007 a search, run by the small model in `CHARM_AGENT_SEARCH_MODEL`). Token counts, cached tokens included, reach the eval harness the same way; add the model's prices to `agent/charm_evals/config` or its cost reads "unknown". Screenshots reach only Anthropic models as pictures; for others they are saved in the files folder.
 
 ### Reading a web page

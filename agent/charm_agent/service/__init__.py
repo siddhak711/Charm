@@ -62,6 +62,7 @@ from ..providers import (
     vault_delete,
     vault_entries,
 )
+from .harness import harness_parts, tool_prompt
 from .tools import NEEDS_APPROVAL, TOOLS
 from .vault import SECRET_TOOL, VaultError, check_request, fill_value, save_secret, secret_for_site
 
@@ -145,32 +146,44 @@ BROWSER_PROMPT = (
 
 def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
-    prompt = settings.system_prompt + TIME_PROMPT + CONNECT_PROMPT + VAULT_PROMPT + WEB_PROMPT + DOCUMENTS_PROMPT
+    # Each tool group's prompt is the built-in one unless the harness version in use rewrites it.
+    prompt = (
+        settings.system_prompt
+        + tool_prompt("time", TIME_PROMPT)
+        + tool_prompt("connect", CONNECT_PROMPT)
+        + tool_prompt("vault", VAULT_PROMPT)
+        + tool_prompt("web", WEB_PROMPT)
+        + tool_prompt("documents", DOCUMENTS_PROMPT)
+    )
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
         approval |= LINKEDIN_NEEDS_APPROVAL
-        prompt += LINKEDIN_PROMPT
+        prompt += tool_prompt("linkedin", LINKEDIN_PROMPT)
     if gmail_available():
         approval |= GMAIL_NEEDS_APPROVAL
-        prompt += GMAIL_PROMPT
+        prompt += tool_prompt("gmail", GMAIL_PROMPT)
     if any(tool.name in DRIVE_NEEDS_APPROVAL for tool in extra_tools):
         approval |= DRIVE_NEEDS_APPROVAL
-        prompt += DRIVE_PROMPT
+        prompt += tool_prompt("drive", DRIVE_PROMPT)
     if any(tool.name in CALENDAR_NEEDS_APPROVAL for tool in extra_tools):
         approval |= CALENDAR_NEEDS_APPROVAL
-        prompt += CALENDAR_PROMPT
+        prompt += tool_prompt("calendar", CALENDAR_PROMPT)
     if any(tool.name.startswith("GRANOLA_MCP_") for tool in extra_tools):
-        prompt += GRANOLA_PROMPT
+        prompt += tool_prompt("granola", GRANOLA_PROMPT)
     if any(tool.name in BROWSER_NEEDS_APPROVAL for tool in extra_tools):
         approval |= BROWSER_NEEDS_APPROVAL
-        prompt += BROWSER_PROMPT
+        prompt += tool_prompt("browser", BROWSER_PROMPT)
         # Signing in from the vault. fill_value holds the rule: the entry's own site, or nothing.
         extra_tools = [*extra_tools, browser_fill_tool(fill_value)]
+    # The harness version's skills, mounted read-only beside the files folder.
+    parts = harness_parts(FilesystemBackend(root_dir=files_dir(), virtual_mode=True))
     return create_deep_agent(
         model=build_model(),
         tools=[*TOOLS, *web_tools(), *document_tools(), *search_tools(), *extra_tools],
         system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
-        backend=FilesystemBackend(root_dir=files_dir(), virtual_mode=True),
+        backend=parts.backend,
+        skills=parts.skills or None,
+        permissions=parts.permissions or None,
         interrupt_on={name: True for name in approval},
         # Whatever a tool returns, a saved secret is blanked out before the model reads it.
         # Every user message starts with the user's local time, so relative dates land on the right day.

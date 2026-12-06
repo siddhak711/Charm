@@ -27,7 +27,8 @@ settings = ImproveSettings(
 
 
 def improve_model() -> str:
-    return os.environ.get("CHARM_IMPROVE_MODEL", "anthropic:claude-opus-5-5")
+    # Anthropic's model, reached through OpenRouter so one key serves the agent and its review.
+    return os.environ.get("CHARM_IMPROVE_MODEL", "openrouter:anthropic/claude-opus-5.5")
 
 
 __all__ = [*_types, "improve_model", "settings"]

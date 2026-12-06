@@ -8,6 +8,8 @@ import { Markdown } from "./markdown";
 import { SecretForm, SecretLine, VaultButton, VaultPanel } from "./vault";
 import "./styles.css";
 
+export { Studio } from "./studio";
+
 const enter = {
   initial: { opacity: 0, y: 10 },
   animate: { opacity: 1, y: 0 },

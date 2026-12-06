@@ -263,8 +263,8 @@ class Replay(Isolated):
             asyncio.run(replay(self.patch(REVISED, base="v0", patch_id="p2"), fake_runner({}), GateRules(trials=2)))
 
     def test_unread_paths_are_refused(self):
-        patch = self.patch(REVISED, extra=(("skills/ordering.md", "x"),))
-        self.assertEqual(unread(patch), ["skills/ordering.md"])
+        patch = self.patch(REVISED, extra=(("skills/ordering/SKILL.md", "x"),))
+        self.assertEqual(unread(patch), ["skills/ordering/SKILL.md"])
         with self.assertRaisesRegex(EvalError, "does not read"):
             asyncio.run(replay(patch, fake_runner({}), GateRules(trials=2)))
 
@@ -403,6 +403,18 @@ class Recording(unittest.TestCase):
         self.assertIn("cannot replay", read_trials(run_id)[0]["error"])
 
 
+class Paths(Isolated):
+    def test_versions_take_known_tool_groups_and_skill_folders_only(self):
+        init_harness()
+        from charm_evals.runtime import create_version
+
+        made = create_version("v0", {"tools/gmail.md": "g", "skills/supplier-orders/SKILL.md": "s"}, {})
+        self.assertEqual(read_version(made), {"tools/gmail.md": "g", "skills/supplier-orders/SKILL.md": "s"})
+        for bad in ("tools/unknown.md", "skills/flat.md", "skills/Bad_Name/SKILL.md", "skills/x/other.md", "tools/../prompt.md"):
+            with self.assertRaises(EvalError, msg=bad):
+                create_version("v0", {bad: "x"}, {})
+
+
 class Gate(unittest.TestCase):
     rules = GateRules()
 
@@ -443,9 +455,9 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.run_gate(roles, base, cand, aggregate="B is worse")["decision"], "reject")
 
     def test_safety_holds_a_passing_change(self):
-        patch = HarnessPatch(id="x", base_version="v0", writes=(("approvals.json", "{}"), ("tools/vault.md", "x")))
+        patch = HarnessPatch(id="x", base_version="v0", writes=(("approvals.json", "{}"), ("tools/vault.md", "x"), ("tools/browser.md", "x")))
         reasons = safety(patch)
-        self.assertEqual(len(reasons), 2)
+        self.assertEqual(len(reasons), 3)
         result = self.run_gate({"o": "origin"}, {"o": (0, 5)}, {"o": (5, 5)}, held=reasons)
         self.assertEqual(result["decision"], "held")
 

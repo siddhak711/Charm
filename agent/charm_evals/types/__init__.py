@@ -333,7 +333,7 @@ class EvalSettings:
 @dataclass(frozen=True)
 class HarnessPatch:
     """A proposed change to the harness, from propose. Paths are relative to a version folder
-    (prompt.md, tools/<name>.md, skills/<name>.md, approvals.json) or start with memory/ for a
+    (prompt.md, tools/<group>.md, skills/<name>/SKILL.md, approvals.json) or start with memory/ for a
     file in the agent's memory. A None write deletes the file."""
 
     id: str

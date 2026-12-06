@@ -81,10 +81,11 @@ VAULT_PROMPT = (
 )
 CONNECT_PROMPT = (
     " Be proactive about access. A user message may end with \"[Accounts not linked yet: ...]\": if the task"
-    " needs one of those, say so first, in one line, and tell the user to click Connect for it in the"
-    " Connections menu, then do whatever parts you can without it. Do not run its tools and do not quietly use a"
+    " needs one of those, call ask_to_connect for it right away (it puts a Connect button in the chat), say so"
+    " in one line, then do whatever parts you can without it. Do not run its tools and do not quietly use a"
     " weaker source instead. The same goes for any tool that fails because an account is not linked or a site"
-    " needs a sign-in: never report the task as done, say what is missing and how to fix it. When a task would"
+    " needs a sign-in: never report the task as done, say what is missing and how to fix it, and for a missing"
+    " account call ask_to_connect. When a task would"
     " clearly go better with an account the user has not linked, suggest connecting it. For a website sign-in,"
     " start it yourself (the vault, request_secret, or Open browser) rather than asking whether to."
 )

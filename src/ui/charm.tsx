@@ -91,6 +91,20 @@ function missingAccount(output: string, accounts: AccountState[]): AccountState 
   return toolkit ? accounts.find((a) => a.key === TOOLKITS[toolkit]) : undefined;
 }
 
+// The agent asked the person to link an account: a Connect button, or "Connected" once they have.
+function ConnectRequest({ tool, accounts }: { tool: ToolCall; accounts: AccountState[] }) {
+  const asked = /"account"\s*:\s*"([^"]+)"/.exec(tool.input)?.[1] ?? tool.input;
+  const account = accounts.find((a) => a.label.toLowerCase() === asked.trim().toLowerCase());
+  if (!account) return null;
+  const linked = account.state === "connected";
+  const action = linked ? undefined : (
+    <button className="btn primary" onClick={account.connect}>
+      Connect {account.label}
+    </button>
+  );
+  return <ActivityRow icon="user" title={`${account.label} needs to be connected`} status={linked ? "done" : "failed"} note={linked ? "Connected" : undefined} action={action} />;
+}
+
 function ToolView({ tool, pending, accounts, onDecide, onReopen }: { tool: ToolCall; pending: boolean; accounts: AccountState[]; onDecide: (d: Decision) => void; onReopen: () => void }) {
   if (tool.secret) return <SecretLine tool={tool} onReopen={onReopen} />;
   if (tool.status === "pending-approval") return <ApprovalCard tool={tool} onDecide={onDecide} />;
@@ -99,6 +113,7 @@ function ToolView({ tool, pending, accounts, onDecide, onReopen }: { tool: ToolC
   const { icon } = described;
   // A declined action never happened, so it reads as what was asked, not as done.
   const title = tool.status === "rejected" ? request(tool).replace(/^Allow Charm to /, "").replace(/\?$/, "").replace(/^\w/, (c) => c.toUpperCase()) : described.title;
+  if (tool.name === "ask_to_connect") return <ConnectRequest tool={tool} accounts={accounts} />;
   const failed = tool.status === "rejected" || /^error\b/i.test(tool.output?.trim() ?? "");
   const status = failed ? "failed" : done ? "done" : "running";
   const missing = tool.output ? missingAccount(tool.output, accounts) : undefined;

@@ -10,6 +10,7 @@ try:  # The agent's own dependencies live in agent/.venv. Plain python3 skips th
     from langchain_core.messages import AIMessage, HumanMessage
 
     from charm_agent.providers import linking
+    from charm_agent.service.tools import ask_to_connect
 except ImportError:  # pragma: no cover
     linking = None
 
@@ -46,6 +47,11 @@ class NoteUnlinkedTest(unittest.TestCase):
             linking._composio, "connected", side_effect=RuntimeError("down")
         ):
             self.assertIsNone(linking.NoteUnlinked().before_agent({"messages": [HumanMessage("hi")]}, None))
+
+
+    def test_ask_to_connect_names_a_known_account(self):
+        self.assertIn("Connect Drive button", ask_to_connect("drive"))
+        self.assertTrue(ask_to_connect("Dropbox").startswith("Error:"))
 
 
 if __name__ == "__main__":

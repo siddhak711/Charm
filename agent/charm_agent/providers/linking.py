@@ -19,6 +19,7 @@ ACCOUNTS = {
     "Calendar": ["googlecalendar"],
     "Granola": ["granola_mcp"],
 }
+LINKABLE = tuple(ACCOUNTS)
 MARKER = "[Accounts not linked yet:"
 _FRESH_FOR = 30.0
 _cache: tuple[float, list[str]] = (0.0, [])

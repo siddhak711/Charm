@@ -40,6 +40,8 @@ settings = Settings(
     # Saved secrets. Kept outside the files folder so the agent's file tools cannot reach them.
     vault_dir=Path(os.environ.get("CHARM_VAULT_DIR", "~/.charm/vault")).expanduser(),
     composio_api_key=os.environ.get("COMPOSIO_API_KEY", ""),
+    # Live conversations, one JSONL file each, read by charm_improve. Set to "" to turn logging off.
+    traces_dir=Path(_traces).expanduser() if (_traces := os.environ.get("CHARM_TRACES_DIR", "~/.charm/traces")) else None,
 )
 
 __all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "Settings", "settings"]

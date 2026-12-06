@@ -50,6 +50,9 @@ class Replay:
     persona: str = ""
     cassette: tuple[Recorded, ...] = ()  # Account tool calls answer from these first.
     memory: tuple[tuple[str, str], ...] = ()  # The agent's memory files when the conversation began.
+    # User turns a director may add after the recorded ones. Rebuilt scenarios use 0: the checks
+    # grade the reply to the turn where the problem happened, so the replay ends there.
+    extra_turns: int = 3
 
 
 @dataclass(frozen=True)

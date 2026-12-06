@@ -128,7 +128,7 @@ async def _attempt(task: Task, number: int, backend: Backend, timeout: float) ->
                             events = backend.resume(thread_id, [step["decision"] for step in waiting])
                         index += 1
                         if director:
-                            more = index < len(task.turns) + _EXTRA_TURNS
+                            more = index < len(task.turns) + (task.replay.extra_turns if task.replay else _EXTRA_TURNS)
                             message = await director.say(persona, task.turns, transcript(turns)) if more else None
                         else:
                             message = task.turns[index] if index < len(task.turns) else None

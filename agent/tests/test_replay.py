@@ -375,6 +375,40 @@ class Director(Isolated):
         self.assertEqual((seen["decided"], seen["resumed"]), (["send_email"], ["reject"]))
         self.assertEqual(trial["status"], "pass")
 
+    def test_a_replay_with_no_extra_turns_ends_at_the_last_recorded_turn(self):
+        from charm_evals.runtime import Director as Play
+
+        task = {**ORIGIN, "id": "cut", "replay": {"persona": "Sam", "extra_turns": 0}}
+        self.write_scenarios([task], name="cut.jsonl")
+        asked = []
+
+        async def say(persona, recorded, conversation):
+            asked.append(1)
+            return "And another thing."
+
+        async def decide(persona, conversation, step):
+            return "approve"
+
+        async def target(thread_id, message):
+            yield {"type": "text", "text": "ask George"}
+
+        init_harness()
+        made = dataclasses.replace(fake_backend("v0", {}), target=target, director=Play(say=say, decide=decide))
+        run_id = asyncio.run(run_suite(RunOptions(suite=str(settings.scenarios_dir / "cut.jsonl")), made))
+        from charm_evals.runtime import read_trials
+
+        trial = read_trials(run_id)[0]
+        self.assertEqual([t["user"] for t in trial["turns"]], list(ORIGIN["turns"]))
+        self.assertEqual(asked, [])  # The director is never asked for a turn past the recorded one.
+
+    def test_extra_turns_must_be_a_small_whole_number(self):
+        from charm_evals.runtime import load_suite
+
+        for bad in (-1, 11, "2", True):
+            with self.assertRaises(EvalError):
+                self.write_scenarios([{**ORIGIN, "id": "bad", "replay": {"persona": "Sam", "extra_turns": bad}}], name="bad.jsonl")
+                load_suite(str(settings.scenarios_dir / "bad.jsonl"))
+
 
 class Recording(unittest.TestCase):
     def test_recorded_answers_play_back_in_order_then_the_stand_in_answers(self):

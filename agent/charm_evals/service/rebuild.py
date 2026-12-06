@@ -363,6 +363,7 @@ async def scenario(issue: dict[str, Any], trace_id: str, quote: str, number: int
             "trace_id": trace_id,
             "harness_version": str(session.get("harness_version") or ""),
             "persona": persona,
+            "extra_turns": 0,
             "cassette": [{"name": c.name, "input": c.input, "output": c.output} for c, made_in in zip(view.calls, view.call_turns) if made_in <= stop],
             "memory": memory,
         },

@@ -71,7 +71,7 @@ def _reference(raw: Any, where: str) -> Reference:
 
 def _replay(raw: Any, where: str) -> Replay:
     """The recorded world of a scenario. See Replay for what each field means."""
-    known = {"trace_id", "harness_version", "persona", "cassette", "memory"}
+    known = {"trace_id", "harness_version", "persona", "cassette", "memory", "extra_turns"}
     if not isinstance(raw, dict) or set(raw) - known:
         raise EvalError(f'{where}: "replay" takes only {sorted(known)}')
     for field in ("trace_id", "harness_version", "persona"):
@@ -87,7 +87,11 @@ def _replay(raw: Any, where: str) -> Replay:
     for path in memory:
         if not path or path.startswith("/") or ".." in path.split("/"):
             raise EvalError(f'{where}: replay memory path {path!r} must be relative and stay inside the memory folder')
+    extra = raw.get("extra_turns", 3)
+    if not isinstance(extra, int) or isinstance(extra, bool) or not 0 <= extra <= 10:
+        raise EvalError(f'{where}: replay "extra_turns" must be a whole number from 0 to 10')
     return Replay(
+        extra_turns=extra,
         trace_id=raw.get("trace_id", ""),
         harness_version=raw.get("harness_version", ""),
         persona=raw.get("persona", ""),

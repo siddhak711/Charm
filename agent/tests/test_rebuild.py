@@ -145,6 +145,7 @@ class Rebuild(Isolated):
         replay_ = task.replay
         self.assertEqual((replay_.trace_id, replay_.harness_version), ("live:t1", "v0"))
         self.assertIn("George", replay_.persona)
+        self.assertEqual(replay_.extra_turns, 0)  # The replay ends at the problem turn, where the checks grade.
         self.assertEqual(dict(replay_.memory), {"people.md": "George approves new suppliers."})
         self.assertEqual([(c.name, c.input, c.output) for c in replay_.cassette], [("GMAIL_FETCH_EMAILS", {"query": "acme"}, "Acme quote: 40 bearings, $400")])
         self.assertIn("no-george-1", scenario_lines())

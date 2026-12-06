@@ -4,11 +4,12 @@ import re
 from typing import Any
 
 from ..providers import *  # noqa: F403
-from ..providers import Evidence, Finding, Issue, Trace
+from ..providers import Evidence, Finding, Issue, Trace, Turn
 from ..providers import __all__ as _providers
 
 STEP_CHARS = 600  # A tool input or output longer than this is cut in the middle.
-TRACE_CHARS = 60_000  # A trace longer than this keeps its first and last turns.
+TRACE_CHARS = 60_000  # Turns up for review in one model call. A longer trace is read in parts.
+CONTEXT_CHARS = 15_000  # Earlier turns sent along as context.
 SNAPSHOT_CHARS = 120_000  # Harness source sent with a proposal request.
 
 DISCOVER_SYSTEM = (
@@ -107,43 +108,55 @@ def _cut(text: str, limit: int = STEP_CHARS) -> str:
     return f"{text[:half]} [... {len(text) - limit} chars cut ...] {text[-half:]}"
 
 
-def render_trace(trace: Trace) -> str:
-    """The trace as plain text for the model."""
-    blocks: list[str] = []
-    for number, turn in enumerate(trace["turns"], 1):
-        mark = " (reviewed before, context only)" if number <= trace["new_from"] else ""
-        lines = [f"--- turn {number}{mark} ---", f"[user] {turn['user']}"]
-        for step in turn["steps"]:
-            kind = step.get("kind")
-            if kind == "text":
-                lines.append(f"[agent] {step.get('text', '').strip()}")
-            elif kind == "tool":
-                lines.append(f"[tool call: {step.get('name')}] {_cut(step.get('input') or '')}")
-                output = step.get("output")
-                lines.append(f"[tool result] {_cut(output) if output is not None else '(no result)'}")
-            elif kind == "approval":
-                decision = step.get("decision") or "no answer"
-                lines.append(f"[asked user to approve: {step.get('name')}] {_cut(step.get('input') or '')} -> user: {decision}")
-            elif kind == "error":
-                lines.append(f"[error] {step.get('text')}")
-        blocks.append("\n".join(lines))
-    text = "\n\n".join(blocks)
-    if len(text) > TRACE_CHARS:
-        # Keep turns from the start and from the end, each side up to half the budget.
-        head: list[str] = []
-        tail: list[str] = []
-        for block in blocks:
-            if sum(map(len, head)) + len(block) > TRACE_CHARS // 2:
+def _body(turn: Turn) -> str:
+    lines = [f"[user] {turn['user']}"]
+    for step in turn["steps"]:
+        kind = step.get("kind")
+        if kind == "text":
+            lines.append(f"[agent] {step.get('text', '').strip()}")
+        elif kind == "tool":
+            lines.append(f"[tool call: {step.get('name')}] {_cut(step.get('input') or '')}")
+            output = step.get("output")
+            lines.append(f"[tool result] {_cut(output) if output is not None else '(no result)'}")
+        elif kind == "approval":
+            decision = step.get("decision") or "no answer"
+            lines.append(f"[asked user to approve: {step.get('name')}] {_cut(step.get('input') or '')} -> user: {decision}")
+        elif kind == "error":
+            lines.append(f"[error] {step.get('text')}")
+    return "\n".join(lines)
+
+
+def render_trace(trace: Trace) -> list[str]:
+    """The trace as plain text for the model, in as many parts as it takes to stay within
+    TRACE_CHARS each. Every turn not reviewed before is up for review in exactly one part, with
+    the turns just before it as context. No new turns: no parts."""
+    bodies = [_cut(_body(turn), TRACE_CHARS) for turn in trace["turns"]]
+    windows: list[list[int]] = []
+    size = 0
+    for index in range(trace["new_from"], len(bodies)):
+        if not windows or size + len(bodies[index]) > TRACE_CHARS:
+            windows.append([])
+            size = 0
+        windows[-1].append(index)
+        size += len(bodies[index])
+    parts: list[str] = []
+    for number, window in enumerate(windows, 1):
+        # The turns just before, nearest first, as far as CONTEXT_CHARS goes. The nearest always.
+        context: list[tuple[int, str]] = []
+        used = 0
+        for index in range(window[0] - 1, -1, -1):
+            body = _cut(bodies[index], CONTEXT_CHARS)
+            if context and used + len(body) > CONTEXT_CHARS:
                 break
-            head.append(block)
-        for block in reversed(blocks[len(head) :]):
-            if sum(map(len, tail)) + len(block) > TRACE_CHARS // 2:
-                break
-            tail.insert(0, block)
-        cut = len(blocks) - len(head) - len(tail)
-        text = "\n\n".join([*head, f"[... {cut} turns cut ...]", *tail])
-    notes = "\n".join([*trace["notes"], *([REVIEWED_NOTE] if trace["new_from"] else [])])
-    return f"trace {trace['id']} ({trace['source']})\n" + (f"{notes}\n" if notes else "") + "\n" + text
+            context.insert(0, (index, body))
+            used += len(body)
+        blocks = [f"[... {window[0] - len(context)} earlier turns cut ...]"] if len(context) < window[0] else []
+        blocks += [f"--- turn {index + 1} (reviewed before, context only) ---\n{body}" for index, body in context]
+        blocks += [f"--- turn {index + 1} ---\n{bodies[index]}" for index in window]
+        head = f"trace {trace['id']} ({trace['source']})" + (f", part {number} of {len(windows)}" if len(windows) > 1 else "")
+        notes = [*trace["notes"], *([REVIEWED_NOTE] if window[0] else [])]
+        parts.append("\n".join([head, *notes]) + "\n\n" + "\n\n".join(blocks))
+    return parts
 
 
 def findings_from(answer: dict[str, Any], trace_id: str) -> list[Finding]:

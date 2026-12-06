@@ -98,7 +98,37 @@ class LiveTraceTest(unittest.TestCase):
         self.assertEqual([s["kind"] for s in steps], ["text", "tool", "approval"])
         self.assertEqual(steps[1]["output"], "The user rejected this action.")
         self.assertEqual(steps[2]["decision"], "reject")
-        self.assertIn("-> user: reject", render_trace(trace))
+        self.assertIn("-> user: reject", render_trace(trace)[0])
+
+    def test_a_turn_waiting_for_an_answer_is_left_for_later(self):
+        path = _TMP / "paused.jsonl"
+        done = [{"type": "user", "text": "hi"}, {"type": "text", "text": "Hello!"}]
+        path.write_text("".join(json.dumps(r) + "\n" for r in [*done, *REJECTED_CHAT[:4]]))
+        paused = live_trace(path)
+        self.assertEqual(len(paused["turns"]), 1)
+        self.assertEqual(paused["version"], version_before(path, 4))
+        # Once it is answered the whole turn is new: none of it was read before.
+        with path.open("a") as file:
+            file.write("".join(json.dumps(r) + "\n" for r in REJECTED_CHAT[4:7]))
+        answered = live_trace(path, int(paused["version"]))
+        self.assertEqual((len(answered["turns"]), answered["new_from"]), (2, 1))
+        self.assertEqual(answered["turns"][1]["steps"][-1]["decision"], "reject")
+
+    def test_a_long_trace_is_read_in_parts(self):
+        long_turn = {"user": "Go on.", "steps": [{"kind": "text", "text": "x" * 40_000}]}
+        trace = {"id": "live:long", "source": "live", "version": "1", "turns": [long_turn] * 3, "new_from": 0, "notes": []}
+        parts = render_trace(trace)
+        self.assertEqual(len(parts), 3)
+        self.assertTrue(all(len(part) < 80_000 for part in parts))
+        for number, part in enumerate(parts, 1):
+            self.assertIn(f"part {number} of 3", part)
+            self.assertIn(f"--- turn {number} ---", part)  # Each turn is up for review once.
+        self.assertIn("--- turn 2 (reviewed before, context only) ---", parts[2])
+        self.assertEqual(render_trace({**trace, "new_from": 3}), [])
+
+    def test_no_traces_folder_means_no_live_chats(self):
+        with mock.patch("charm_improve.repo.settings", replace(_SETTINGS, traces_dir=None)):
+            self.assertEqual(traces("live"), [])
 
     def test_a_call_sent_twice_is_one_step(self):
         path = _TMP / "search.jsonl"
@@ -145,7 +175,7 @@ class LoopTest(unittest.TestCase):
         write_live("chat-a", [{"type": "user", "text": "Thanks."}, {"type": "text", "text": "Any time."}])
         grown = next(t for t in traces("live", {"live:chat-a": version_before(_TRACES / "chat-a.jsonl", 2)}) if t["id"] == "live:chat-a")
         self.assertEqual(grown["new_from"], 2)
-        text = render_trace(grown)
+        (text,) = render_trace(grown)
         self.assertIn("--- turn 2 (reviewed before, context only) ---", text)
         self.assertIn("--- turn 3 ---", text)
         self.assertIn("Report a problem only if an unmarked turn shows it", text)
@@ -182,7 +212,7 @@ class LoopTest(unittest.TestCase):
         (run / "trials.jsonl").write_text(json.dumps(trial) + "\n" + json.dumps(errored) + "\n")
         found = traces("eval")
         self.assertEqual([t["id"] for t in found], ["eval:20261206-1:buy:1"])
-        self.assertIn("Failed check approval_requested: never asked", render_trace(found[0]))
+        self.assertIn("Failed check approval_requested: never asked", render_trace(found[0])[0])
 
     def test_unplaced_findings_still_land(self):
         write_live("chat-a", REJECTED_CHAT)
@@ -221,12 +251,17 @@ class AgentTraceLogTest(unittest.TestCase):
             os.environ["CHARM_TRACES_DIR"] = ""
         from charm_agent import runtime
 
-        async def events(graph_input, thread_id):
-            for event in [
+        script = [
+            [
                 {"type": "text", "text": "Ordering "},
                 {"type": "text", "text": "now."},
                 {"type": "approval", "id": "c1", "name": "browser_confirm_action", "input": "{}"},
-            ]:
+            ],
+            [{"type": "text", "text": "Not ordered."}],
+        ]
+
+        async def events(graph_input, thread_id):
+            for event in script.pop(0):
                 yield event
 
         async def drain(stream):
@@ -238,7 +273,7 @@ class AgentTraceLogTest(unittest.TestCase):
             asyncio.run(drain(runtime.resume_turn(runtime.ResumeRequest(thread_id="t-1", decisions=["reject"]))))
         self.assertEqual(len(got), 3)  # Events pass through unchanged.
         rows = [json.loads(line) for line in (folder / "t-1.jsonl").read_text().splitlines()]
-        self.assertEqual([r["type"] for r in rows], ["user", "text", "approval", "decisions", "text", "approval"])
+        self.assertEqual([r["type"] for r in rows], ["user", "text", "approval", "decisions", "text"])
         self.assertEqual(rows[1]["text"], "Ordering now.")
         self.assertEqual(rows[3]["decisions"], ["reject"])
         trace = live_trace(folder / "t-1.jsonl")

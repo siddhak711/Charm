@@ -71,7 +71,7 @@ def discover(
     again = {t["id"] for t in todo if t["new_from"] == 0 and t["id"] in reviewed}
     findings: list[Finding] = []
     for number, trace in enumerate(todo, 1):
-        found = findings_from(model.json(DISCOVER_SYSTEM, render_trace(trace), FINDINGS_SCHEMA), trace["id"])
+        found = [f for part in render_trace(trace) for f in findings_from(model.json(DISCOVER_SYSTEM, part, FINDINGS_SCHEMA), trace["id"])]
         say(f"[{number}/{len(todo)}] {trace['id']}: {len(found)} finding(s)")
         findings += found
         reviewed[trace["id"]] = trace["version"]

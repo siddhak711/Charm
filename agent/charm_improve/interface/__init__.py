@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "discover":
             read, findings, issues = discover(source=args.source, reread=args.reread, limit=args.limit, say=print)
             if not read:
-                print(f"No new traces. Live chats: {settings.traces_dir}  Eval runs: {settings.eval_runs_dir}")
+                print(f"No new traces. Live chats: {settings.traces_dir or 'off'}  Eval runs: {settings.eval_runs_dir}")
             else:
                 print(f"\nRead {read} trace(s), {len(findings)} finding(s). Issues:")
             for issue in issues:

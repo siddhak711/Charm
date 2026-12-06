@@ -18,7 +18,8 @@ except ImportError:
     pass
 
 settings = ImproveSettings(
-    traces_dir=Path(os.environ.get("CHARM_TRACES_DIR") or "~/.charm/traces").expanduser(),
+    # As in the agent's config: an empty value turns live chats off.
+    traces_dir=Path(_traces).expanduser() if (_traces := os.environ.get("CHARM_TRACES_DIR", "~/.charm/traces")) else None,
     eval_runs_dir=Path(os.environ.get("CHARM_EVAL_RUNS_DIR") or _AGENT / "evals" / "runs").expanduser(),
     out_dir=Path(os.environ.get("CHARM_IMPROVE_DIR") or "~/.charm/improve").expanduser(),
     harness_dir=_AGENT / "charm_agent",

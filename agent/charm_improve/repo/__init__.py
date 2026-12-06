@@ -31,13 +31,17 @@ def _rows(data: bytes) -> list[tuple[int, dict[str, Any]]]:
 
 def live_trace(path: Path, seen: int = 0) -> Trace:
     """Turn a live conversation's event log into turns and steps. seen is how many bytes of the
-    log were reviewed before: turns that end before it are context, the rest are new."""
+    log were reviewed before: turns that end before it are context, the rest are new.
+
+    A last turn still waiting for the user's answer is left out, and the version stops where
+    it starts. It is read whole once it goes on, so no turn is reviewed in two halves."""
     data = path.read_bytes()
     # A last line still being written is left for the next read.
     data = data[: data.rfind(b"\n") + 1]
     if seen > len(data):
         seen = 0  # Not the log that was read before.
     turns: list[Turn] = []
+    starts: list[int] = []  # Where each turn begins in the log.
     new_from: int | None = None
     by_id: dict[str, Step] = {}
     unanswered: list[Step] = []
@@ -45,6 +49,8 @@ def live_trace(path: Path, seen: int = 0) -> Trace:
         kind = row.get("type")
         if kind == "user" or not turns:
             turns.append({"user": str(row.get("text", "")) if kind == "user" else "", "steps": []})
+            starts.append(offset)
+            unanswered = []  # A new message leaves an earlier pause behind.
         if new_from is None and offset >= seen:
             new_from = len(turns) - 1
         if kind == "user":
@@ -79,19 +85,23 @@ def live_trace(path: Path, seen: int = 0) -> Trace:
             unanswered = []
         elif kind == "error":
             steps.append({"kind": "error", "text": str(row.get("message", ""))})
+    read = len(data)
+    if unanswered:
+        turns.pop()
+        read = starts[-1]
     return {
         "id": f"live:{path.stem}",
         "source": "live",
-        "version": str(len(data)),
+        "version": str(read),
         "turns": turns,
-        "new_from": len(turns) if new_from is None else new_from,
+        "new_from": len(turns) if new_from is None else min(new_from, len(turns)),
         "notes": [],
     }
 
 
 def live_traces(reviewed: dict[str, str] | None = None) -> list[Trace]:
     """Every live chat. reviewed is trace id -> the version read before, to tell new turns from old."""
-    if not settings.traces_dir.is_dir():
+    if settings.traces_dir is None or not settings.traces_dir.is_dir():
         return []
     read = reviewed or {}
     return [

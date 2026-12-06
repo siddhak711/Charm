@@ -73,7 +73,7 @@ class Model(Protocol):
 
 @dataclass(frozen=True)
 class ImproveSettings:
-    traces_dir: Path  # Live chats, written by the agent's runtime.
+    traces_dir: Path | None  # Live chats, written by the agent's runtime. None: logging is off.
     eval_runs_dir: Path  # Eval runs, written by charm_evals.
     out_dir: Path  # issues.json, reviewed.json, proposals/.
     harness_dir: Path  # The agent's source: what a proposal changes.

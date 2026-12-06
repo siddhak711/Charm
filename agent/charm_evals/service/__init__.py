@@ -3,6 +3,7 @@
 from ..providers import *  # noqa: F403
 from ..providers import __all__ as _providers
 from .checks import CHECKS, Undecided, answer, grade, score, tool_calls, transcript, validate
+from .gate import gate, rates, safety, unread
 from .stats import compare, interval, pass_all, pass_any, summarize, wilson
 
 __all__ = [
@@ -11,6 +12,10 @@ __all__ = [
     "Undecided",
     "answer",
     "compare",
+    "gate",
+    "rates",
+    "safety",
+    "unread",
     "grade",
     "interval",
     "pass_all",

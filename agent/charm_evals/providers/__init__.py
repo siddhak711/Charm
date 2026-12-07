@@ -147,9 +147,13 @@ def git_head() -> str:
     return _git("rev-parse", "HEAD")
 
 
+# What decides how a replayed trial goes. Notes, the app and other packages may change freely.
+_TRIAL_CODE = ("agent/charm_agent", "agent/charm_evals", "agent/pyproject.toml", "agent/uv.lock")
+
+
 def git_dirty() -> bool:
-    """Uncommitted changes: the commit alone does not say what code ran."""
-    return bool(_git("status", "--porcelain"))
+    """Uncommitted changes to the agent or eval code: the commit alone does not say what ran."""
+    return bool(_git("status", "--porcelain", "--", *_TRIAL_CODE))
 
 
 def agent_backend(

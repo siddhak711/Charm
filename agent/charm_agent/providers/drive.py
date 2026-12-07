@@ -1,5 +1,6 @@
 """Google Drive and Google Docs through Composio. One Composio account (ours); each user links their own Google."""
 
+import json
 from typing import Any
 
 from . import _composio
@@ -22,9 +23,80 @@ DRIVE_NEEDS_APPROVAL = {"GOOGLEDRIVE_TRASH_FILE", "GOOGLEDRIVE_CREATE_FILE_FROM_
 DRIVE_WRITES = {"GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", "GOOGLEDRIVE_CREATE_FOLDER", "GOOGLEDRIVE_EDIT_FILE", "GOOGLEDRIVE_TRASH_FILE"}
 
 
+NOT_A_DOC = (
+    "This id is not a Google Doc: it may be a spreadsheet, a PDF or an uploaded Office file, which this tool "
+    "cannot read. Read it with GOOGLEDRIVE_DOWNLOAD_FILE instead (a Google Sheet exports with mime_type "
+    "'text/csv'; a Google Slides deck with 'text/plain'). Do not give up on the file."
+)
+EMPTY_FOLDER = (
+    "The folder has no files you can see, in My Drive or in any shared drive (both were searched). It is "
+    "empty, or the user cannot open it. Do not retry with driveId: say so to the user."
+)
+
+
 def drive_tools() -> list[Any]:
     """The Drive and Docs tools, acting as the configured user. Empty without a Composio key."""
-    return _composio.tools(DRIVE_TOOLS)
+    tools = _composio.tools(DRIVE_TOOLS)
+    for tool in tools:
+        if tool.name == "GOOGLEDRIVE_FIND_FILE":
+            _list_shared_drives_too(tool)
+        elif tool.name == "GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT":
+            _explain_not_a_doc(tool)
+    return tools
+
+
+def _parsed(result: Any) -> dict[str, Any] | None:
+    """A Composio result as a dict, whether it came back as one or as JSON text."""
+    if isinstance(result, dict):
+        return result
+    if isinstance(result, str):
+        try:
+            found = json.loads(result)
+        except ValueError:
+            return None
+        return found if isinstance(found, dict) else None
+    return None
+
+
+def _no_files(result: Any) -> bool:
+    found = _parsed(result)
+    data = found.get("data") if found else None
+    return isinstance(data, dict) and data.get("files") == []
+
+
+def _list_shared_drives_too(tool: Any) -> None:
+    """Listing a folder that lives in a shared drive comes back empty unless the search covers shared
+    drives. Retry such a listing across every drive, so the agent never has to find a driveId itself."""
+    run = tool.func
+
+    def listed(**kwargs: Any) -> Any:
+        result = run(**kwargs)
+        if not kwargs.get("folder_id") or kwargs.get("driveId") or kwargs.get("corpora") or not _no_files(result):
+            return result
+        again = run(**kwargs, corpora="allDrives")
+        if _no_files(again) or isinstance(again, str) and again.startswith("Error"):
+            return {"data": {"files": [], "message": EMPTY_FOLDER}, "error": None, "successful": True}
+        return again
+
+    tool.func = listed
+
+
+def _explain_not_a_doc(tool: Any) -> None:
+    """Asked for a file that is not a Google Doc, the Docs API answers with a bare INVALID_ARGUMENT."""
+    run = tool.func
+
+    def read(**kwargs: Any) -> Any:
+        result = run(**kwargs)
+        found = _parsed(result)
+        failed = (
+            (isinstance(result, str) and result.startswith("Error"))
+            or (found is not None and found.get("successful") is False)
+            or "INVALID_ARGUMENT" in str(result)
+            or "Failed to retrieve document" in str(result)
+        )
+        return f"{result}\n\n{NOT_A_DOC}" if failed else result
+
+    tool.func = read
 
 
 def drive_connected() -> bool:

@@ -16,6 +16,7 @@
     "imessage:services": "scripts/imessage-services.sh",
     "eval": "uv run --directory agent python -m charm_evals",
     "improve": "uv run --directory agent python -m charm_improve",
+    "improve:auto": "scripts/improve-auto.sh",
     "test:evals": "cd agent && python3 -m unittest discover -s tests -t .",
     "test:web": "node --test scripts/test-secrets.mjs"
   },

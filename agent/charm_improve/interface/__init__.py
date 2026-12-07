@@ -3,9 +3,10 @@
 import argparse
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
-from ..runtime import MEANING, ImproveError, Issue, cycle, discover, find_issue, grouped, load_issues, propose, ranked, settings
+from ..runtime import MEANING, ImproveError, Issue, auto, cycle, discover, find_issue, grouped, load_issues, propose, ranked, settings
 
 
 def _line(issue: Issue) -> str:
@@ -43,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     loop.add_argument("--budget", type=float, default=10.0, help="dollars; no new work starts once this is spent (default 10)")
     loop.add_argument("--attempts", type=int, default=3, help="changes to try per issue before it needs you (default 3)")
     loop.add_argument("--dry-run", action="store_true", help="say what would run; run nothing")
+    alone = commands.add_parser("auto", help="one scheduled run: read new chats, then work open issues, within a daily spending cap")
+    alone.add_argument("--daily-cap", type=float, default=float(os.environ.get("CHARM_IMPROVE_DAILY_CAP", "10")), help="dollars per day across all runs (default 10, or CHARM_IMPROVE_DAILY_CAP)")
     commands.add_parser("status", help="issues by status, what needs you first")
     serve = commands.add_parser("serve", help="serve the loop to the web app's Harness tab")
     serve.add_argument("--port", type=int, default=int(os.environ.get("CHARM_IMPROVE_PORT", "8124")))
@@ -74,6 +77,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Test it: npm run eval -- promote {made['change']}")
         elif args.command == "cycle":
             cycle(issue_id=args.issue, limit=args.limit, budget=args.budget, attempts=args.attempts, dry_run=args.dry_run, say=print)
+        elif args.command == "auto":
+            print(f"[{datetime.now().isoformat(timespec='seconds')}] loop run starting")
+            auto(daily_cap=args.daily_cap, say=print)
         elif args.command == "status":
             _status(ranked(load_issues()))
         elif args.command == "serve":

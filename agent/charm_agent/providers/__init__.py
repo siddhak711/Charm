@@ -55,7 +55,7 @@ from .calendar import (
 from ._files import folder_file
 from ._page import hard_stop, is_coursework
 from .clock import StampTurns, clock_text, session_clock
-from .documents import document_tools
+from .documents import document_tools, pdf_text
 from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_connect_url, drive_connected, drive_tools
 from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
 from .granola import granola_available, granola_connect_url, granola_connected, granola_tools
@@ -148,6 +148,7 @@ __all__ = [
     "close_browser",
     "contained",
     "document_tools",
+    "pdf_text",
     "calendar_available",
     "calendar_connect_url",
     "calendar_connected",

@@ -3,7 +3,6 @@
 from typing import Any
 
 from deepagents import create_deep_agent
-from deepagents.backends import FilesystemBackend
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
@@ -70,6 +69,7 @@ from ..providers import (
     vault_entries,
 )
 from .bypass import approval_problem, asks_anyway
+from .files import FilesFolder
 from .harness import BUILT_IN_NEEDS_APPROVAL, DEEPAGENTS_TOOLS, approval_rules, harness_parts, tool_prompt, use_version, version_changes, version_in_use
 from .session import harness_view as _harness_view, note_tools, session_record
 from .messages import MESSAGES_TOOLS, messages_available
@@ -231,7 +231,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         # Signing in from the vault. fill_value holds the rule: the entry's own site, or nothing.
         extra_tools = [*extra_tools, browser_fill_tool(fill_value)]
     # The harness version's skills, mounted read-only beside the files folder.
-    parts = harness_parts(FilesystemBackend(root_dir=files_dir(), virtual_mode=True))
+    parts = harness_parts(FilesFolder(root_dir=files_dir(), virtual_mode=True))
     tools = [*TOOLS, *web_tools(), *document_tools(), *search_tools(), *extra_tools]
     # The harness version may add tools to the approval set, or take some out that are not locked.
     approval = approval_rules(approval, {_tool_name(tool) for tool in tools})

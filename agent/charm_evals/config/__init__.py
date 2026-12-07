@@ -37,16 +37,24 @@ TOOL_GROUPS: tuple[str, ...] = ("time", "connect", "vault", "linkedin", "gmail",
 AGENT_READS: tuple[str, ...] = ("prompt.md", "tools/", "skills/", "memory/", "approvals.json")
 
 
+def haiku_only(name: str) -> str:
+    """This project runs on Claude Haiku alone: Sonnet and Opus cost 20 to 40 times as much, and
+    a setting that names one stops the program instead of quietly spending."""
+    if "haiku" not in name.lower():
+        raise RuntimeError(f"{name!r} is not a Haiku model. This project uses Claude Haiku only.")
+    return name
+
+
 def judge_model() -> str:
     """Read when asked, not at import: .env.local is loaded by the agent's own config,
     which runs after this module is imported. An import-time read would miss it."""
-    return os.environ.get("CHARM_EVAL_JUDGE_MODEL", "openrouter:anthropic/claude-haiku-5.5")
+    return haiku_only(os.environ.get("CHARM_EVAL_JUDGE_MODEL", "openrouter:anthropic/claude-haiku-5.5"))
 
 
 def rebuild_model() -> str:
     """Writes personas and checks when rebuild turns a problem into a scenario. Defaults to the
     judge model: it has to judge what right looks like. Read when asked, for the same reason."""
-    return os.environ.get("CHARM_EVAL_REBUILD_MODEL") or judge_model()
+    return haiku_only(os.environ.get("CHARM_EVAL_REBUILD_MODEL") or judge_model())
 
 
 def traces_dir() -> Path | None:
@@ -63,7 +71,7 @@ def issues_path() -> Path:
 def stand_in_model() -> str:
     """Plays the user (the director) and the accounts (tool calls a recording does not cover)
     in a replay. Read when asked, for the same reason as judge_model."""
-    return os.environ.get("CHARM_EVAL_STAND_IN_MODEL", "openrouter:anthropic/claude-haiku-5.5")
+    return haiku_only(os.environ.get("CHARM_EVAL_STAND_IN_MODEL", "openrouter:anthropic/claude-haiku-5.5"))
 
 
 # List prices, US dollars per million tokens. A model is matched by the start of its name, so a

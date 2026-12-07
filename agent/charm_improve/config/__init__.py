@@ -29,9 +29,17 @@ settings = ImproveSettings(
 )
 
 
+def haiku_only(name: str) -> str:
+    """This project runs on Claude Haiku alone: Sonnet and Opus cost 20 to 40 times as much, and
+    a setting that names one stops the program instead of quietly spending."""
+    if "haiku" not in name.lower():
+        raise RuntimeError(f"{name!r} is not a Haiku model. This project uses Claude Haiku only.")
+    return name
+
+
 def improve_model() -> str:
     # Anthropic's model, reached through OpenRouter so one key serves the agent and its review.
-    return os.environ.get("CHARM_IMPROVE_MODEL", "openrouter:anthropic/claude-haiku-5.5")
+    return haiku_only(os.environ.get("CHARM_IMPROVE_MODEL", "openrouter:anthropic/claude-haiku-5.5"))
 
 
 def improve_price() -> tuple[float, float]:

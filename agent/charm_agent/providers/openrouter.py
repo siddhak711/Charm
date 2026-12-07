@@ -46,6 +46,20 @@ def tool_files_sendable(message: BaseMessage) -> BaseMessage:
     return message.model_copy(update={"content": content})
 
 
+# Anthropic's automatic prompt caching: one marker on the request, and Anthropic caches everything up
+# to the last message, moving the mark forward as the chat grows. Each step of a task resends the
+# step before it whole (instructions, tools, history), so that part is then billed at a tenth of
+# the input price. Without it every step paid full price again, over 90% of what a task cost.
+CACHE = {"type": "ephemeral"}
+
+
 class OpenRouterModel(ChatOpenRouter):
+    @property
+    def _default_params(self) -> dict[str, Any]:
+        params = super()._default_params
+        if self.model_name.startswith("anthropic/"):
+            params.setdefault("cache_control", CACHE)
+        return params
+
     def _create_message_dicts(self, messages: list[BaseMessage], stop: list[str] | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         return super()._create_message_dicts([tool_files_sendable(m) for m in messages], stop)

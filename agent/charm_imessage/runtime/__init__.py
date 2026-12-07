@@ -1,20 +1,19 @@
-"""Layer 6: runtime. Live state: one turn at a time per sender, run off the webhook's thread. Imports: service."""
+"""Layer 6: runtime. Live state: one texted turn at a time, run off the webhook's thread. Imports: service."""
 
 import threading
-from collections import defaultdict
-
 from ..service import *  # noqa: F403
-from ..service import Inbound, agent_call, first_sight, reply_to, send_text, send_typing, settings
+from ..service import Inbound, agent_call, agent_waiting, first_sight, reply_to, send_text, send_typing, settings
 from ..service import __all__ as _service
 
-_locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
+# One conversation, so one texted turn at a time: a second text reads what the first one left waiting.
+_lock = threading.Lock()
 
 
 def _run(inbound: Inbound) -> None:
-    with _locks[inbound.sender]:
+    with _lock:
         try:
             send_typing(inbound.sender)
-            reply = reply_to(inbound, agent_call)
+            reply = reply_to(inbound, agent_call, agent_waiting)
         except Exception as error:  # Boundary: the person must hear about every failure.
             reply = f"Error: {type(error).__name__}: {error}"
         try:

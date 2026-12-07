@@ -3,12 +3,11 @@
 import re
 
 from ..providers import *  # noqa: F403
-from ..providers import AgentCall, Inbound, new_thread, pending, set_pending, thread_id
+from ..providers import AgentCall, Inbound, Waiting, asked, set_asked
 from ..providers import __all__ as _providers
 
 YES = {"yes", "y", "approve", "ok", "okay", "do it", "go", "👍"}
 NO = {"no", "n", "reject", "cancel", "stop", "👎"}
-NEW = {"/new", "/reset"}
 MAX_PREVIEW = 300
 
 
@@ -20,44 +19,58 @@ def plain(text: str) -> str:
     return text.strip()
 
 
-def _collect(events, thread: str) -> str:
-    """Turn the agent's event stream into one text. Tool activity is left out."""
+def _preview(name: str, kind: str, detail: str) -> str:
+    if kind == "secret_request":
+        return f"{name}: a form to fill in on the Charm web page"
+    return f"{name}: {detail[:MAX_PREVIEW] + '…' if len(detail) > MAX_PREVIEW else detail}"
+
+
+def _ask(lines: list[str]) -> str:
+    return "Needs your approval:\n" + "\n".join(lines) + "\nReply yes or no."
+
+
+def _collect(events) -> str:
+    """Turn the agent's event stream into one text. Tool activity is left out. The calls it asks about
+    are the ones a yes or no answers next."""
     parts: list[str] = [""]
     approvals: list[str] = []
+    ids: list[str] = []
     for event in events:
         kind = event.get("type")
         if kind == "text":
             parts[-1] += event.get("text", "")
         elif kind == "tool" and parts[-1]:
             parts.append("")  # Text written after a tool call is a new paragraph.
-        elif kind == "approval":
-            preview = str(event.get("input", ""))
-            if len(preview) > MAX_PREVIEW:
-                preview = preview[:MAX_PREVIEW] + "…"
-            approvals.append(f"{event.get('name')}: {preview}")
+        elif kind in ("approval", "secret_request"):
+            approvals.append(_preview(str(event.get("name")), kind, str(event.get("input", ""))))
+            ids.append(str(event.get("id")))
         elif kind == "error":
             parts.append(f"Error: {event.get('message')}")
-    set_pending(thread, len(approvals))
+    set_asked(ids)
     body = [plain(part) for part in parts if part.strip()]
     if approvals:
-        body.append("Needs your approval:\n" + "\n".join(approvals) + "\nReply yes or no.")
+        body.append(_ask(approvals))
     return "\n\n".join(body) or "(no reply)"
 
 
-def reply_to(inbound: Inbound, agent: AgentCall) -> str:
-    """The text to send back for one inbound message."""
+def reply_to(inbound: Inbound, agent: AgentCall, waiting: Waiting) -> str:
+    """The text to send back for one inbound message. Texts and the web page are one conversation: an
+    approval asked for on either can be answered on either. A yes or no only answers calls this person
+    was texted about; anything else waiting is texted first."""
     word = inbound.text.strip().lower()
-    if word in NEW:
-        new_thread(inbound.sender)
-        return "New conversation started."
-    thread = thread_id(inbound.sender)
-    waiting = pending(thread)
-    if waiting:
+    waits = waiting()
+    if waits:
+        ids = [str(w.get("id")) for w in waits]
+        if ids != asked():
+            set_asked(ids)
+            return _ask([_preview(str(w.get("name")), str(w.get("type")), str(w.get("input", ""))) for w in waits])
         if word not in YES | NO:
             return "An action is waiting. Reply yes or no."
+        if word in YES and any(w.get("type") == "secret_request" for w in waits):
+            return "A form is waiting on the Charm web page. Fill it in there, or reply no to skip it."
         decision = "approve" if word in YES else "reject"
-        return _collect(agent("/resume", {"thread_id": thread, "decisions": [decision] * waiting}), thread)
-    return _collect(agent("/chat", {"thread_id": thread, "message": inbound.text}), thread)
+        return _collect(agent("/resume", {"decisions": [decision] * len(ids), "ids": ids}))
+    return _collect(agent("/chat", {"message": inbound.text, "source": "imessage"}))
 
 
 __all__ = [*_providers, "plain", "reply_to"]

@@ -64,6 +64,12 @@ def parse_inbound(headers: dict[str, str], query: str, body: bytes) -> Inbound |
     return Inbound(sender=sender, text=text, message_id=str(data.get("message_handle") or ""))
 
 
+def agent_waiting() -> list[dict[str, Any]]:
+    """What the conversation waits on the person to answer, whichever screen it was asked on."""
+    with urllib.request.urlopen(f"{settings.agent_url}/waiting", timeout=30) as response:  # noqa: S310 - URL from settings.
+        return json.loads(response.read())
+
+
 def agent_call(path: str, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """POST to the Charm agent and yield the events it streams back, one JSON object per line."""
     with _post(f"{settings.agent_url}{path}", body, {}, 600) as response:
@@ -72,4 +78,4 @@ def agent_call(path: str, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
                 yield json.loads(line)
 
 
-__all__ = [*_repo, "agent_call", "parse_inbound", "send_text", "send_typing"]
+__all__ = [*_repo, "agent_call", "agent_waiting", "parse_inbound", "send_text", "send_typing"]

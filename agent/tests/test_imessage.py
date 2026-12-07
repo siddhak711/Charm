@@ -17,11 +17,9 @@ from charm_imessage.runtime import (  # noqa: E402
     first_sight,
     missing_settings,
     parse_inbound,
-    pending,
     plain,
     reply_to,
     settings,
-    thread_id,
 )
 
 ME = "+15552223333"
@@ -71,30 +69,55 @@ class Bridge(unittest.TestCase):
                 {"type": "text", "text": "It is **noon**."},
             ]
         )
-        self.assertEqual(reply_to(Inbound("+1", "time?", "a"), call), "Looking.\n\nIt is noon.")
-        self.assertEqual(calls, [("/chat", {"thread_id": thread_id("+1"), "message": "time?"})])
+        self.assertEqual(reply_to(Inbound("+1", "time?", "a"), call, list), "Looking.\n\nIt is noon.")
+        self.assertEqual(calls, [("/chat", {"message": "time?", "source": "imessage"})])
 
-    def test_approval_round_trip(self):
+    def test_an_approval_texted_is_answered_by_text(self):
+        waits: list[dict] = []
+
         def script(path, body):
             if path == "/chat":
+                waits.append({"id": "1", "name": "send_email", "input": "{}", "type": "approval"})
                 return [{"type": "approval", "id": "1", "name": "send_email", "input": "{}"}]
+            waits.clear()
             return [{"type": "text", "text": "Sent."}]
 
         call, calls = agent(script)
-        thread = thread_id("+2")
-        self.assertIn("Reply yes or no", reply_to(Inbound("+2", "send it", "a"), call))
-        self.assertEqual(pending(thread), 1)
-        self.assertEqual(reply_to(Inbound("+2", "hmm", "b"), call), "An action is waiting. Reply yes or no.")
-        self.assertEqual(reply_to(Inbound("+2", "Yes", "c"), call), "Sent.")
-        self.assertEqual(calls[-1], ("/resume", {"thread_id": thread, "decisions": ["approve"]}))
-        self.assertEqual(pending(thread), 0)
+        self.assertIn("Reply yes or no", reply_to(Inbound("+2", "send it", "a"), call, lambda: waits))
+        self.assertEqual(reply_to(Inbound("+2", "hmm", "b"), call, lambda: waits), "An action is waiting. Reply yes or no.")
+        self.assertEqual(reply_to(Inbound("+2", "Yes", "c"), call, lambda: waits), "Sent.")
+        self.assertEqual(calls[-1], ("/resume", {"decisions": ["approve"], "ids": ["1"]}))
 
-    def test_new_thread_and_errors(self):
+    def test_a_yes_never_answers_a_question_that_was_not_texted(self):
+        call, calls = agent(lambda path, body: [{"type": "text", "text": "Done."}])
+        # Asked on the web page, never texted: the first reply shows them, and answers nothing.
+        waits = [
+            {"id": "w1", "name": "send_email", "input": '{"to": "a@b.c"}', "type": "approval"},
+            {"id": "w2", "name": "create_event", "input": "{}", "type": "approval"},
+        ]
+        shown = reply_to(Inbound("+5", "yes", "a"), call, lambda: waits)
+        self.assertIn("send_email", shown)
+        self.assertIn("create_event", shown)
+        self.assertEqual(calls, [])
+        reply_to(Inbound("+5", "no", "b"), call, lambda: waits)
+        self.assertEqual(calls, [("/resume", {"decisions": ["reject", "reject"], "ids": ["w1", "w2"]})])
+        # What waits changed since the last text: shown again before any yes counts.
+        waits = [{"id": "w3", "name": "send_email", "input": "{}", "type": "approval"}]
+        self.assertIn("Needs your approval", reply_to(Inbound("+5", "yes", "c"), call, lambda: waits))
+        self.assertEqual(len(calls), 1)
+
+    def test_a_vault_form_cannot_be_approved_by_text(self):
+        call, calls = agent(lambda path, body: [{"type": "text", "text": "Skipped."}])
+        form = [{"id": "s1", "name": "request_secret", "input": "{}", "type": "secret_request"}]
+        self.assertIn("web page", reply_to(Inbound("+4", "yes", "a"), call, lambda: form))
+        self.assertIn("web page", reply_to(Inbound("+4", "yes", "a2"), call, lambda: form))
+        self.assertEqual(calls, [])
+        self.assertEqual(reply_to(Inbound("+4", "no", "b"), call, lambda: form), "Skipped.")
+        self.assertEqual(calls, [("/resume", {"decisions": ["reject"], "ids": ["s1"]})])
+
+    def test_errors(self):
         call, _ = agent(lambda path, body: [{"type": "error", "message": "boom"}])
-        before = thread_id("+3")
-        self.assertEqual(reply_to(Inbound("+3", "/new", "a"), call), "New conversation started.")
-        self.assertNotEqual(thread_id("+3"), before)
-        self.assertEqual(reply_to(Inbound("+3", "hi", "b"), call), "Error: boom")
+        self.assertEqual(reply_to(Inbound("+3", "hi", "b"), call, list), "Error: boom")
 
     def test_dedupe_and_plain(self):
         self.assertTrue(first_sight("x1"))

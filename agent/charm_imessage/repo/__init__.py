@@ -1,6 +1,7 @@
-"""Layer 3: repo. Stored data: which thread each sender is on and what awaits approval. Imports: config.
+"""Layer 3: repo. Stored data: which messages were already handled, and which waiting calls were last texted.
+Imports: config.
 
-Kept in memory, like the agent's own threads. A restart forgets both together.
+The conversation itself, and what waits for approval in it, live in the agent. Texts and the web page share them.
 """
 
 from collections import OrderedDict
@@ -8,32 +9,10 @@ from collections import OrderedDict
 from ..config import *  # noqa: F403
 from ..config import __all__ as _config
 
-_epochs: dict[str, int] = {}
-_pending: dict[str, int] = {}
 _seen: OrderedDict[str, None] = OrderedDict()
 _SEEN_MAX = 500
-
-
-def thread_id(sender: str) -> str:
-    return f"imessage:{sender}:{_epochs.get(sender, 0)}"
-
-
-def new_thread(sender: str) -> None:
-    """Start a fresh conversation for this sender."""
-    _pending.pop(thread_id(sender), None)
-    _epochs[sender] = _epochs.get(sender, 0) + 1
-
-
-def pending(thread: str) -> int:
-    """How many actions on this thread wait for a yes or no."""
-    return _pending.get(thread, 0)
-
-
-def set_pending(thread: str, count: int) -> None:
-    if count:
-        _pending[thread] = count
-    else:
-        _pending.pop(thread, None)
+# The ids of the calls the last text asked about. A yes or no answers those, and only those.
+_asked: list[str] = []
 
 
 def first_sight(message_id: str) -> bool:
@@ -48,4 +27,12 @@ def first_sight(message_id: str) -> bool:
     return True
 
 
-__all__ = [*_config, "first_sight", "new_thread", "pending", "set_pending", "thread_id"]
+def asked() -> list[str]:
+    return list(_asked)
+
+
+def set_asked(ids: list[str]) -> None:
+    _asked[:] = ids
+
+
+__all__ = [*_config, "asked", "first_sight", "set_asked"]

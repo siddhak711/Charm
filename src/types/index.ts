@@ -39,12 +39,16 @@ export interface ToolCall {
 
 export type Decision = "approve" | "reject";
 
+// Where a message was sent from: the web page, or a text to Charm's number.
+export type Source = "web" | "imessage";
+
 export interface Message {
   id: string;
   role: Role;
   text: string;
   tools: ToolCall[];
   pending: boolean;
+  source?: Source;
 }
 
 export type Chunk =
@@ -53,21 +57,34 @@ export type Chunk =
   | { type: "approval"; tool: ToolCall }
   | { type: "result"; id: string; output: string };
 
+// A model backend the page runs turns on itself.
 export interface Provider {
   name: string;
   stream(history: Message[], signal: AbortSignal): AsyncIterable<Chunk>;
   resume?(decisions: Decision[], signal: AbortSignal): AsyncIterable<Chunk>;
-  // A chat's turn from its first event, for a page that lost its stream. Only a provider whose turns
-  // run apart from the page has one.
-  attach?(chat: string, signal: AbortSignal): AsyncIterable<Chunk>;
-  stop?(chat: string): Promise<void>;
 }
 
-// One saved chat, as the chat list shows it. Its id is the agent's thread id.
-export interface ChatSummary {
-  id: string;
-  title: string;
-  updatedAt: number;
+// One step of the conversation: what started a turn, what the turn did, and its end.
+export type Step =
+  | { type: "user"; text: string; source: Source }
+  | { type: "resume"; decisions: Decision[] }
+  | Chunk
+  | { type: "error"; message: string }
+  | { type: "end" }
+  // An answer that came too late: what it was for no longer waits. Nothing ran.
+  | { type: "refused"; message: string };
+
+// A step with its place in the conversation, counted from the very first.
+export type Entry = Step & { at: number };
+
+// The one ongoing conversation. Every screen shows the same one: the web page, and texts to Charm.
+export interface Conversation {
+  // The last `turns` turns, then each new step as it happens, until the signal aborts.
+  follow(turns: number, signal: AbortSignal): AsyncIterable<Entry>;
+  say(text: string): Promise<void>;
+  // Decisions on the approvals waiting, in the order they were asked, with the id of each one answered.
+  answer(decisions: Decision[], ids: string[]): Promise<void>;
+  stop(): Promise<void>;
 }
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -78,9 +95,8 @@ export interface Config {
   effort: Effort;
   system: string;
   tokenDelayMs: number;
-  storageKey: string;
-  threadKey: string;
-  chatsKey: string;
+  // Where the page keeps the conversation when it runs a model itself, with no agent server.
+  feedKey: string;
   agentUrl: string;
   improveUrl: string;
 }

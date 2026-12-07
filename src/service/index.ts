@@ -1,5 +1,5 @@
 // Layer 5: service. The rules of one conversation turn. Imports: providers.
-import { deleteChat, getProvider, listChats, loadMessages, newChat, openChat, saveMessages, spent, threadId } from "../providers";
+import { AGENT, agent, config, getProvider, loadSteps, saveSteps, spent } from "../providers";
 
 export {
   accountConnectUrl,
@@ -20,16 +20,14 @@ export {
   savePreferences,
   saveSecret,
 } from "../providers";
-import type { Chunk, Decision, Message, ToolCall } from "../providers";
+import type { Chunk, Conversation, Decision, Entry, Message, Step, ToolCall } from "../providers";
 
 export { madeFile } from "./files";
 export type { MadeFile } from "./files";
 export { hasCardNumber, spotSecret, withoutSecret } from "./secrets";
 export type { SpottedSecret } from "./secrets";
 
-export type { ChatSummary, Connections, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
-
-export { deleteChat, listChats, loadMessages, newChat, openChat, threadId };
+export type { Connections, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, LinkedAccount, Message, NewSecret, Role, SecretEntry, SecretRequest, ToolCall } from "../providers";
 
 function upsert(tools: ToolCall[], tool: ToolCall): ToolCall[] {
   if (!tools.some((t) => t.id === tool.id)) return [...tools, tool];
@@ -52,116 +50,101 @@ function apply(reply: Message, chunk: Chunk): Message {
   }
 }
 
-export function recordDecision(messages: Message[], toolId: string, decision: Decision): Message[] {
-  const status = decision === "approve" ? "approved" : "rejected";
-  return messages.map((m, i) =>
-    i === messages.length - 1
-      ? { ...m, tools: m.tools.map((t) => (t.id === toolId ? spent({ ...t, status }) : t)) }
-      : m,
+// Answers the approvals still waiting in a reply, in the order they were asked.
+function decide(reply: Message, decisions: Decision[]): Message {
+  let next = 0;
+  const tools = reply.tools.map((t) =>
+    t.status === "pending-approval" ? spent({ ...t, status: decisions[next++] === "approve" ? "approved" : "rejected" }) : t,
   );
+  return { ...reply, tools };
 }
 
-// A declined secret request the user filled in after all. Kept, so it still shows after a reload.
-export function recordLateSave(messages: Message[], toolId: string): Message[] {
-  const next = messages.map((m) => ({
-    ...m,
-    tools: m.tools.map((t) => (t.id === toolId ? { ...t, status: "approved" as const, output: "Saved to vault." } : t)),
-  }));
-  saveMessages(threadId(), next);
-  return next;
-}
-
-// The abort reason for a page that is going away. Its turn runs on at the agent and is picked up
-// again on the next load, so nothing is saved over the turn's place in the chat.
-export const LEAVING = "leaving";
-
-async function play(
-  chat: string,
-  base: Message[],
-  start: Message,
-  chunks: () => AsyncIterable<Chunk>,
-  onChange: (messages: Message[]) => void,
-  signal: AbortSignal,
-): Promise<Message[]> {
-  let reply: Message = { ...start, pending: true };
-  const emit = () => onChange([...base, reply]);
-  saveMessages(chat, [...base, reply]);
-  emit();
-
-  try {
-    for await (const chunk of chunks()) {
-      reply = apply(reply, chunk);
-      emit();
+// The conversation as the page shows it, one step further on. A turn's steps all land on the reply its
+// first step opened.
+export function step(messages: Message[], entry: Entry): Message[] {
+  const last = messages.at(-1);
+  const reply: Message = last?.role === "assistant" ? last : { id: `a${entry.at}`, role: "assistant", text: "", tools: [], pending: true };
+  const before = last?.role === "assistant" ? messages.slice(0, -1) : messages;
+  switch (entry.type) {
+    case "user": {
+      // Approvals left waiting when the person said something new were answered no by it.
+      const earlier = last?.role === "assistant" ? [...before, decide(last, last.tools.map(() => "reject"))] : messages;
+      const user: Message = { id: `u${entry.at}`, role: "user", text: entry.text, tools: [], pending: false, source: entry.source };
+      return [...earlier, user, { id: `a${entry.at}`, role: "assistant", text: "", tools: [], pending: true }];
     }
-  } catch (error) {
-    if (signal.reason === LEAVING) return [...base, reply];
-    const stopped = error instanceof DOMException && error.name === "AbortError";
-    if (!stopped) reply = { ...reply, text: `${reply.text}\n[error] ${error instanceof Error ? error.message : String(error)}` };
+    case "resume":
+      return [...before, { ...decide(reply, entry.decisions), text: reply.text ? `${reply.text}\n` : "", pending: true }];
+    case "error":
+      return [...before, { ...reply, text: `${reply.text}\n[error] ${entry.message}` }];
+    case "end":
+      return [...before, { ...reply, text: reply.text.trimEnd(), pending: false }];
+    case "refused":
+      return messages;
+    default:
+      return [...before, apply(reply, entry)];
+  }
+}
+
+// The conversation run on a model in the page itself, when there is no agent server. Kept in this
+// browser only.
+function inPage(): Conversation {
+  const steps = loadSteps();
+  const listeners = new Set<() => void>();
+  let running: AbortController | null = null;
+  if (steps.length && steps.at(-1)!.type !== "end") steps.push({ type: "end" });
+
+  const add = (s: Step) => {
+    steps.push(s);
+    saveSteps(steps.map((x) => (x.type === "approval" ? { ...x, tool: spent(x.tool) } : x)));
+    listeners.forEach((wake) => wake());
+  };
+  const shown = (): Message[] => steps.reduce<Message[]>((m, s, at) => step(m, { ...s, at }), []);
+
+  async function run(opening: Step, chunks: (signal: AbortSignal) => AsyncIterable<Chunk>) {
+    if (running) return;
+    const controller = (running = new AbortController());
+    add(opening);
+    try {
+      for await (const chunk of chunks(controller.signal)) add(chunk);
+    } catch (error) {
+      if (!controller.signal.aborted) add({ type: "error", message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      running = null;
+      add({ type: "end" });
+    }
   }
 
-  reply = { ...reply, text: reply.text.trimEnd(), pending: false };
-  const done = [...base, reply];
-  onChange(done);
-  saveMessages(chat, done);
-  return done;
-}
-
-export function runTurn(
-  history: Message[],
-  text: string,
-  onChange: (messages: Message[]) => void,
-  signal: AbortSignal,
-): Promise<Message[]> {
-  const user: Message = { id: crypto.randomUUID(), role: "user", text, tools: [], pending: false };
-  const reply: Message = { id: crypto.randomUUID(), role: "assistant", text: "", tools: [], pending: true };
-  const base = [...history, user];
-  return play(threadId(), base, reply, () => getProvider().stream(base, signal), onChange, signal);
-}
-
-export function resumeTurn(
-  history: Message[],
-  decisions: Decision[],
-  onChange: (messages: Message[]) => void,
-  signal: AbortSignal,
-): Promise<Message[]> {
-  const last = history[history.length - 1];
-  return play(
-    threadId(),
-    history.slice(0, -1),
-    { ...last, text: `${last.text}${last.text ? "\n" : ""}` },
-    () => {
+  return {
+    async *follow(turns: number, signal: AbortSignal) {
+      const starts = steps.flatMap((s, at) => (s.type === "user" ? [at] : []));
+      let next = starts.length > turns ? starts[starts.length - turns] : 0;
+      while (!signal.aborted) {
+        while (next < steps.length) yield { ...steps[next], at: next++ };
+        await new Promise<void>((resolve) => {
+          const wake = () => (listeners.delete(wake), resolve());
+          listeners.add(wake);
+          signal.addEventListener("abort", wake, { once: true });
+        });
+      }
+    },
+    async say(text: string) {
+      const provider = getProvider();
+      void run({ type: "user", text, source: "web" }, (signal) => provider.stream(shown().slice(0, -1), signal));
+    },
+    async answer(decisions: Decision[]) {
       const provider = getProvider();
       if (!provider.resume) throw new Error(`The ${provider.name} provider cannot resume.`);
-      return provider.resume(decisions, signal);
+      void run({ type: "resume", decisions }, (signal) => provider.resume!(decisions, signal));
     },
-    onChange,
-    signal,
-  );
-}
-
-// A turn the page left while it ran: the chat was saved with the reply as it stood when the turn
-// began, so the turn's events, read again from the first, rebuild it. Whether it ran on or ended.
-export function rejoinTurn(history: Message[], onChange: (messages: Message[]) => void, signal: AbortSignal): Promise<Message[]> {
-  const chat = threadId();
-  return play(
-    chat,
-    history.slice(0, -1),
-    history[history.length - 1],
-    () => {
-      const provider = getProvider();
-      if (!provider.attach) throw new Error("This reply stopped when the page reloaded.");
-      return provider.attach(chat, signal);
+    async stop() {
+      running?.abort();
     },
-    onChange,
-    signal,
-  );
+  };
 }
 
-export function leftRunning(messages: Message[]): boolean {
-  return messages.at(-1)?.pending ?? false;
-}
+let conversation: Conversation | null = null;
 
-// Stops the agent's side of the chat's turn. The page's own reading stops with its abort signal.
-export function stopTurn(chat: string): void {
-  void getProvider().stop?.(chat);
+// The one conversation this page shows: the agent server's, or one the page runs itself.
+export function theConversation(): Conversation {
+  return (conversation ??= config.provider === AGENT ? agent : inPage());
 }

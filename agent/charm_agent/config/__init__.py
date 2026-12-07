@@ -23,10 +23,9 @@ DEFAULT_PROMPT = (
 # OpenRouter costs five times as much once a request passes 100k tokens, and models find things worse
 # in a very long history, so the hard limit sits well below that. These are starting points: tune them
 # on real conversations.
-COMPACT_TRIGGER_TOKENS = 80_000  # Older history is condensed into a summary once the conversation reaches this.
+COMPACT_TRIGGER_TOKENS = 80_000  # Older history is condensed once a model call reaches this, prompt and tools included.
 COMPACT_KEEP_TOKENS = 20_000  # The newest stretch kept word for word when it is condensed.
 TRUNCATE_ARGS_TOKENS = 40_000  # From here, long arguments of old tool calls (a whole file written) are shortened.
-MEMORY_SAVE_TOKENS = 65_000  # Charm is told to save to its notes, once, before the hard limit above.
 
 
 def haiku_only(name: str) -> str:
@@ -115,7 +114,6 @@ __all__ = [
     "Waiting",
     "COMPACT_KEEP_TOKENS",
     "COMPACT_TRIGGER_TOKENS",
-    "MEMORY_SAVE_TOKENS",
     "TRUNCATE_ARGS_TOKENS",
     "ChatRequest",
     "Decision",

@@ -1,18 +1,21 @@
 """Keeping one conversation that never ends short enough to think in. Imports: providers.
 
-Three layers, cheapest first. Long arguments of old tool calls are shortened. At the soft limit the
-agent saves what matters to its notes (providers.SaveNotesFirst). At the hard limit older history is
-condensed into a summary with fixed sections, and the full original goes to the archive, where
-the agent can search it. Two things are never condensed away: the system prompt and
-/memory/open_loops.md, which is read again for every turn.
+Long arguments of old tool calls are shortened first. When a model call reaches the hard limit,
+the agent is first told to save what matters to its notes, and condensing waits while it does, so
+the full detail is still in front of it. Then older history is condensed into a summary with fixed
+sections, and the full original goes to the archive, where the agent can search it. Two things are
+never condensed away: the system prompt and /memory/open_loops.md, which is read again for every call.
 """
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from deepagents.middleware import SummarizationMiddleware
 from deepagents.middleware.memory import MemoryMiddleware
+from deepagents.middleware.summarization import SUMMARIZATION_EVENT_KEY, SummarizationState, _is_context_overflow
 
-from ..providers import COMPACT_KEEP_TOKENS, COMPACT_TRIGGER_TOKENS, TRUNCATE_ARGS_TOKENS, count_tokens
+from ..providers import COMPACT_KEEP_TOKENS, COMPACT_TRIGGER_TOKENS, TRUNCATE_ARGS_TOKENS, NotesAsked, recording, with_save_note
+from .harness import MEMORY_ROUTE
 
 # Where the agent keeps its list of open loops, in the memory folder. Always in front of the model.
 OPEN_LOOPS = "/memory/open_loops.md"
@@ -78,14 +81,84 @@ class PinnedNotes(MemoryMiddleware):
         return super().modify_request(request.override(state={**request.state, "memory_contents": found}))
 
 
-def summarizer(model: Any, backend: Any) -> SummarizationMiddleware:
+class CondenseState(SummarizationState, NotesAsked):
+    """The summarizer's own state, and which summary the agent was last told to save its notes before."""
+
+
+def _saving_notes(messages: list[Any]) -> bool:
+    """Whether the agent's last step only worked on its notes, and it has not answered yet."""
+    if not messages or messages[-1].type != "tool":
+        return False
+    step = next(m for m in reversed(messages) if m.type == "ai")
+    paths = [str(call["args"].get("file_path") or call["args"].get("path") or "") for call in step.tool_calls]
+    return bool(paths) and all((path.rstrip("/") + "/").startswith(MEMORY_ROUTE) for path in paths)
+
+
+class Condense(SummarizationMiddleware):
+    """Condenses older history, but only after the agent has had the chance to save what matters.
+
+    When condensing is due and the agent has not been told since the last one, the call goes out
+    whole with the note added, for that call only. Calls stay whole, with the note, while the agent's
+    last step only worked on its notes; the first call after that condenses. So no step, however
+    large, condenses detail the agent never had in front of it while saving. A call too big for the
+    model condenses at once.
+    """
+
+    state_schema = CondenseState
+
+    @property
+    def name(self) -> str:
+        # The name of the summarizer create_deep_agent adds, so this one takes its place.
+        return "SummarizationMiddleware"
+
+    def _notes_first(self, request: Any) -> tuple[Any, dict[str, int]] | None:
+        """This call, whole and with the note, and what to record, while the notes come before condensing."""
+        summary = request.state.get(SUMMARIZATION_EVENT_KEY) or {}
+        at = summary.get("cutoff_index", 0)
+        asked = request.state.get("notes_asked_at") == at
+        messages = self._get_effective_messages(request)
+        if asked and not _saving_notes(messages):
+            return None
+        size = self._count_tokens(messages, request.system_message, request.tools)
+        messages, shortened = self._truncate_args(messages, size)
+        if shortened:
+            size = self._count_tokens(messages, request.system_message, request.tools)
+        if not self._should_summarize(messages, size) or self._over_budget(request, size):
+            return None
+        return with_save_note(request, messages), {} if asked else {"notes_asked_at": at}
+
+    def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        first = self._notes_first(request)
+        if first is None:
+            return super().wrap_model_call(request, handler)
+        try:
+            response = handler(first[0])
+        except Exception as error:
+            if not _is_context_overflow(error):
+                raise
+            return super().wrap_model_call(request, handler)
+        return recording(response, first[1]) if first[1] else response
+
+    async def awrap_model_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
+        first = self._notes_first(request)
+        if first is None:
+            return await super().awrap_model_call(request, handler)
+        try:
+            response = await handler(first[0])
+        except Exception as error:
+            if not _is_context_overflow(error):
+                raise
+            return await super().awrap_model_call(request, handler)
+        return recording(response, first[1]) if first[1] else response
+
+
+def summarizer(model: Any, backend: Any) -> Condense:
     """The condensing step, with this agent's limits. It replaces the one create_deep_agent adds."""
-    return SummarizationMiddleware(
+    return Condense(
         model=model,
         backend=backend,
         trigger=("tokens", COMPACT_TRIGGER_TOKENS),
         keep=("tokens", COMPACT_KEEP_TOKENS),
-        token_counter=count_tokens,
         summary_prompt=SUMMARY_PROMPT,
         # Summarize everything older than the kept stretch, not just its last few thousand tokens.
         trim_tokens_to_summarize=None,

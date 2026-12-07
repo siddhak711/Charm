@@ -4,6 +4,7 @@ Needs the agent's own packages, so it is skipped on a bare Python install. Run w
 uv run --directory agent python -m unittest tests.test_state
 """
 
+import contextlib
 import dataclasses
 import os
 import tempfile
@@ -29,9 +30,8 @@ from charm_agent import runtime, service  # noqa: E402
 from charm_agent.runtime import ChatRequest, ResumeRequest  # noqa: E402
 from charm_agent import config  # noqa: E402
 from charm_agent.repo import open_state  # noqa: E402
-from charm_agent.providers import compaction as providers_compaction  # noqa: E402
-from charm_agent.providers.compaction import SAVE_NOTE  # noqa: E402
 from charm_agent.service import compaction as service_compaction  # noqa: E402
+from charm_agent.providers import SAVE_NOTE  # noqa: E402
 from charm_agent.service import harness  # noqa: E402
 from tests.fakes import fake_model  # noqa: E402
 
@@ -217,10 +217,32 @@ class _Talker(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=AIMessage("## In progress\nNone" if condensing else "ok"))])
 
 
+class _Saver(_Talker):
+    """Like _Talker, but works on its notes when told: reads its open loops, then writes them, then says "ok"."""
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        result = super()._generate(messages, stop, run_manager, **kwargs)
+        told = sum(c["saw_note"] for c in self.calls)
+        if not self.calls[-1]["saw_note"] or told > 2:
+            return result
+        path = "/memory/open_loops.md"
+        name, args = ("read_file", {"file_path": path}) if told == 1 else ("write_file", {"file_path": path, "content": "- Done."})
+        return ChatResult(generations=[ChatGeneration(message=AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"note-{told}"}]))])
+
+
 # Small limits so a short test conversation crosses them. Their ratios follow the real ones.
 SMALL = {"COMPACT_TRIGGER_TOKENS": 30_000, "COMPACT_KEEP_TOKENS": 8_000, "TRUNCATE_ARGS_TOKENS": 15_000}
-SMALL_MEMORY_SAVE = 24_000
 TURN = "alpha " * 2_700  # About 4,000 tokens.
+# One message over the limit on its own: the conversation jumps past it in a single step.
+JUMP = "bravo " * 24_000  # About 36,000 tokens.
+# A tool whose description alone is large. The real account tools and prompt take about 45,000 tokens
+# of every call, so condensing does not bring a call far under the limit.
+HEAVY = StructuredTool.from_function(lambda: "ok", name="heavy_tool", description="charlie " * 8_000)
+
+
+def _marks(calls: list[dict]) -> list[str]:
+    """The calls that gave the note or condensed, in order."""
+    return ["note" if c["saw_note"] else "condense" for c in calls if c["saw_note"] or c["condensing"]]
 
 
 class LongConversation(unittest.IsolatedAsyncioTestCase):
@@ -232,30 +254,40 @@ class LongConversation(unittest.IsolatedAsyncioTestCase):
             patch = mock.patch.object(service_compaction, name, value)
             patch.start()
             self.addCleanup(patch.stop)
-        patch = mock.patch.object(providers_compaction, "MEMORY_SAVE_TOKENS", SMALL_MEMORY_SAVE)
-        patch.start()
-        self.addCleanup(patch.stop)
 
-    async def talk(self, model, turns: int) -> None:
-        async with self.machine.running(model, persist=False):
-            for number in range(turns):
-                await _events(runtime.run_turn(ChatRequest(thread_id="long", message=f"Message {number}. {TURN}")))
+    async def talk(self, model, messages: list[str], tools: list | None = None) -> None:
+        with mock.patch.object(runtime, "_tools", lambda: tools) if tools else contextlib.nullcontext():
+            async with self.machine.running(model, persist=False):
+                for message in messages:
+                    await _events(runtime.run_turn(ChatRequest(thread_id="long", message=message)))
 
-    async def test_the_agent_saves_notes_once_per_crossing_then_condenses_and_does_it_again(self):
+    async def test_every_condensing_comes_right_after_one_note_to_save(self):
+        for tools in (None, [HEAVY]):
+            with self.subTest(heavy=bool(tools)):
+                model = _Talker(calls=[])
+                await self.talk(model, [f"Message {n}. {TURN}" for n in range(16)], tools)
+                marks = _marks(model.calls)
+                times = marks.count("condense")
+                self.assertGreaterEqual(times, 2, marks)
+                self.assertIn(marks, (["note", "condense"] * times, ["note", "condense"] * times + ["note"]))
+
+    async def test_a_message_that_jumps_past_the_limit_is_seen_whole_with_the_note(self):
         model = _Talker(calls=[])
-        await self.talk(model, 16)
-        marks = ["note" if c["saw_note"] else "condense" if c["condensing"] else "-" for c in model.calls]
-        marks = [m for m in marks if m != "-"]
-        # Each stretch of growth: notes first, exactly once, then the conversation is condensed.
-        self.assertGreaterEqual(marks.count("condense"), 2, marks)
-        self.assertEqual(marks[0], "note", marks)
-        for before, after in zip(marks, marks[1:]):
-            self.assertNotEqual((before, after), ("note", "note"), "the note was given twice in one crossing")
-        self.assertEqual(marks.count("note"), marks.count("condense") + (1 if marks[-1] == "note" else 0), marks)
+        await self.talk(model, ["First.", f"Big. {JUMP}", "After."])
+        self.assertEqual(_marks(model.calls), ["note", "condense"])
+        told = next(c for c in model.calls if c["saw_note"])
+        self.assertIn(JUMP, told["prompt"])
+
+    async def test_the_agent_works_on_its_notes_over_several_steps_before_anything_is_condensed(self):
+        model = _Saver(calls=[])
+        await self.talk(model, ["First.", f"Big. {JUMP}", "After."])
+        self.assertEqual(_marks(model.calls), ["note", "note", "note", "condense"])
+        self.assertTrue(all(JUMP in c["prompt"] for c in model.calls if c["saw_note"]))
+        self.assertEqual((self.machine.root / "memory" / "open_loops.md").read_text(), "- Done.")
 
     async def test_condensed_history_goes_to_the_archive_and_the_summary_has_its_sections(self):
         model = _Talker(calls=[])
-        await self.talk(model, 10)
+        await self.talk(model, [f"Message {n}. {TURN}" for n in range(10)])
         asked = next(c for c in model.calls if c["condensing"])
         for heading in ("In progress", "Promised to the user", "Waiting on the user", "Reminders and follow-ups", "People involved", "Recent decisions"):
             self.assertIn(f"## {heading}", asked["prompt"])
@@ -290,10 +322,9 @@ class Limits(unittest.TestCase):
 
     def test_the_limits_are_the_ones_we_chose(self):
         self.assertEqual(
-            (config.COMPACT_TRIGGER_TOKENS, config.COMPACT_KEEP_TOKENS, config.TRUNCATE_ARGS_TOKENS, config.MEMORY_SAVE_TOKENS),
-            (80_000, 20_000, 40_000, 65_000),
+            (config.COMPACT_TRIGGER_TOKENS, config.COMPACT_KEEP_TOKENS, config.TRUNCATE_ARGS_TOKENS),
+            (80_000, 20_000, 40_000),
         )
-        self.assertLess(config.MEMORY_SAVE_TOKENS, config.COMPACT_TRIGGER_TOKENS)
 
     def test_the_summarizer_is_set_up_with_them(self):
         built = {}

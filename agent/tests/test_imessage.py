@@ -115,6 +115,18 @@ class Bridge(unittest.TestCase):
         self.assertEqual(reply_to(Inbound("+4", "no", "b"), call, lambda: form), "Skipped.")
         self.assertEqual(calls, [("/resume", {"decisions": ["reject"], "ids": ["s1"]})])
 
+    def test_a_no_beside_a_vault_form_says_it_turns_down_everything(self):
+        call, calls = agent(lambda path, body: [{"type": "text", "text": "Skipped both."}])
+        waits = [
+            {"id": "s1", "name": "request_secret", "input": "{}", "type": "secret_request"},
+            {"id": "w1", "name": "send_email", "input": "{}", "type": "approval"},
+        ]
+        reply_to(Inbound("+6", "hi", "a"), call, lambda: waits)
+        self.assertIn("turn all 2 down", reply_to(Inbound("+6", "yes", "b"), call, lambda: waits))
+        self.assertEqual(calls, [])
+        reply_to(Inbound("+6", "no", "c"), call, lambda: waits)
+        self.assertEqual(calls, [("/resume", {"decisions": ["reject", "reject"], "ids": ["s1", "w1"]})])
+
     def test_errors(self):
         call, _ = agent(lambda path, body: [{"type": "error", "message": "boom"}])
         self.assertEqual(reply_to(Inbound("+3", "hi", "b"), call, list), "Error: boom")

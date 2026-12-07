@@ -42,6 +42,10 @@ export function useChat(): Chat {
   const [decided, setDecided] = useState<Map<string, Decision>>(() => new Map());
   const [savedLate, setSavedLate] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
+  // A message on its way to the server. Until it lands the page counts as busy, so a second submit
+  // cannot send it twice and a new message is not cleared from the box unsent.
+  const [sending, setSending] = useState(false);
+  const inFlight = useRef(false);
   const latest = useRef(shown);
   const answers = useRef(new Map<string, Decision>());
   const forget = useCallback(() => {
@@ -78,17 +82,32 @@ export function useChat(): Chat {
   }, [shown, decided, savedLate]);
 
   const last = messages.at(-1);
-  const busy = last?.pending ?? false;
+  const busy = (last?.pending ?? false) || sending;
   const awaitingApproval = !busy && (last?.tools.some((t) => t.status === "pending-approval") ?? false);
+
+  // The server queues a message that arrives while a reply runs.
+  const say = useCallback(
+    (text: string) => {
+      inFlight.current = true;
+      setSending(true);
+      conversation
+        .say(text)
+        .then(() => setError(null), (e) => setError(reason(e)))
+        .finally(() => {
+          inFlight.current = false;
+          setSending(false);
+        });
+    },
+    [conversation],
+  );
 
   const send = useCallback(
     (text: string) => {
       const trimmed = text.trim();
-      const reply = latest.current.at(-1);
-      if (!trimmed || reply?.pending) return;
-      conversation.say(trimmed).then(() => setError(null), (e) => setError(reason(e)));
+      if (!trimmed || inFlight.current || latest.current.at(-1)?.pending) return;
+      say(trimmed);
     },
-    [conversation],
+    [say],
   );
 
   const decide = useCallback(
@@ -111,10 +130,11 @@ export function useChat(): Chat {
   const secretSaved = useCallback(
     (toolId: string, label: string) => {
       setSavedLate((before) => new Set(before).add(toolId));
-      // The agent was told the request was declined, so it needs to hear that it can go on.
-      send(`I have now saved "${label}" to the vault. Please continue.`);
+      // The agent was told the request was declined, so it needs to hear that it can go on, even if
+      // it is busy with something else now.
+      say(`I have now saved "${label}" to the vault. Please continue.`);
     },
-    [send],
+    [say],
   );
 
   const stop = useCallback(() => void conversation.stop(), [conversation]);

@@ -154,6 +154,19 @@ class Restart(unittest.IsolatedAsyncioTestCase):
             # A "yes" meant for an earlier call does not approve the one waiting now.
             self.assertIn("no longer", await runtime.answer_problem("main", ["approve"], ["call-0"]))
 
+    async def test_a_broken_vault_request_is_never_put_to_the_person_on_either_screen(self):
+        good = {"label": "Gym login", "kind": "password", "domain": "gym.example.com"}
+        bad = {"label": "Gym login", "kind": "card", "domain": "gym.example.com"}
+        ask = AIMessage(
+            content="",
+            tool_calls=[{"name": "request_secret", "args": args, "id": f"call-{n}"} for n, args in enumerate((good, bad))],
+        )
+        async with self.machine.running(_Model(replies=[ask])):
+            events = await self.say("main", "Save my gym login.")
+            shown = [(e["id"], e["type"]) for e in events if e["type"] in ("approval", "secret_request")]
+            self.assertEqual(shown, [("call-0", "secret_request")])
+            self.assertEqual([(w["id"], w["type"]) for w in await runtime.waiting("main")], shown)
+
     async def test_a_second_server_cannot_open_the_same_conversation(self):
         async with self.machine.running(_Model(replies=[])):
             with self.assertRaisesRegex(RuntimeError, "already has the conversation"):

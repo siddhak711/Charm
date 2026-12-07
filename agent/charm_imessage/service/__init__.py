@@ -67,7 +67,10 @@ def reply_to(inbound: Inbound, agent: AgentCall, waiting: Waiting) -> str:
         if word not in YES | NO:
             return "An action is waiting. Reply yes or no."
         if word in YES and any(w.get("type") == "secret_request" for w in waits):
-            return "A form is waiting on the Charm web page. Fill it in there, or reply no to skip it."
+            if len(waits) == 1:
+                return "A form is waiting on the Charm web page. Fill it in there, or reply no to skip it."
+            # A no answers every call waiting: the form cannot be skipped by text on its own.
+            return f"A form is waiting on the Charm web page, and other requests with it. Answer them there, or reply no to turn all {len(waits)} down."
         decision = "approve" if word in YES else "reject"
         return _collect(agent("/resume", {"decisions": [decision] * len(ids), "ids": ids}))
     return _collect(agent("/chat", {"message": inbound.text, "source": "imessage"}))

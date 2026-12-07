@@ -88,23 +88,24 @@ Each run is saved to `agent/evals/runs/<run id>/` (not committed): what was run 
 
 `CHARM_EVAL_JUDGE_MODEL` in `.env.local` picks the judge model (default `openrouter:anthropic/claude-haiku-5.5`, Claude through OpenRouter). `npm run test:evals` tests the harness itself with a fake agent; it needs no key.
 
-## Replay and promote
+## Replay, propose, promote
 
-The second half of the self-improvement loop (discover → reproduce → propose → replay → promote). A proposed change is tested on recorded conversations before it goes live, and goes live only if it fixes what it was for and breaks nothing else.
+The self-improvement loop has four steps: discover → replay → propose → promote. **Replay** builds scenarios from an issue's chats and replays them on the current harness, with the director playing you, to see the problem happen again. **Promote** replays them on the old and new harness side by side and makes the change live only if it fixes the issue and breaks nothing else. (Inside the code, replay's two halves are still called rebuild and reproduce, and promote's test is still called replay.) A proposed change is tested on recorded conversations before it goes live, and goes live only if it fixes what it was for and breaks nothing else.
 
 **The loop is off by default.** Until `CHARM_SELF_IMPROVE=1` is set:
-- `reproduce` and `replay` still test and gate changes.
-- Nothing is promoted: `promote` refuses.
+- `replay` and `promote` still test and gate changes.
+- Nothing goes live: a change that passes is held.
 - The agent ignores the harness folder and runs its built-in harness.
 
 ```bash
 npm run eval -- harness init              # once: v0, the built-in harness, becomes active
-npm run eval -- rebuild <issue-id>        # turn a problem found in real chats into scenarios
-npm run eval -- reproduce <scenario>...   # does it fail on the active harness? propose only if so
-npm run eval -- replay change.json --validate-only   # check the file; no model, no trials
-npm run eval -- replay change.json        # test it; promotes on its own if it passes the gate
-npm run eval -- replay change.json --no-promote
-npm run eval -- promote <replay> [--approve]
+npm run eval -- replay <issue-id>         # build scenarios from its chats, then see if they fail now
+npm run eval -- replay <issue-id> --build-only   # build the scenarios; run nothing
+npm run eval -- replay --scenario <id>... # replay scenarios already built; propose only if they fail
+npm run eval -- promote change.json --validate-only  # check the file; no model, no trials
+npm run eval -- promote change.json       # test it; goes live on its own if it passes the gate
+npm run eval -- promote change.json --test-only
+npm run eval -- promote --held <report> [--approve]
 npm run eval -- harness list | show [v] | log | rollback [v]
 ```
 
@@ -116,7 +117,7 @@ npm run eval -- harness list | show [v] | log | rollback [v]
 
 Replay refuses changes to any file the agent does not apply yet (see `AGENT_READS` in `charm_evals/config`), so a replay never tests a change that does nothing. The agent now reads `prompt.md`, `tools/`, `skills/`, `memory/` and `approvals.json`, so a change to any of them is replayed. Its memory lives in `CHARM_MEMORY_DIR` (default `~/.charm/memory`), mounted writable at `/memory/` whether or not the loop is on.
 
-**Rebuild** turns an issue from discover into scenarios, so nobody writes them by hand: `rebuild <issue-id>` reads `~/.charm/improve/issues.json` (`--issues PATH` for another file, or `--issue-file PATH` for one issue saved alone). For each evidence trace (`--max N` to limit):
+**Rebuild** turns an issue from discover into scenarios, so nobody writes them by hand: `replay <issue-id>` reads `~/.charm/improve/issues.json` (`--issues PATH` for another file, or `--issue-file PATH` for one issue saved alone). For each evidence trace (`--max N` to limit):
 - A trace without a version 2 `session` record is skipped as "unreplayable: version 1 trace". Rebuild never guesses a starting state.
 - The scenario's turns are the user's messages up to the turn where the problem happened. That turn is found from the evidence quote, or picked by a model if the quote matches nothing. Times are converted to the session's timezone.
 - The cassette holds the recorded tool calls and results up to and including the problem turn (later calls are left out). Calls are keyed per user turn, so a reused call id cannot overwrite an earlier one. A tool input that is not JSON becomes `{"query": <text>}`, as in the director's corpus. Memory and harness version come from the session record. A model writes the persona from the whole trace and any user report.
@@ -134,7 +135,7 @@ Replay refuses changes to any file the agent does not apply yet (see `AGENT_READ
 
 Each scenario's `reason` says why. The cached baseline is keyed by harness version, director version, model and commit. `--json` prints the report with a `verdict` and `reason` for each scenario, `director_version`, whether it is certified and why, and `cost_usd`.
 
-**Cost.** `rebuild`, `reproduce` and `replay` `--json` print `cost_usd`: dollars at list prices for every model call the command caused (agent, director stand-in, judge and web search from the arm runs it started, plus rebuild's own calls). Baseline trials reused from the cache cost nothing. It is `null` when any model has no price, with the reasons in `cost_unpriced`. `replay --json` also prints `report_path`, the saved `replays/<id>/report.json`.
+**Cost.** `replay` and `promote` `--json` print `cost_usd`: dollars at list prices for every model call the command caused (agent, director stand-in, judge and web search from the arm runs it started, plus rebuild's own calls). Baseline trials reused from the cache cost nothing. It is `null` when any model has no price, with the reasons in `cost_unpriced`. `promote --json` also prints `report_path`, the saved `replays/<id>/report.json`.
 
 **Validate only.** `replay change.json --validate-only` checks a change file without any model call: the file parses, every path is one the agent reads (see `AGENT_READS`), the base version exists, and the origin scenarios exist. Exit 0 if it is fit to replay, 1 if not. `--json` prints `{"ok", "errors"}`. `replay --json` prints the gate report.
 
@@ -202,7 +203,7 @@ npm run eval -- director learn [--dry-run]
 
 **Exam.** Each exam chat is cut at its halfway turn. World: the world part sees the first half's tool calls and answers the second half's; a judge model says whether each answer agrees with the real output (target 90%). User: the user part sees the real chat up to each user message of the second half and writes it; the judge says whether intent and information match (target 80%). End to end (opt-in, costly): every exam chat is replayed from its first turn with the director, on the recorded harness version and model, and the judge says whether each replay went right or wrong; the score is agreement with the label, overall and on wrong-labeled chats alone (target 80%). The same grading runs on a blank director (tools answer "no data", the user says "ok") and, end to end, on a classifier that always says wrong. If the real director's 95% interval does not sit above the control's, the exam prints "exam cannot tell directors apart" and certifies nothing. With fewer than 30 exam chats it warns that scores are noise and certifies nothing. An exam run without `--end-to-end` grades only two parts and never certifies; it says `end_to_end not run`. Every miss is classified `contradicted_recording`, `unlike_person` or `missing_info`, with a one-line lesson. Results go to `~/.charm/director/exams/<id>.json` (`CHARM_DIRECTOR_DIR`). An exam's cost is what the stand-in and judge models spent during that exam, plus the cost of its end-to-end replay runs read from their run reports.
 
-**Certificate.** When every part in the targets (world, user and end to end) is graded, met and clears its control, on at least 30 exam chats (and `--limit` was not used), the exam writes `certificate.json`: `{"director_version", "model", "judge_model", "exam_id", "exam_traces", "exam_hash", "passed", "at"}`. `exam_hash` covers the exam chats' ids and labels. The certificate holds only while the active director version, the stand-in model (`CHARM_EVAL_STAND_IN_MODEL`), the judge model, the exam set (count, ids and labels) and the saved exam it names all still match. Any mismatch means not certified, and `director status` and `reproduce` show the reason.
+**Certificate.** When every part in the targets (world, user and end to end) is graded, met and clears its control, on at least 30 exam chats (and `--limit` was not used), the exam writes `certificate.json`: `{"director_version", "model", "judge_model", "exam_id", "exam_traces", "exam_hash", "passed", "at"}`. `exam_hash` covers the exam chats' ids and labels. The certificate holds only while the active director version, the stand-in model (`CHARM_EVAL_STAND_IN_MODEL`), the judge model, the exam set (count, ids and labels) and the saved exam it names all still match. Any mismatch means not certified, and `director status` and `replay` show the reason.
 
 **Learn.** It runs the world and user parts on the learn set and collects misses. `unlike_person` misses become lessons (a flat list, newest kept, at most 12); `contradicted_recording` misses become one model-written rewrite of the world instructions (at most 3000 characters); `missing_info` misses are listed as recording gaps in `gaps.jsonl` and not acted on. The result is the next version `vN+1` in `~/.charm/director/versions/`. Both the active and the new version take the exam on the exam set; the new one becomes active only if some part rises beyond noise (paired by chat, 95% interval above zero) and no part's score falls. When a new version becomes active, the certificate is deleted: it was earned on the old one. Otherwise it stays on disk, unused, and the reasons are printed. The report ends with the total cost of the learn run, including both exams. `--dry-run` shows what it would change and saves nothing.
 
@@ -210,8 +211,8 @@ npm run eval -- director learn [--dry-run]
 
 ## Running the loop
 
-`npm run improve -- cycle` runs the whole loop on the issues seen most. For each open issue it rebuilds replay scenarios, reproduces them on the active harness, and, if they fail reliably, asks the review model for a change, checks the change file (`replay --validate-only`) and replays it through the gate. A rejected change goes back to the model with the gate's feedback; after 3 attempts (`--attempts`) the issue is marked `needs_you`. Flaky and unverified issues are left alone. `--issue ID` works one issue, `--limit N` the N most seen, `--dry-run` says what would run and runs nothing, and `--budget` (default $10) stops new work once the spend is reached; run it again to continue.
+`npm run improve -- cycle` runs the whole loop on the issues seen most. For each open issue it replays the issue on the active harness and, if it fails reliably, asks the review model for a change, checks the change file (`promote --validate-only`) and promotes it through the gate. A rejected change goes back to the model with the gate's feedback; after 3 attempts (`--attempts`) the issue is marked `needs_you`. Flaky and unverified issues are left alone. `--issue ID` works one issue, `--limit N` the N most seen, `--dry-run` says what would run and runs nothing, and `--budget` (default $10) stops new work once the spend is reached; run it again to continue.
 
-Only the gate promotes, and only with `CHARM_SELF_IMPROVE=1`. A change the gate holds, or that passes while the loop is off, is marked `held`: review it, then `npm run eval -- promote <replay> --approve`. After a promote, restart the agent to use the new version. Spend counts what the evals output reports plus an estimate for the review model (`CHARM_IMPROVE_PRICE=<in>,<out>` dollars per million tokens); steps that report no price are counted apart and not charged to the budget.
+Only the gate promotes, and only with `CHARM_SELF_IMPROVE=1`. A change the gate holds, or that passes while the loop is off, is marked `held`: review it, then `npm run eval -- promote --held <report> --approve`. After a promote, restart the agent to use the new version. Spend counts what the evals output reports plus an estimate for the review model (`CHARM_IMPROVE_PRICE=<in>,<out>` dollars per million tokens); steps that report no price are counted apart and not charged to the budget.
 
 `npm run improve -- status` lists issues by status, with what needs you first. `npm run improve -- propose ID` writes one change without testing it (`--feedback REPORT` passes an earlier gate report). Changes are saved as `proposals/<issue>-<attempt>.json`, with a `.md` copy to read.

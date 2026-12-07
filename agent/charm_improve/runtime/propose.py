@@ -57,7 +57,7 @@ def propose(
     origin: list[str] | None = None,
 ) -> Proposal:
     """Ask the model for a change to the active harness that fixes one issue, write it as a change
-    file the evals command line can replay, and check it with `replay --validate-only`. A change
+    file the evals command line can promote, and check it with `promote --validate-only`. A change
     that fails validation goes back to the model once with the errors. Nothing is applied."""
     issue = find_issue(issue_id)
     evals = evals or run_evals
@@ -77,7 +77,7 @@ def propose(
         prompt = propose_prompt(issue, snapshot, version, files, memory, origin, previous, errors)
         change = build_change(issue["id"], attempt, model.json(PROPOSE_SYSTEM, prompt, CHANGE_SCHEMA), version, origin, memory_hash)
         path = save_change(issue["id"], attempt, change)
-        check = evals_json(evals, ["replay", str(path), "--validate-only"], ok=(0, 1))
+        check = evals_json(evals, ["promote", str(path), "--validate-only"], ok=(0, 1))
         errors = [str(e) for e in check.get("errors", [])]
         if check.get("ok") and not errors:
             break

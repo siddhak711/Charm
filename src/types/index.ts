@@ -117,7 +117,7 @@ export interface HarnessView {
 }
 
 // The self-improvement loop's stages, in order.
-export type LoopStage = "discover" | "reproduce" | "propose" | "replay" | "promote";
+export type LoopStage = "discover" | "replay" | "propose" | "promote";
 
 export interface LoopRate {
   passed: number;

@@ -33,11 +33,11 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("issues", help="list the issues found so far, most seen first")
     show = commands.add_parser("show", help="one issue with its evidence")
     show.add_argument("issue_id")
-    write = commands.add_parser("propose", help="write a proposed harness change for one issue, ready to replay")
+    write = commands.add_parser("propose", help="write a proposed harness change for one issue, ready to promote")
     write.add_argument("issue_id")
     write.add_argument("--scenario", action="append", default=[], help="a scenario the change must fix (default: the issue's confirmed ones); repeatable")
     write.add_argument("--feedback", action="append", default=[], type=Path, help="a gate report from an earlier attempt, so this one does not repeat it; repeatable")
-    loop = commands.add_parser("cycle", help="run the whole loop on the most-seen open issues: rebuild, reproduce, propose, replay")
+    loop = commands.add_parser("cycle", help="run the whole loop on the most-seen open issues: replay, propose, promote")
     loop.add_argument("--issue", help="work only this issue")
     loop.add_argument("--limit", type=int, help="work at most this many issues, most seen first")
     loop.add_argument("--budget", type=float, default=10.0, help="dollars; no new work starts once this is spent (default 10)")
@@ -69,9 +69,9 @@ def main(argv: list[str] | None = None) -> int:
             made = propose(args.issue_id, reports=args.feedback, origin=args.scenario or None)
             print(f"Change written: {made['change']}\nFor reading: {made['markdown']}")
             if made["errors"]:
-                print("Not fit to replay:\n" + "\n".join(f"- {e}" for e in made["errors"]))
+                print("Not fit to promote:\n" + "\n".join(f"- {e}" for e in made["errors"]))
             else:
-                print(f"Test it: npm run eval -- replay {made['change']}")
+                print(f"Test it: npm run eval -- promote {made['change']}")
         elif args.command == "cycle":
             cycle(issue_id=args.issue, limit=args.limit, budget=args.budget, attempts=args.attempts, dry_run=args.dry_run, say=print)
         elif args.command == "status":

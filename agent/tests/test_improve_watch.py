@@ -24,16 +24,16 @@ class WatchedTest(Base):
     def test_a_run_that_promotes_walks_every_stage_in_order(self):
         self.seed(an_issue())
         events = self.run_watched(FakeEvals(replays=[gate("promote", promoted=True)]), ScriptedModel([a_change()]))
-        self.assertEqual(self.stages(events), ["reproduce", "propose", "replay", "promote"])
+        self.assertEqual(self.stages(events), ["replay", "propose", "promote"])
         self.assertTrue(any("I001: promoted" in e["text"] for e in events if e["stage"] == "promote"))
 
     def test_checking_a_draft_stays_in_propose(self):
         self.seed(an_issue())
         evals = FakeEvals(validation=[["'soul.md' is not a harness file"], []], replays=[gate("reject")] * 3)
         events = self.run_watched(evals, ScriptedModel([a_change(path="soul.md"), a_change()]))
-        # Rejected attempts go back to propose; the run never reaches promote.
-        self.assertEqual(self.stages(events)[:4], ["reproduce", "propose", "replay", "propose"])
-        self.assertNotIn("promote", self.stages(events))
+        # Rejected attempts go back to propose; nothing goes live.
+        self.assertEqual(self.stages(events)[:4], ["replay", "propose", "promote", "propose"])
+        self.assertFalse(any("passed the gate" in e["text"] for e in events))
 
     def test_snapshot_carries_each_attempt_with_its_proposal_and_gate(self):
         self.seed(an_issue())

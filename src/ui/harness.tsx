@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Brain, Check, ChevronDown, Layers, Lock, PenLine, Play, Repeat, Rocket, ScrollText, Search, Sparkles, Wrench } from "lucide-react";
+import { Brain, Check, ChevronDown, Layers, Lock, PenLine, Repeat, Rocket, ScrollText, Search, Sparkles, Wrench } from "lucide-react";
 import { STAGES, useHarness } from "../runtime";
 import type { HarnessState, HarnessView, LoopAttempt, LoopIssue, LoopStage, LoopState } from "../runtime";
 import { Markdown } from "./markdown";
@@ -278,7 +278,7 @@ function StageBody({ stage, loop }: { stage: LoopStage; loop: LoopState }) {
           ))}
         </div>
       ) : (
-        <Empty>No issue has been replayed yet. Run the loop on an issue to rebuild its chats as scenarios and check the problem is real.</Empty>
+        <Empty>No issue has been replayed yet. The loop rebuilds an issue's chats as scenarios to check the problem is real.</Empty>
       );
     }
     case "propose":
@@ -427,10 +427,7 @@ function LoopSection({ state }: { state: HarnessState }) {
             <button className="btn" onClick={() => start("discover")}>
               <Sparkles size={14} strokeWidth={stroke} /> Discover issues
             </button>
-            <button className="btn primary" onClick={() => start("cycle", next?.id)} disabled={!next} title={next ? `${next.id}: ${next.title}` : "No open issue"}>
-              <Play size={13} strokeWidth={2} /> Run the loop{next ? ` on ${next.id}` : ""}
-            </button>
-            <span className="muted small">Calls the review model and replays chats. Stops starting new work at $5.</span>
+            <span className="muted small">Calls the review model. The loop itself runs on its own (npm run improve:auto).</span>
           </>
         )}
       </div>

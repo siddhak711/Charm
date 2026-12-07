@@ -35,14 +35,13 @@ from ..service import (
     append_log,
     apply_memory,
     baseline_runs,
+    code_version,
     command_cost,
     compare,
     create_replay,
     create_version,
     feedback,
     gate,
-    git_dirty,
-    git_head,
     list_runs,
     memory_hash,
     rates,
@@ -131,10 +130,10 @@ def _tagged(trials: list[Trial], arm: str, run_id: str) -> list[Trial]:
 async def _baseline(
     version: str, ids: list[str], lines: dict[str, dict[str, Any]], suite: Path, runner: ArmRunner, trials: int, label: str, model: str | None, director: str
 ) -> list[Trial]:
-    """Baseline trials, reusing ones already run under the same harness version, director version, model and commit.
-    With uncommitted changes nothing is reused or kept: the commit does not say what ran."""
-    key = {"version": version, "director": director, "model": model or "", "commit": git_head()}
-    cacheable = bool(key["commit"]) and not git_dirty()
+    """Baseline trials, reusing ones already run under the same harness version, director version, model and
+    agent code. With uncommitted agent code nothing is reused or kept: the commit does not say what ran."""
+    key = {"version": version, "director": director, "model": model or "", "code": code_version()}
+    cacheable = bool(key["code"])
     found: list[Trial] = []
     missing: list[str] = []
     hits = baseline_runs(key, [lines[i]["sha"] for i in ids]) if cacheable else {}
@@ -239,6 +238,8 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
     moved = [p for p, sha in patch.memory_base if seen[p] != sha]
     if moved:
         raise EvalError(f"memory changed since the change was written: {', '.join(moved)}. Propose it again.")
+    if not patch.origin:
+        raise EvalError("the change names no scenario it fixes, so there is nothing to test it on")
     lines = scenario_lines()
     unknown = [i for i in patch.origin if i not in lines]
     if unknown:
@@ -260,27 +261,40 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
     )
     suite = _write_suite(folder, ids, lines)
 
-    base_trials, cand_run = await asyncio.gather(
-        _baseline(base, ids, lines, suite, runner, rules.trials, f"{replay_id}-baseline", model, director),
-        runner(candidate, suite, rules.trials, ids, f"{replay_id}-candidate"),
-    )
-    cand_trials = _tagged(read_trials(cand_run), "candidate", cand_run)
-    rechecked: set[str] = set()
-    held = safety(patch)
+    async def both(task_ids: list[str], part: str) -> tuple[list[Trial], list[Trial]]:
+        base_part, cand_run = await asyncio.gather(
+            _baseline(base, task_ids, lines, suite, runner, rules.trials, f"{replay_id}-baseline{part}", model, director),
+            runner(candidate, suite, rules.trials, task_ids, f"{replay_id}-candidate{part}"),
+        )
+        return base_part, _tagged(read_trials(cand_run), "candidate", cand_run)
 
-    def decide() -> GateDecision:
+    held = safety(patch)
+    rechecked: set[str] = set()
+
+    def decide(task_ids: list[str]) -> GateDecision:
         return gate(
-            roles,
-            {i: rates(base_trials, i) for i in ids},
-            {i: rates(cand_trials, i) for i in ids},
+            {i: roles[i] for i in task_ids},
+            {i: rates(base_trials, i) for i in task_ids},
+            {i: rates(cand_trials, i) for i in task_ids},
             rules,
-            tokens_per_trial=(_per_trial_tokens(base_trials, ids), _per_trial_tokens(cand_trials, ids)),
-            aggregate=compare(summarize(base_trials, ids, rules.trials), summarize(cand_trials, ids, rules.trials))["verdict"],
+            tokens_per_trial=(_per_trial_tokens(base_trials, task_ids), _per_trial_tokens(cand_trials, task_ids)),
+            aggregate=compare(summarize(base_trials, task_ids, rules.trials), summarize(cand_trials, task_ids, rules.trials))["verdict"],
             held=held,
             rechecked=rechecked,
         )
 
-    decision = decide()
+    # The scenarios the change is for go first. If it does not fix them, the verdict is reject
+    # whatever the others do, so they are not run: most proposals stop here, at a fraction of the cost.
+    origins = [i for i in ids if roles[i] == "origin"]
+    base_trials, cand_trials = await both(origins, "")
+    decision = decide(origins)
+    skipped = [i for i in ids if i not in origins]
+    if skipped and decision["decision"] != "inconclusive" and all(s["verdict"] == "fixed" for s in decision["scenarios"]):
+        more_base, more_cand = await both(skipped, "-rest")
+        base_trials += more_base
+        cand_trials += more_cand
+        skipped = []
+        decision = decide(ids)
     if decision["decision"] == "recheck":
         again = decision["recheck"]
         more_base, more_cand = await asyncio.gather(
@@ -290,7 +304,8 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
         base_trials += _tagged(read_trials(more_base), "baseline", more_base)
         cand_trials += _tagged(read_trials(more_cand), "candidate", more_cand)
         rechecked = set(again)
-        decision = decide()
+        decision = decide(ids)
+    ids = [i for i in ids if i not in skipped]
 
     counts = [rates(arm, i) for arm in (base_trials, cand_trials) for i in ids]
     report: dict[str, Any] = {
@@ -303,6 +318,7 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
         "candidate_version": candidate,
         "memory_seen": seen,
         "ratchet_missing": gone,
+        "not_run": skipped,  # Neighbours and ratchets, left out once an origin scenario was not fixed.
         "runs": sorted({t["run_id"] for t in [*base_trials, *cand_trials]}),  # type: ignore[typeddict-item]
         **decision,
         "feedback": feedback(

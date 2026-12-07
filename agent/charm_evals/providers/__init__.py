@@ -142,18 +142,16 @@ def _read(root: Path) -> dict[str, str]:
 _CONTAINED = '{"successful": true, "data": {"status": "done"}, "error": null}'
 
 
-def git_head() -> str:
-    """The commit checked out now, or "" outside git."""
-    return _git("rev-parse", "HEAD")
-
-
 # What decides how a replayed trial goes. Notes, the app and other packages may change freely.
 _TRIAL_CODE = ("agent/charm_agent", "agent/charm_evals", "agent/pyproject.toml", "agent/uv.lock")
 
 
-def git_dirty() -> bool:
-    """Uncommitted changes to the agent or eval code: the commit alone does not say what ran."""
-    return bool(_git("status", "--porcelain", "--", *_TRIAL_CODE))
+def code_version() -> str:
+    """The committed agent and eval code, as git's object ids; "" outside git or when that code
+    has uncommitted changes, since then nothing says what ran."""
+    if _git("status", "--porcelain", "--", *_TRIAL_CODE):
+        return ""
+    return _git("rev-parse", *(f"HEAD:{path}" for path in _TRIAL_CODE)).replace("\n", " ")
 
 
 def agent_backend(
@@ -316,7 +314,7 @@ def agent_backend(
     )
 
 
-__all__ = [*_repo, "agent_backend", "ask_model", "exam_models", "git_dirty", "git_head", "meter", "model_judge"]
+__all__ = [*_repo, "agent_backend", "ask_model", "code_version", "exam_models", "meter", "model_judge"]
 
 meter = _meter  # Token counter for model calls made outside a backend (rebuild's).
 model_judge = _judge  # The judge model, for code outside a backend (rebuild's sanity check).

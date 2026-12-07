@@ -302,6 +302,16 @@ def harness_files() -> dict[str, str]:
     return {str(path.relative_to(root.parent)): path.read_text(encoding="utf-8") for path in sorted(root.rglob("*.py"))}
 
 
+def scenario_files(issue_id: str) -> list[Path]:
+    """The scenario files the evals command line wrote for an issue: <id>.jsonl (level 1),
+    <id>-L<n>.jsonl (later levels) and <id>-task.jsonl (its whole chats)."""
+    folder = settings.scenarios_dir
+    if not folder.is_dir():
+        return []
+    pattern = re.compile(rf"{re.escape(issue_id)}(-L\d+|-task)?\.jsonl")
+    return sorted(p for p in folder.iterdir() if pattern.fullmatch(p.name))
+
+
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -329,4 +339,5 @@ __all__ = [
     "save_proposal",
     "save_report",
     "save_reviewed",
+    "scenario_files",
 ]

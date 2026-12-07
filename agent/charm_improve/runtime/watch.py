@@ -32,6 +32,7 @@ STAGES = ("discover", "replay", "propose", "promote")
 _STARTING = {
     ("replay", "--build-only"): "Turning the chats that show this issue into replay scenarios",
     ("replay", "--scenario"): "Replaying the scenarios on the current harness to see if the problem shows up",
+    ("replay", "--next-level"): "Replaying the whole chats on the new harness to see if the task now gets done",
     ("promote", ""): "Testing the proposed change on the recorded conversations, against the current harness",
 }
 
@@ -70,7 +71,7 @@ def _issue(issue: Issue) -> dict[str, Any]:
                 "gate": gate,
             }
         )
-    keep = ("id", "title", "problem", "why_it_matters", "evidence", "count", "first_seen", "last_seen", "scenarios", "cost", "note")
+    keep = ("id", "title", "problem", "why_it_matters", "evidence", "count", "first_seen", "last_seen", "scenarios", "cost", "note", "level", "levels")
     return {**{k: issue[k] for k in keep if k in issue}, "status": status_of(issue), "meaning": MEANING.get(status_of(issue), ""), "attempts": attempts}
 
 
@@ -136,7 +137,7 @@ def watched(
             return run(args)  # Propose checking its own draft: still the propose stage.
         if args[0] in STAGES:
             stage[0] = args[0]
-        starting = _STARTING.get((args[0], args[1] if args[0] == "replay" else ""))
+        starting = _STARTING.get((args[0], "--next-level" if "--next-level" in args else args[1] if args[0] == "replay" else ""))
         if starting:
             say(starting)
         code, out, err = run(args)

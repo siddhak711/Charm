@@ -24,8 +24,11 @@ class WatchedTest(Base):
     def test_a_run_that_promotes_walks_every_stage_in_order(self):
         self.seed(an_issue())
         events = self.run_watched(FakeEvals(replays=[gate("promote", promoted=True)]), ScriptedModel([a_change()]))
-        self.assertEqual(self.stages(events), ["replay", "propose", "promote"])
-        self.assertTrue(any("I001: promoted" in e["text"] for e in events if e["stage"] == "promote"))
+        # After the promote, the whole chats are replayed on the new harness to see if the task gets done.
+        self.assertEqual(self.stages(events), ["replay", "propose", "promote", "replay"])
+        self.assertTrue(any("I001: next_level" in e["text"] for e in events if e["stage"] == "promote"))
+        self.assertTrue(any("whole chats on the new harness" in e["text"] for e in events if e["stage"] == "replay"))
+        self.assertTrue(any("I001: promoted" in e["text"] for e in events if e["stage"] == "replay"))
 
     def test_checking_a_draft_stays_in_propose(self):
         self.seed(an_issue())

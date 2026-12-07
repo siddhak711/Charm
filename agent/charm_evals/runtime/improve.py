@@ -179,7 +179,7 @@ async def reproduce(ids: list[str], runner: ArmRunner, rules: GateRules = GATE, 
         counts = rates(done, task_id)
         found, reason = verdict(counts, certified, f"the director is not certified ({why})")
         results.append({"task_id": task_id, "baseline": counts, "verdict": found, "reason": reason, "reproduced": found == "confirmed"})
-    report = {"kind": "reproduce", "id": replay_id, "version": version, "director_version": director, "director_certified": certified, "director_certificate": why, "scenarios": results, **_runs_cost(started)}
+    report = {"kind": "reproduce", "id": replay_id, "version": version, "director_version": director, "director_certified": certified, "director_certificate": why, "scenarios": results, "runs": sorted({str(t.get("run_id", "")) for t in done} - {""}), **_runs_cost(started)}
     write_replay(replay_id, report)
     return report
 

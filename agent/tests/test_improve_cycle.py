@@ -47,14 +47,18 @@ class ScriptedModel:
 class FakeEvals:
     """The evals command line. replays: one gate report per replay. validation: one errors list per validation."""
 
-    def __init__(self, rebuild=None, reproduce="confirmed", replays=(), validation=(), cost=None):
+    def __init__(self, rebuild=None, reproduce="confirmed", replays=(), validation=(), cost=None, climbs=()):
         self.calls = []
         self.rebuild = rebuild if rebuild is not None else {"issue": "I001", "kept": ["I001-1"], "skipped": []}
         self.reproduce, self.replays, self.validation, self.cost = reproduce, list(replays), list(validation), cost
+        self.climbs = list(climbs)  # One whole-task answer per --next-level call; default: the task gets done.
 
     def __call__(self, args):
         self.calls.append(args)
         assert args[-1] == "--json"
+        if step_of(args) == "climb":
+            answer = self.climbs.pop(0) if self.climbs else {"accomplished": True, "reason": "done", "kept": [], "skipped": []}
+            return 0, json.dumps({"issue": args[1], "level": int(args[3]), "task": [], **answer}), ""
         if step_of(args) == "build":
             return (0 if self.rebuild["kept"] else 1), json.dumps({**self.rebuild, **({"cost_usd": self.cost} if self.cost else {})}), ""
         if step_of(args) == "replay":
@@ -76,7 +80,10 @@ class FakeEvals:
 
 
 def step_of(args):
-    """The loop step an evals call is: build (the first half of replay), replay, or promote."""
+    """The loop step an evals call is: build (the first half of replay), replay, climb (the whole
+    chats after a fix, building the next level), or promote."""
+    if "--next-level" in args:
+        return "climb"
     if args[0] == "replay":
         return "build" if args[1] == "--build-only" else "replay"
     return args[0]
@@ -91,7 +98,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="charm-test-cycle-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        settings = replace(improve_config.settings, out_dir=self.tmp / "improve", harness_store=self.tmp / "harness", memory_dir=self.tmp / "memory")
+        settings = replace(improve_config.settings, out_dir=self.tmp / "improve", harness_store=self.tmp / "harness", memory_dir=self.tmp / "memory", scenarios_dir=self.tmp / "scenarios")
         for layer in ("config", "repo"):
             patch = mock.patch(f"charm_improve.{layer}.settings", settings)
             patch.start()
@@ -184,11 +191,67 @@ class CycleTest(Base):
         self.assertEqual(issue["scenarios"], [{"id": "I001-1", "verdict": "confirmed"}])
         self.assertEqual([a["decision"] for a in issue["attempts"]], ["promote"])
         self.assertTrue(Path(issue["attempts"][0]["report"]).is_file())
-        self.assertEqual(evals.steps(), ["build", "replay", "promote", "promote"])  # validate, then promote
+        # validate, promote, then the whole chats on the new harness: the task gets done.
+        self.assertEqual(evals.steps(), ["build", "replay", "promote", "promote", "climb"])
+        self.assertEqual(evals.calls[-1], ["replay", "I001", "--next-level", "2", "--issues", str(self.tmp / "improve" / "issues.json"), "--json"])
         self.assertIn("--issues", evals.calls[0])
         self.assertIn("Restart the agent to use version v1.", self.output)
-        self.assertEqual(issue["cost"]["unpriced"], 3)  # rebuild, reproduce and replay gave no price
+        self.assertEqual(issue["cost"]["unpriced"], 4)  # rebuild, reproduce, replay and the whole-task check gave no price
         self.assertAlmostEqual(issue["cost"]["usd"], 0.1)  # the review model's one call
+        self.assertEqual(issue["levels"], [{"level": 1, "scenarios": ["I001-1"], "attempts": 1, "version": "v1"}])
+        self.assertFalse(issue["task_check"])
+
+    def test_after_a_fix_the_task_still_fails_so_the_next_level_is_worked(self):
+        self.seed(an_issue())
+        climbs = [{"accomplished": False, "reason": "still fails", "kept": ["I001-L2-1"], "skipped": []}]
+        evals = FakeEvals(replays=[gate("promote", promoted=True), gate("reject"), gate("promote", promoted=True, candidate_version="v2")], climbs=climbs)
+        model = ScriptedModel([a_change()])
+        result = self.run_cycle(model, evals)
+        issue = find_issue("I001")
+        self.assertEqual((issue["status"], issue["level"], result["promoted"]), ("promoted", 2, ["v1", "v2"]))
+        self.assertEqual(evals.steps(), ["build", "replay", "promote", "promote", "climb", "replay", "promote", "promote", "promote", "promote", "climb"])
+        # Level 2 replays its own scenario, and its change must fix that one.
+        self.assertEqual(evals.calls[5][:3], ["replay", "--scenario", "I001-L2-1"])
+        self.assertEqual(json.loads(Path(evals.calls[6][1]).read_text())["origin"], ["I001-L2-1"])
+        self.assertEqual(evals.calls[-1][3], "3")
+        self.assertEqual([(lv["level"], lv["scenarios"], lv["attempts"], lv["version"]) for lv in issue["levels"]], [(1, ["I001-1"], 1, "v1"), (2, ["I001-L2-1"], 2, "v2")])
+
+    def test_each_level_gets_its_own_attempts(self):
+        self.seed(an_issue())
+        climbs = [{"accomplished": False, "reason": "still fails", "kept": ["I001-L2-1"], "skipped": []}]
+        evals = FakeEvals(replays=[gate("promote", promoted=True), gate("reject"), gate("reject")], climbs=climbs)
+        self.run_cycle(ScriptedModel([a_change()]), evals, attempts=2)
+        issue = find_issue("I001")
+        self.assertEqual((issue["status"], issue["level"], len(issue["attempts"])), ("needs_you", 2, 2))
+        self.assertIn("2 attempt(s)", issue["note"])
+
+    def test_no_next_level_built_or_no_verdict(self):
+        self.seed(an_issue())
+        climbs = [{"accomplished": False, "reason": "still fails", "kept": [], "skipped": [{"trace_id": "live:chat-a", "reason": "no failed replay to read"}]}]
+        self.run_cycle(ScriptedModel([a_change()]), FakeEvals(replays=[gate("promote", promoted=True)], climbs=climbs))
+        issue = find_issue("I001")
+        self.assertEqual(issue["status"], "needs_you")
+        self.assertIn("no failed replay to read", issue["note"])
+        # Cannot tell: unverified, and the check stays due, so cycle --issue tries it again.
+        self.seed(an_issue())
+        climbs = [{"accomplished": None, "reason": "the director is not certified", "kept": [], "skipped": []}]
+        self.run_cycle(ScriptedModel([a_change()]), FakeEvals(replays=[gate("promote", promoted=True)], climbs=climbs))
+        issue = find_issue("I001")
+        self.assertEqual((issue["status"], issue["task_check"]), ("unverified", True))
+        evals = FakeEvals()
+        self.run_cycle(ScriptedModel([a_change()]), evals, issue_id="I001")
+        self.assertEqual((evals.steps(), find_issue("I001")["status"]), (["climb"], "promoted"))
+
+    def test_budget_stops_before_the_whole_task_check_and_the_next_run_resumes(self):
+        self.seed(an_issue())
+        evals = FakeEvals(replays=[gate("promote", promoted=True)], cost=0.0)
+        with mock.patch("charm_improve.runtime.cycle.spent_in", side_effect=[0.0, 0.0, 5.0]):
+            result = self.run_cycle(ScriptedModel([a_change()], price=0.0), evals, budget=5.0)
+        self.assertEqual(result["stopped"], "budget")
+        self.assertEqual(find_issue("I001")["status"], "next_level")
+        evals = FakeEvals()
+        self.run_cycle(ScriptedModel([a_change()]), evals)
+        self.assertEqual((evals.steps(), find_issue("I001")["status"]), (["climb"], "promoted"))
 
     def test_rejection_retries_with_feedback_then_needs_you(self):
         self.seed(an_issue())
@@ -299,6 +362,38 @@ class StatusTest(Base):
         self.assertEqual(order, sorted(order))
         self.assertIn("npm run eval -- director exam", text)
         self.assertIn("touches approvals", text)
+
+    def test_status_and_show_name_the_level_and_its_history(self):
+        levels = [{"level": 1, "scenarios": ["I001-1"], "attempts": 2, "version": "v1"}]
+        self.seed(an_issue(status="confirmed", level=2, levels=levels, scenarios=[{"id": "I001-L2-1", "verdict": "confirmed"}], attempts=[]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["status"])
+            main(["show", "I001"])
+        text = out.getvalue()
+        self.assertIn("[level 2]", text)
+        self.assertIn("level 1: fixed in harness v1 after 2 attempt(s); scenarios I001-1", text)
+        self.assertIn("level 2: 0 attempt(s) so far; scenarios I001-L2-1", text)
+
+    def test_reset_clears_the_loops_work_and_its_scenario_files(self):
+        folder = self.tmp / "scenarios"
+        folder.mkdir()
+        for name in ("I001.jsonl", "I001-L2.jsonl", "I001-task.jsonl", "I0010.jsonl", "I002.jsonl"):
+            (folder / name).write_text("{}\n")
+        self.seed(an_issue(status="needs_you", note="old", level=2, levels=[{"level": 1, "scenarios": ["I001-1"], "attempts": 1, "version": "v1"}],
+                           scenarios=[{"id": "I001-L2-1", "verdict": "confirmed"}], attempts=[{"change": "x", "decision": "reject"}], task_check=False, cost={"usd": 1.0, "unpriced": 0}))  # fmt: skip
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["reset", "i001"]), 0)
+        issue = find_issue("I001")
+        self.assertEqual({k for k in ("scenarios", "attempts", "level", "levels", "task_check", "note") if k in issue}, set())
+        self.assertEqual((issue["status"], issue["cost"]["usd"], issue["evidence"]), ("new", 1.0, EVIDENCE))
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["I0010.jsonl", "I002.jsonl"])
+        self.assertIn("removed", out.getvalue())
+        # The next cycle rebuilds it from its chats.
+        evals = FakeEvals(reproduce="flaky")
+        self.run_cycle(None, evals)
+        self.assertEqual(evals.steps(), ["build", "replay"])
 
 
 class SessionRecordTest(unittest.TestCase):

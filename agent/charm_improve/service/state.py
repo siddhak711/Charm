@@ -5,9 +5,9 @@ from typing import Any
 
 from ..providers import Evals, ImproveError, Issue
 
-OPEN = ("new", "rebuilt", "confirmed", "proposing")  # Statuses a cycle picks up on its own.
+OPEN = ("new", "rebuilt", "confirmed", "proposing", "next_level")  # Statuses a cycle picks up on its own.
 # What a person should look at first, in order, then the rest.
-ORDER = ("held", "needs_you", "unverified", "flaky", "confirmed", "proposing", "rebuilt", "new", "unreplayable", "false_alarm", "promoted")
+ORDER = ("held", "needs_you", "unverified", "flaky", "confirmed", "proposing", "next_level", "rebuilt", "new", "unreplayable", "false_alarm", "promoted")
 MEANING = {
     "held": "passed the gate; needs your approval",
     "needs_you": "no accepted change after the attempts; needs you",
@@ -19,6 +19,7 @@ MEANING = {
     "new": "not looked at yet",
     "unreplayable": "cannot be replayed",
     "false_alarm": "does not fail on replay",
+    "next_level": "a fix went live; next, check whether the whole task now gets done",
     "promoted": "fixed and live",
 }
 

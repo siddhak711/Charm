@@ -53,7 +53,7 @@ class Finding(TypedDict):
     evidence: list[Evidence]
 
 
-IssueStatus = Literal["new", "rebuilt", "confirmed", "false_alarm", "unverified", "flaky", "proposing", "promoted", "held", "needs_you", "unreplayable"]
+IssueStatus = Literal["new", "rebuilt", "confirmed", "false_alarm", "unverified", "flaky", "proposing", "next_level", "promoted", "held", "needs_you", "unreplayable"]
 
 
 class Scenario(TypedDict):
@@ -86,10 +86,22 @@ class Issue(_IssueBase, total=False):
     loop's own state: an issues file from before they existed still loads, as status "new"."""
 
     status: IssueStatus
-    scenarios: list[Scenario]
-    attempts: list[Attempt]
+    scenarios: list[Scenario]  # The current level's.
+    attempts: list[Attempt]  # The current level's.
     cost: dict[str, Any]  # {"usd": spend that was priced, "unpriced": steps with no price}.
     note: str  # Why it is in this status, for a person.
+    level: int  # Which step of the user's task the loop is on, from 1. Missing: 1.
+    levels: list["Level"]  # Earlier levels, each fixed by a promoted change, oldest first.
+    task_check: bool  # A level's fix went live; whether the whole task now gets done is not settled yet.
+
+
+class Level(TypedDict):
+    """A level the loop finished: its scenarios, how many changes it took, and the version that fixed it."""
+
+    level: int
+    scenarios: list[str]
+    attempts: int
+    version: str
 
 
 class Proposal(TypedDict):
@@ -120,6 +132,7 @@ class ImproveSettings:
     agent_dir: Path  # Where the evals command line runs from.
     harness_store: Path  # The versioned harness the evals CLI promotes into (CHARM_HARNESS_DIR).
     memory_dir: Path  # The agent's memory files (CHARM_MEMORY_DIR).
+    scenarios_dir: Path  # Where the evals command line writes replay scenarios (CHARM_EVAL_SCENARIOS_DIR).
 
 
 class ImproveError(Exception):
@@ -135,6 +148,7 @@ __all__ = [
     "ImproveSettings",
     "Issue",
     "IssueStatus",
+    "Level",
     "Model",
     "Proposal",
     "Scenario",

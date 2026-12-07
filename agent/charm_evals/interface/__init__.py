@@ -41,6 +41,7 @@ from ..runtime import (
     read_patch,
     read_version,
     replay,
+    climb,
     rebuild,
     reproduce,
     rollback,
@@ -235,6 +236,15 @@ def render_rebuild(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_climb(result: dict[str, Any]) -> str:
+    said = {True: "the whole task gets done", False: "the whole task still fails", None: "cannot tell whether the whole task gets done"}
+    lines = [f"next level  {result['issue']} level {result['level']}: {said[result['accomplished']]} ({result['reason']})"]
+    lines += [f"chat     {t['task_id']}: {t['verdict']}" for t in result["task"]]
+    lines += [f"kept     {task_id}" for task_id in result["kept"]]
+    lines += [f"skipped  {s['trace_id']}: {s['reason']}" for s in result["skipped"]]
+    return "\n".join(lines)
+
+
 def _harness(args: argparse.Namespace) -> None:
     if args.action == "init":
         print(f"harness set up; {init_harness()} is active")
@@ -285,6 +295,7 @@ def _parser() -> argparse.ArgumentParser:
     again.add_argument("issue", nargs="?", help="issue id, read from the issues file")
     again.add_argument("--scenario", action="append", default=[], help="replay this already-built scenario instead of building from an issue (repeatable)")
     again.add_argument("--build-only", action="store_true", help="build the issue's scenarios; run nothing")
+    again.add_argument("--next-level", type=int, metavar="N", help="after a fix went live: replay the issue's whole chats; if the task still fails, build level N's scenarios from where it now goes wrong")
     again.add_argument("--issues", type=Path, help="issues file (default: where discover writes it, ~/.charm/improve/issues.json)")
     again.add_argument("--issue-file", type=Path, help="one issue saved as JSON, instead of an id")
     again.add_argument("--max", type=int, help="build from at most this many evidence traces")
@@ -461,6 +472,12 @@ def _replay(args: argparse.Namespace, runner: ArmRunner | None) -> int:
     """Build an issue's scenarios from its chats, then run them on the current harness."""
     if bool(args.scenario) == bool(args.issue or args.issue_file):
         raise EvalError("give an issue (or --issue-file), or --scenario, not both")
+    if args.next_level is not None:
+        if args.scenario or args.build_only:
+            raise EvalError("--next-level takes an issue, not --scenario or --build-only")
+        result = asyncio.run(climb(args.issue, args.next_level, runner or subprocess_runner(args.model), args.issues, args.issue_file, model=args.model, trials=args.trials))
+        print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else render_climb(result))
+        return 0
     built: dict[str, Any] | None = None
     scenarios = args.scenario
     if not scenarios:

@@ -26,6 +26,7 @@ settings = ImproveSettings(
     agent_dir=_AGENT,
     harness_store=Path(os.environ.get("CHARM_HARNESS_DIR", "~/.charm/harness")).expanduser(),
     memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
+    scenarios_dir=Path(os.environ.get("CHARM_EVAL_SCENARIOS_DIR") or _AGENT / "evals" / "scenarios").expanduser(),
 )
 
 

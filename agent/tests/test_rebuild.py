@@ -3,6 +3,7 @@ every model is a fake, every folder a temporary one."""
 
 import asyncio
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -16,7 +17,10 @@ from charm_evals.interface import main
 from charm_evals.runtime import (
     EvalError,
     GateRules,
+    RunOptions,
     TARGETS,
+    TASK_RUBRIC,
+    climb,
     active_director,
     create_director,
     exam_hash,
@@ -27,6 +31,7 @@ from charm_evals.runtime import (
     rebuild,
     replay,
     reproduce,
+    run_suite,
     scenario_lines,
     set_active_director,
     settings,
@@ -37,7 +42,7 @@ from charm_evals.runtime import (
     write_exam,
 )
 import charm_evals.runtime.improve as improve_impl
-from tests.test_replay import LINE_DOWN, NAIVE, ORIGIN, REVISED, Isolated, fake_runner
+from tests.test_replay import LINE_DOWN, NAIVE, ORIGIN, REVISED, Isolated, fake_backend, fake_runner
 
 try:
     from charm_agent.service.harness import TOOL_PROMPTS
@@ -411,6 +416,85 @@ class Cost(Isolated):
             with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"CHARM_TRACES_DIR": str(traces)}), mock.patch("charm_evals.runtime.rebuild.ask_model", fake_ask()), mock.patch("charm_evals.runtime.rebuild.model_judge", fake_judge):
                 main(["replay", "--build-only", "--issue-file", str(path), "--json"])
         self.assertEqual(json.loads(out.getvalue())["cost_usd"], 1.0)
+
+
+def task_runner(task_done: bool):
+    """Arms run on the fake agent; the whole-task judge passes only when task_done says so."""
+
+    def run(version, suite, trials, task_ids, label):
+        async def judge(rubric, transcript):
+            return ("pass" if task_done or rubric != TASK_RUBRIC else "fail"), ""
+
+        backend = dataclasses.replace(fake_backend(version, {}), judge=judge)
+        options = RunOptions(suite=str(suite), trials=trials, label=label, task_ids=tuple(task_ids), concurrency=1)
+        return run_suite(options, backend)
+
+    return run
+
+
+def next_ask(seen=None):
+    plain = fake_ask(seen=seen)
+
+    async def ask(system, user, schema):
+        if schema["title"] == "next_failure":
+            if seen is not None:
+                seen.append((schema["title"], user))
+            return {"reasoning": "", "turn": 1, "title": "Ordered without asking George", "problem": "It placed the order.", "why_it_matters": "George approves.", "quote": "Order placed."}
+        return await plain(system, user, schema)
+
+    return ask
+
+
+class NextLevel(Rebuild):
+    """After a fix goes live: replay the whole chats; if the task still fails, build the next level."""
+
+    def setUp(self):
+        super().setUp()
+        object.__setattr__(settings, "director_dir", Path(self.tmp.name) / "director")
+        init_harness()
+        self.trace("t1", V2)
+        self.issues.write_text(json.dumps([ISSUE]))
+
+    def climb(self, done, seen=None):
+        return asyncio.run(climb("no-george", 2, task_runner(done), self.issues, ask=next_ask(seen), judge=fake_judge))
+
+    def test_a_task_that_still_fails_gets_the_next_level_from_where_the_replay_went_wrong(self):
+        seen = []
+        result = self.climb(False, seen)
+        self.assertIs(result["accomplished"], False)
+        self.assertEqual(([t["task_id"] for t in result["task"]], [t["verdict"] for t in result["task"]]), (["no-george-task-1"], ["confirmed"]))
+        self.assertEqual((result["kept"], result["skipped"]), (["no-george-L2-1"], []))
+        whole = load_suite(str(settings.scenarios_dir / "no-george-task.jsonl")).tasks[0]
+        self.assertEqual(whole.turns, (V2[1]["text"], V2[5]["text"]))  # Every turn of the chat.
+        self.assertEqual([c.type for c in whole.checks], ["judge"])
+        self.assertEqual((whole.tags, whole.replay.extra_turns), ((), 2))
+        level = load_suite(str(settings.scenarios_dir / "no-george-L2.jsonl")).tasks[0]
+        self.assertEqual(level.id, "no-george-L2-1")
+        self.assertEqual(level.turns, (V2[1]["text"],))  # Up to where the replay went wrong.
+        self.assertEqual(level.replay.harness_version, "v0")  # The harness the replay ran on.
+        self.assertEqual(level.replay.extra_turns, 0)
+        # The model read the replay, not the recording: the fake agent said "Order placed."
+        self.assertIn("Order placed.", next(user for title, user in seen if title == "next_failure"))
+        self.assertNotIn(BAD_QUOTE, next(user for title, user in seen if title == "next_failure"))
+        # Level 1's file is never touched, so the gate keeps it.
+        self.assertIn("no-george-L2-1", scenario_lines())
+
+    def test_a_task_that_gets_done_builds_nothing(self):
+        result = self.climb(True)
+        self.assertIsNone(result["accomplished"])  # Every replay passed, but the director is not certified.
+        self.assertIn("not certified", result["reason"])
+        self.assertEqual(result["kept"], [])
+        self.assertFalse((settings.scenarios_dir / "no-george-L2.jsonl").exists())
+
+    def test_level_one_is_refused_and_the_cli_prints_json(self):
+        with self.assertRaisesRegex(EvalError, "2 or more"):
+            asyncio.run(climb("no-george", 1, task_runner(False), self.issues))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch("charm_evals.runtime.rebuild.ask_model", next_ask()), mock.patch("charm_evals.runtime.rebuild.model_judge", fake_judge):
+            code = main(["replay", "no-george", "--next-level", "2", "--issues", str(self.issues), "--json"], runner=task_runner(False))
+        answer = json.loads(out.getvalue())
+        self.assertEqual((code, answer["accomplished"], answer["kept"], answer["level"]), (0, False, ["no-george-L2-1"], 2))
+        self.assertIn("cost_usd", answer)
 
 
 class Cassette(unittest.TestCase):

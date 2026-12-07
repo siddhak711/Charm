@@ -6,7 +6,7 @@ from .checks import CHECKS, Undecided, answer, grade, score, tool_calls, transcr
 from .director import *  # noqa: F403
 from .director import __all__ as _director
 from .gate import CONFIRMED_SHARE, MIN_SCORED_TRIALS, feedback, gate, rates, safety, unread, verdict
-from .rebuild import UNREPLAYABLE_V1, Unreplayable, locate, read_trace, rebuild_issue, scenario
+from .rebuild import TASK_RUBRIC, UNREPLAYABLE_V1, Unreplayable, locate, next_level, read_trace, rebuild_issue, replay_view, scenario, task_scenario
 from .stats import command_cost, compare, interval, pass_all, pass_any, summarize, wilson
 
 __all__ = [
@@ -24,6 +24,10 @@ __all__ = [
     "locate",
     "read_trace",
     "rebuild_issue",
+    "next_level",
+    "replay_view",
+    "task_scenario",
+    "TASK_RUBRIC",
     "scenario",
     "verdict",
     "UNREPLAYABLE_V1",

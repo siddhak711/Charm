@@ -1,5 +1,11 @@
 """The whole loop for the issues most seen: replay, propose, promote. Imports: service.
 
+An issue is worked one level at a time until the user's whole task gets done. Level 1 is the
+earliest point its chats went wrong. Once a fix for a level goes live, the whole chats are
+replayed on the new harness: if the task now gets done the issue is promoted (fixed); if not,
+the earliest point it now goes wrong becomes the next level, worked the same way. Each level
+gets its own attempts; the budget stops new work at any step, and the next cycle resumes.
+
 Every step that costs money is the evals command line or the review model. A promote happens only
 inside the evals gate, which also needs CHARM_SELF_IMPROVE=1; this module never promotes."""
 
@@ -58,6 +64,8 @@ def _next_step(issue: Issue, attempts: int) -> str:
     status = status_of(issue)
     if status in DONE:
         return f"leave ({status})"
+    if issue.get("task_check"):
+        return f"replay the whole chats on the new harness; if the task still fails, build level {issue.get('level', 1) + 1} and work it"
     if not issue.get("scenarios"):
         return "replay the issue, then propose and promote up to {n} change(s)".format(n=attempts)
     if status in ("rebuilt", *RERUN) or any(not s["verdict"] for s in issue["scenarios"]):
@@ -78,6 +86,39 @@ def _work(issue: Issue, model: Callable[[], Model], evals: Evals, budget: Budget
         save_issue(issue)
         say(f"  {issue['id']}: {status}" + (f" - {note}" if note else ""))
 
+    while True:
+        if issue.get("task_check"):
+            if not _climb(issue, step, finish):
+                return
+        _level(issue, model, evals, budget, attempts, say, promoted, step, finish)
+        if not issue.get("task_check"):
+            return
+
+
+def _climb(issue: Issue, step: Callable[..., dict], finish: Callable[..., None]) -> bool:
+    """A level's fix is live: replay the whole chats. True when the next level is ready to work."""
+    level = issue.get("level", 1) + 1
+    answer = step(["replay", issue["id"], "--next-level", str(level), "--issues", str(issues_path())])
+    if answer.get("accomplished") is True:
+        issue["task_check"] = False
+        finish("promoted", f"the whole task now gets done, after {len(issue.get('levels', []))} level(s)")
+        return False
+    if answer.get("accomplished") is None:  # Stays due: cycle --issue checks again.
+        status = "flaky" if "only sometimes" in str(answer.get("reason", "")) else "unverified"
+        finish(status, f"level {level - 1} is fixed, but cannot tell whether the whole task gets done: {answer.get('reason') or 'no verdict'}")
+        return False
+    issue["task_check"] = False
+    if not answer.get("kept"):
+        reasons = "; ".join(f"{s['trace_id']}: {s['reason']}" for s in answer.get("skipped", [])[:3])
+        finish("needs_you", f"the whole task still fails after level {level - 1}, and no scenario could be built for the next step: {reasons or 'none kept'}")
+        return False
+    issue["level"], issue["scenarios"], issue["attempts"] = level, [{"id": i, "verdict": ""} for i in answer["kept"]], []
+    finish("rebuilt", f"the whole task still fails; level {level}: {len(answer['kept'])} scenario(s) for where it now goes wrong")
+    return True
+
+
+def _level(issue: Issue, model: Callable[[], Model], evals: Evals, budget: Budget, attempts: int, say: Callable[[str], None], promoted: list[str], step: Callable[..., dict], finish: Callable[..., None]) -> None:
+    """Work the current level: replay, then propose and promote. A promote sets task_check."""
     if not issue.get("scenarios"):
         built = step(["replay", "--build-only", issue["id"], "--issues", str(issues_path())], ok=(0, 1))
         if not built.get("kept"):
@@ -136,8 +177,12 @@ def _work(issue: Issue, model: Callable[[], Model], evals: Evals, budget: Budget
         say(f"  {issue['id']}: attempt {proposal['attempt']} -> {decision}")
         if decision == "promote":
             if report.get("promoted"):
-                promoted.append(str(report.get("candidate_version", "")))
-                return finish("promoted", f"now harness {report.get('candidate_version')}")
+                version = str(report.get("candidate_version", ""))
+                promoted.append(version)
+                level = issue.get("level", 1)
+                issue["levels"] = [*issue.get("levels", []), {"level": level, "scenarios": [s["id"] for s in issue["scenarios"]], "attempts": len(issue["attempts"]), "version": version}]
+                issue["level"], issue["task_check"] = level, True
+                return finish("next_level", f"level {level} fixed in harness {version}; next, replay the whole chats to see if the task gets done")
             return finish("held", f"passed the gate but was not promoted: CHARM_SELF_IMPROVE is not 1. Promote with: npm run eval -- promote --held {report.get('id')}")
         if decision == "held":
             return finish("held", "; ".join(report.get("reasons", [])) + f". Review it, then: npm run eval -- promote --held {report.get('id')} --approve")

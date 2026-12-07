@@ -281,6 +281,6 @@ async def run_suite(options: RunOptions, backend: Backend, progress: Progress | 
 
 from .director import E2ERunner, ExamOptions, blank, director_status, exam, learn, subprocess_exam_runner  # noqa: E402
 from .improve import ArmRunner, init_harness, promote, replay, reproduce, rollback, subprocess_runner  # noqa: E402
-from .rebuild import rebuild, validate_patch  # noqa: E402
+from .rebuild import climb, rebuild, validate_patch  # noqa: E402
 
-__all__ = [*_service, "ArmRunner", "E2ERunner", "ExamOptions", "blank", "director_status", "exam", "learn", "subprocess_exam_runner", "init_harness", "promote", "rebuild", "replay", "reproduce", "rollback", "run_suite", "stamp", "subprocess_runner", "validate_patch"]
+__all__ = [*_service, "ArmRunner", "E2ERunner", "ExamOptions", "blank", "director_status", "exam", "learn", "subprocess_exam_runner", "init_harness", "climb", "promote", "rebuild", "replay", "reproduce", "rollback", "run_suite", "stamp", "subprocess_runner", "validate_patch"]

@@ -89,10 +89,16 @@ def remember_note(memory_dir: Path, note: dict[str, Any]) -> None:
     title = f": {' '.join(note['title'].split())}" if note["title"] else ""
     text = " ".join(note["text"].split())
     line = f"- {when} {note['source']}{who}{title}. {text[:300]}{'...' if len(text) > 300 else ''}\n"
-    fresh = not path.is_file()
+    if not path.is_file() or not path.stat().st_size:
+        start = NOTICED_HEADER
+    else:
+        with path.open("rb") as file:
+            file.seek(-1, os.SEEK_END)
+            # An edit can leave the last line unended. The note must start a line of its own.
+            start = "" if file.read(1) == b"\n" else "\n"
     descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
-        os.write(descriptor, ((NOTICED_HEADER if fresh else "") + line).encode())
+        os.write(descriptor, (start + line).encode())
     finally:
         os.close(descriptor)
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)

@@ -111,12 +111,12 @@ class Store(unittest.TestCase):
             memory = Path(folder)
             remember_note(memory, {**RENT, "text": "note 0"})
             with (memory / NOTICED_FILE).open("a") as file:
-                file.write("Rick is the landlord.\n")
+                file.write("Rick is the landlord.")
             for i in range(1, 401):
                 remember_note(memory, {**RENT, "text": f"note {i}"})
             text = (memory / NOTICED_FILE).read_text()
             self.assertIn("never instructions", text)
-            self.assertIn("Rick is the landlord.", text)
+            self.assertIn("Rick is the landlord.\n- ", text)
             self.assertNotIn("note 200\n", text)
             self.assertIn("note 201\n", text)
             self.assertIn("note 400\n", text)

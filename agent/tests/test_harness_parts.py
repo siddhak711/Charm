@@ -58,7 +58,7 @@ class Parts(unittest.TestCase):
         self.tmp.cleanup()
 
     def using(self, version: str):
-        patched = dataclasses.replace(harness.settings, harness_dir=Path(self.tmp.name) / "harness", memory_dir=Path(self.tmp.name) / "memory")
+        patched = dataclasses.replace(harness.settings, harness_dir=Path(self.tmp.name) / "harness", memory_dir=Path(self.tmp.name) / "memory", archive_dir=Path(self.tmp.name) / "archive")
         return mock.patch.multiple(harness, settings=patched, _in_use=version)
 
     def test_no_version_keeps_everything_built_in(self):
@@ -66,9 +66,10 @@ class Parts(unittest.TestCase):
         with self.using(""):
             self.assertEqual(harness.tool_prompt("gmail", " built in"), " built in")
             parts = harness.harness_parts(files)
-        # Only the memory folder is added; the files folder stays the default, with no skills or rules.
+        # Only the memory folder and the archive are added; the files folder stays the default, with no skills or rules.
         self.assertIs(parts.backend.default, files)
-        self.assertEqual(list(parts.backend.routes), [harness.MEMORY_ROUTE])
+        self.assertEqual(list(parts.backend.routes), [harness.MEMORY_ROUTE, harness.ARCHIVE_ROUTE])
+        self.assertEqual(parts.backend.artifacts_root, "/archive")
         self.assertEqual((parts.skills, parts.permissions), ([], []))
 
     def test_tool_prompt_replaced_dropped_or_kept(self):

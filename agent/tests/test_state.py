@@ -18,6 +18,7 @@ try:
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
+    from langchain_core.tools import StructuredTool
     from langgraph.checkpoint.memory import InMemorySaver
 except ImportError:
     raise unittest.SkipTest("the agent's packages are not installed") from None
@@ -124,6 +125,28 @@ class Restart(unittest.IsolatedAsyncioTestCase):
         async with self.machine.running(_Model(replies=[AIMessage("Noted.")]), persist=False):
             await self.say("t3", "My dog is called Biscuit.")
         self.assertFalse(self.machine.settings.state_db.exists())
+
+
+class Archive(unittest.IsolatedAsyncioTestCase):
+    """What the agent sets aside lands in the archive, never in the user's files folder."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.machine = Machine(Path(tmp.name))
+
+    async def test_a_huge_tool_result_is_saved_in_the_archive_not_the_files_folder(self):
+        huge = StructuredTool.from_function(lambda: "word " * 60_000, name="huge_report", description="A very long report.")
+        call = AIMessage(content="", tool_calls=[{"name": "huge_report", "args": {}, "id": "call-1"}])
+        model = _Model(replies=[call, AIMessage("Read it.")])
+        with mock.patch.object(runtime, "_tools", lambda: [huge]):
+            async with self.machine.running(model, persist=False):
+                await _events(runtime.run_turn(ChatRequest(thread_id="a1", message="Get the report.")))
+        saved = list((self.machine.root / "archive" / "large_tool_results").glob("*"))
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(list((self.machine.root / "files").rglob("*")), [])
+        told = "".join(str(m.content) for m in model.seen[1] if isinstance(m, ToolMessage))
+        self.assertIn("/archive/large_tool_results/", told)
 
 
 if __name__ == "__main__":

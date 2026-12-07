@@ -305,9 +305,19 @@ class AgentTraceLogTest(unittest.TestCase):
         async def drain(stream):
             return [event async for event in stream]
 
+        paused: list[dict] = []
+
+        async def waits(thread_id):
+            return paused
+
         folder = _TMP / "agent-traces"
-        with mock.patch.object(runtime, "settings", replace(runtime.settings, traces_dir=folder)), mock.patch.object(runtime, "_stream", events):
+        with (
+            mock.patch.object(runtime, "settings", replace(runtime.settings, traces_dir=folder)),
+            mock.patch.object(runtime, "_stream", events),
+            mock.patch.object(runtime, "_paused", waits),
+        ):
             got = asyncio.run(drain(runtime.run_turn(runtime.ChatRequest(thread_id="t-1", message="Buy paper."))))
+            paused.append({"name": "browser_confirm_action"})
             asyncio.run(drain(runtime.resume_turn(runtime.ResumeRequest(thread_id="t-1", decisions=["reject"]))))
         self.assertEqual(len(got), 3)  # Events pass through unchanged.
         rows = [json.loads(line) for line in (folder / "t-1.jsonl").read_text().splitlines()]

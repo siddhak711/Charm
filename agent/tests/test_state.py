@@ -28,6 +28,7 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "test")
 from charm_agent import runtime, service  # noqa: E402
 from charm_agent.runtime import ChatRequest, ResumeRequest  # noqa: E402
 from charm_agent import config  # noqa: E402
+from charm_agent.repo import open_state  # noqa: E402
 from charm_agent.providers import compaction as providers_compaction  # noqa: E402
 from charm_agent.providers.compaction import SAVE_NOTE  # noqa: E402
 from charm_agent.service import compaction as service_compaction  # noqa: E402
@@ -125,6 +126,41 @@ class Restart(unittest.IsolatedAsyncioTestCase):
             events = await _events(runtime.resume_turn(ResumeRequest(thread_id="t2", decisions=["approve"])))
         self.assertTrue(any(e["type"] == "tool_result" for e in events))
         self.assertIn("Approved and ran", "".join(str(m.content) for m in after.seen[0] if isinstance(m, ToolMessage)))
+
+    async def test_a_new_message_answers_a_waiting_approval_no_and_reaches_the_agent(self):
+        ask = AIMessage(content="", tool_calls=[{"name": "approval_test", "args": {"note": "hello"}, "id": "call-1"}])
+        model = _Model(replies=[ask, AIMessage("Fine, I will leave it.")])
+        async with self.machine.running(model):
+            await self.say("main", "Run the approval test.")
+            self.assertEqual(
+                await runtime.waiting("main"),
+                [{"id": "call-1", "name": "approval_test", "input": '{"note": "hello"}', "type": "approval"}],
+            )
+            await self.say("main", "Actually, never mind that.")
+            self.assertEqual(await runtime.waiting("main"), [])
+        told = "".join(str(m.content) for m in model.seen[1] if isinstance(m, ToolMessage))
+        self.assertIn(runtime.MOVED_ON, told)
+        self.assertIn("Actually, never mind that.", told)
+        self.assertNotIn("Approved and ran", told)
+
+    async def test_an_answer_counts_only_for_the_calls_it_names(self):
+        ask = AIMessage(content="", tool_calls=[{"name": "approval_test", "args": {"note": "hello"}, "id": "call-1"}])
+        async with self.machine.running(_Model(replies=[ask])):
+            self.assertIn("Nothing is waiting", await runtime.answer_problem("main", ["approve"], ["call-1"]))
+            events = await self.say("main", "Run the approval test.")
+            shown = next(e for e in events if e["type"] == "approval")
+            # The id the page and the texts were shown is the one that answers.
+            self.assertIsNone(await runtime.answer_problem("main", ["approve"], [shown["id"]]))
+            # A "yes" meant for an earlier call does not approve the one waiting now.
+            self.assertIn("no longer", await runtime.answer_problem("main", ["approve"], ["call-0"]))
+
+    async def test_a_second_server_cannot_open_the_same_conversation(self):
+        async with self.machine.running(_Model(replies=[])):
+            with self.assertRaisesRegex(RuntimeError, "already has the conversation"):
+                async with open_state(self.machine.settings.state_db):
+                    pass
+        async with open_state(self.machine.settings.state_db):
+            pass  # Free again once the first one stopped.
 
     async def test_without_persist_the_saved_conversations_are_never_touched(self):
         async with self.machine.running(_Model(replies=[AIMessage("Noted.")]), persist=False):

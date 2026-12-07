@@ -69,6 +69,13 @@ from ..providers import (
     web_tools,
     vault_delete,
     vault_entries,
+    MAIN_THREAD,
+    Answer,
+    Say,
+    FeedEvent,
+    Waiting,
+    feed_read,
+    feed_write
 )
 from .compaction import HISTORY_DIR, OPEN_LOOPS, pinned_notes, summarizer
 from .bypass import approval_problem, asks_anyway
@@ -297,6 +304,13 @@ def resume_input(decisions: list[Decision], reasons: list[str] | None = None) ->
 
 
 __all__ = [
+    "MAIN_THREAD",
+    "Answer",
+    "Say",
+    "FeedEvent",
+    "Waiting",
+    "feed_read",
+    "feed_write",
     "Preferences",
     "approval_problem",
     "asks_anyway",

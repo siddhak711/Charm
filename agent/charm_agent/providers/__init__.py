@@ -37,6 +37,13 @@ from ..repo import (
     vault_redact,
     vault_value,
     write_preferences,
+    MAIN_THREAD,
+    Answer,
+    Say,
+    FeedEvent,
+    Waiting,
+    feed_read,
+    feed_write
 )
 from .browser import (
     BROWSER_NEEDS_APPROVAL,
@@ -110,6 +117,13 @@ def build_model() -> BaseChatModel:
 
 
 __all__ = [
+    "MAIN_THREAD",
+    "Answer",
+    "Say",
+    "FeedEvent",
+    "Waiting",
+    "feed_read",
+    "feed_write",
     "COMPACT_KEEP_TOKENS",
     "COMPACT_TRIGGER_TOKENS",
     "MEMORY_SAVE_TOKENS",

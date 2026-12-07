@@ -9,7 +9,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 
 from ..runtime import (
+    MAIN_THREAD,
+    Answer,
     ChatRequest,
+    FeedEvent,
+    Say,
+    Waiting,
+    waiting,
+    answer_problem,
     Event,
     IssueReport,
     Preferences,
@@ -47,6 +54,7 @@ from . import turns
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await startup(persist=True)
+    turns.open_feed(settings.feed_file)
     try:
         yield
     finally:
@@ -55,6 +63,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Charm agent", lifespan=lifespan)
+# How often an idle feed says it is still there. Pages reconnect after hearing nothing for a few of these.
+FEED_BEAT_SECONDS = 10
 
 
 def _lines(events: AsyncIterator[Event]) -> StreamingResponse:
@@ -65,18 +75,11 @@ def _lines(events: AsyncIterator[Event]) -> StreamingResponse:
     return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"cache-control": "no-store"})
 
 
-async def _one(event: Event) -> AsyncIterator[Event]:
-    yield event
-
-
-def _respond(thread_id: str, events: Callable[[], AsyncIterator[Event]]) -> StreamingResponse:
-    """Start a chat's turn and stream it. The turn runs on whether or not anyone is reading."""
+def _respond(opening: FeedEvent, events: Callable[[], AsyncIterator[Event]], check: turns.Check | None = None) -> StreamingResponse:
+    """Queue a turn of the one conversation and stream it once it runs. It runs whether or not anyone reads."""
     if not settings.has_api_key:
-        return _lines(_one({"type": "error", "message": f"{settings.api_key_name} is not set in .env.local"}))
-    turn = turns.start(thread_id, events)
-    if turn is None:
-        raise HTTPException(status_code=409, detail="This chat is still answering")
-    return _lines(turn.read())
+        raise HTTPException(status_code=503, detail=f"{settings.api_key_name} is not set in .env.local")
+    return _lines(turns.start(opening, events, check).read())
 
 
 @app.get("/files/{path:path}")
@@ -101,34 +104,55 @@ def harness() -> dict[str, object]:
 
 
 @app.post("/chat")
-async def chat(request: ChatRequest) -> StreamingResponse:
-    return _respond(request.thread_id, lambda: run_turn(request))
+async def chat(say: Say) -> StreamingResponse:
+    """Say something in the one conversation. Waits behind a turn still running, and answers "no" to
+    anything still waiting for approval when its turn comes."""
+    request = ChatRequest(thread_id=MAIN_THREAD, message=say.message, source=say.source)
+    return _respond({"type": "user", "text": say.message, "source": say.source}, lambda: run_turn(request))
 
 
-@app.get("/turn/{thread_id}")
-def read_turn(thread_id: str, since: int = 0) -> StreamingResponse:
-    """A chat's latest turn from event `since` on: still running, or finished while no page was open."""
-    turn = turns.find(thread_id)
-    if turn is None:
-        raise HTTPException(status_code=404, detail="No turn for this chat")
-    return _lines(turn.read(since))
+@app.post("/resume")
+async def resume(answer: Answer) -> StreamingResponse:
+    """Answer the approvals waiting in the one conversation, one decision each, in order, naming the calls
+    they are for. Refused, with nothing run, when those are no longer the calls waiting."""
+    request = ResumeRequest(thread_id=MAIN_THREAD, decisions=answer.decisions)
+    return _respond(
+        {"type": "resume", "decisions": list(answer.decisions)},
+        lambda: resume_turn(request),
+        lambda: answer_problem(MAIN_THREAD, list(answer.decisions), answer.ids),
+    )
 
 
-@app.post("/turn/{thread_id}/stop")
-def stop_turn(thread_id: str) -> dict[str, bool]:
-    return {"stopped": turns.stop(thread_id)}
+@app.get("/feed")
+def read_feed(since: int = 0, turns_back: int = 0) -> StreamingResponse:
+    """The conversation from event `since` on, then every new event as it happens, one JSON line each with
+    its place as "at". turns_back=N starts at the beginning of the last N turns instead."""
+    start = turns.feed.start_of_last(turns_back) if turns_back > 0 else since
+
+    async def lines() -> AsyncIterator[str]:
+        async for item in turns.feed.read(start, beat=FEED_BEAT_SECONDS):
+            # A blank line while nothing happens. A proxy can hide that the server went away; silence shows it.
+            yield "\n" if item is None else json.dumps({"at": item[0], **item[1]}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"cache-control": "no-store"})
+
+
+@app.get("/waiting")
+async def get_waiting() -> list[Waiting]:
+    """What the conversation waits on the person to answer, in order. Empty when nothing waits."""
+    return await waiting(MAIN_THREAD)
+
+
+@app.post("/stop")
+def stop_turn() -> dict[str, bool]:
+    return {"stopped": turns.stop()}
 
 
 @app.post("/report")
 def report(issue: IssueReport) -> dict[str, bool]:
-    if not file_report(issue):
+    if not file_report(issue.model_copy(update={"thread_id": MAIN_THREAD})):
         raise HTTPException(503, "Transcripts are off or could not be written, so the report was not saved.")
     return {"saved": True}
-
-
-@app.post("/resume")
-async def resume(request: ResumeRequest) -> StreamingResponse:
-    return _respond(request.thread_id, lambda: resume_turn(request))
 
 
 @app.get("/preferences")
@@ -234,7 +258,8 @@ async def open_browser(url: str = "") -> dict[str, str]:
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(app, host=settings.host, port=settings.port)
+    # Open pages keep reading the feed forever. Without a limit, shutdown would wait for them to leave.
+    uvicorn.run(app, host=settings.host, port=settings.port, timeout_graceful_shutdown=3)
 
 
 __all__ = ["app", "main"]

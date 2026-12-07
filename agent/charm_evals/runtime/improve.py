@@ -283,13 +283,14 @@ async def replay(patch: HarnessPatch, runner: ArmRunner, rules: GateRules = GATE
             rechecked=rechecked,
         )
 
-    # The scenarios the change is for go first. If it does not fix them, the verdict is reject
-    # whatever the others do, so they are not run: most proposals stop here, at a fraction of the cost.
+    # The scenarios the change is for go first. If one was scored and not fixed, the verdict is
+    # reject whatever the others do, so they are not run: most proposals stop here, at a fraction
+    # of the cost. Too many errors is not a verdict: the error share is judged over every scenario.
     origins = [i for i in ids if roles[i] == "origin"]
     base_trials, cand_trials = await both(origins, "")
     decision = decide(origins)
     skipped = [i for i in ids if i not in origins]
-    if skipped and decision["decision"] != "inconclusive" and all(s["verdict"] == "fixed" for s in decision["scenarios"]):
+    if skipped and all(s["verdict"] == "fixed" for s in decision["scenarios"]):
         more_base, more_cand = await both(skipped, "-rest")
         base_trials += more_base
         cand_trials += more_cand

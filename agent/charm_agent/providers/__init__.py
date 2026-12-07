@@ -40,6 +40,13 @@ from ..repo import (
     Answer,
     Say,
     FeedEvent,
+    NOTICED_FILE,
+    Inbox,
+    Note,
+    NoteEvent,
+    Triage,
+    Verdict,
+    remember_note,
     Waiting,
     feed_read,
     feed_write
@@ -65,6 +72,7 @@ from .calendar import (
 )
 from ._files import folder_file
 from ._page import hard_stop, is_coursework
+from .decisions import ask_json, decide
 from .clock import StampTurns, clock_text, session_clock
 from .compaction import SAVE_NOTE, NotesAsked, recording, with_save_note
 from .documents import document_tools, pdf_text
@@ -120,6 +128,15 @@ __all__ = [
     "Answer",
     "Say",
     "FeedEvent",
+    "ask_json",
+    "decide",
+    "NOTICED_FILE",
+    "Inbox",
+    "Note",
+    "NoteEvent",
+    "Triage",
+    "Verdict",
+    "remember_note",
     "Waiting",
     "feed_read",
     "feed_write",

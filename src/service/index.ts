@@ -69,7 +69,7 @@ export function step(messages: Message[], entry: Entry): Message[] {
     case "user": {
       // Approvals left waiting when the person said something new were answered no by it.
       const earlier = last?.role === "assistant" ? [...before, decide(last, last.tools.map(() => "reject"))] : messages;
-      const user: Message = { id: `u${entry.at}`, role: "user", text: entry.text, tools: [], pending: false, source: entry.source };
+      const user: Message = { id: `u${entry.at}`, role: "user", text: entry.text, tools: [], pending: false, source: entry.source, via: entry.via };
       return [...earlier, user, { id: `a${entry.at}`, role: "assistant", text: "", tools: [], pending: true }];
     }
     case "resume":

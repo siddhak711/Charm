@@ -43,7 +43,7 @@ class Feed:
 
     def start_of_last(self, turns: int) -> int:
         """Where the last `turns` turns begin: the place to start reading for a page that wants only those."""
-        starts = [i for i, event in enumerate(self.events) if event.get("type") == "user"]
+        starts = [i for i, event in enumerate(self.events) if event.get("type") in ("user", "note")]
         return starts[-turns] if 0 < turns <= len(starts) else 0
 
     async def read(self, since: int = 0, beat: float | None = None) -> AsyncIterator[tuple[int, dict[str, Any]] | None]:
@@ -122,6 +122,8 @@ class Turn:
 
 feed = Feed()
 _queue: list[Turn] = []
+# Turns started so far. Lets a caller that awaited something tell whether a turn began in the meantime.
+started = 0
 
 
 def open_feed(path: Path | None) -> None:
@@ -133,10 +135,17 @@ def open_feed(path: Path | None) -> None:
 def start(opening: FeedEvent, events: Callable[[], AsyncIterator[Event]], check: Check | None = None) -> Turn:
     """Queue a turn behind every turn not yet finished. `opening` goes into the feed when it begins. When
     its time comes, `check` can still refuse it: then the feed gets only a "refused" line."""
+    global started
     _queue[:] = [turn for turn in _queue if not turn.done]
     turn = Turn(opening, events, _queue[-1] if _queue else None, check)
     _queue.append(turn)
+    started += 1
     return turn
+
+
+def idle() -> bool:
+    """No turn is running or waiting to run."""
+    return all(turn.done for turn in _queue)
 
 
 def stop() -> bool:

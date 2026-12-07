@@ -10,6 +10,7 @@ export function fileUrl(path: string): string {
 
 type AgentEvent =
   | { type: "user"; text: string; source: "web" | "imessage" }
+  | { type: "note"; source: string; sender: string; title: string; verdict: string }
   | { type: "resume"; decisions: Decision[] }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; input: string }
@@ -37,6 +38,9 @@ function toStep(event: AgentEvent): Step {
     }
     case "tool_result":
       return { type: "result", id: event.id, output: event.output };
+    case "note":
+      // Starts a turn like a message does, shown as what arrived rather than as something the person said.
+      return { type: "user", text: [event.sender, event.title].filter(Boolean).join(": ") || "Something arrived", source: "note", via: event.source };
     default:
       return event;
   }

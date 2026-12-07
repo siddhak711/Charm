@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -145,8 +145,45 @@ class RefusedEvent(TypedDict):
     message: str
 
 
+# What the gatekeeper decides for a note. ignore: drop it. remember: keep it where the agent can look it up,
+# with no turn. act: a turn that handles it quietly. wake: a turn that tells the person.
+Verdict = Literal["ignore", "remember", "act", "wake"]
+
+
+class Note(BaseModel):
+    """Something that happened, dropped into the inbox: a new email, a text to the person, a reminder coming due.
+    `source` names what sent it ("gmail", "messages", "clock")."""
+
+    source: str = Field(min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_-]*$")
+    text: str = Field(min_length=1, max_length=20_000)
+    sender: str = Field(default="", max_length=500)
+    title: str = Field(default="", max_length=500)
+
+
+class Triage(TypedDict):
+    """The gatekeeper's decision on one note, kept with the note so its calls can be graded later.
+    by: "rule" (no model), "jev", "haiku" (Jev unsure or unreachable), or "fallback" (no model answered)."""
+
+    verdict: Verdict
+    by: Literal["rule", "jev", "haiku", "fallback"]
+    reason: str
+    # What each model said: probabilities, and in shadow mode Haiku's verdict beside Jev's.
+    detail: dict[str, Any]
+    cost: float
+
+
+class NoteEvent(TypedDict):
+    """A turn that starts with a note from the inbox, not with something the person said."""
+
+    type: Literal["note"]
+    source: str
+    sender: str
+    title: str
+    verdict: Verdict
+
+
 # One line of the conversation's feed: every turn, from what started it to its end, and refused answers.
-FeedEvent = UserEvent | ResumeEvent | Event | EndEvent | RefusedEvent
+FeedEvent = UserEvent | NoteEvent | ResumeEvent | Event | EndEvent | RefusedEvent
 
 
 class Waiting(TypedDict):
@@ -224,12 +261,26 @@ class Settings:
     archive_dir: Path = Path("~/.charm/archive")
     # The one conversation as the person saw it, every turn's events, one JSON line each.
     feed_file: Path = Path("~/.charm/feed.jsonl")
+    # Notes of things that happened, kept until the conversation has dealt with them. One SQLite file.
+    inbox_db: Path = Path("~/.charm/inbox.db")
+    # The gatekeeper: a decision model first, then a Haiku model for notes it is unsure about.
+    gate_model: str = "typesafe/jev-1.14"
+    gate_fallback_model: str = "anthropic/claude-haiku-5.5"
+    # How sure the decision model must be of its verdict to be taken without asking Haiku.
+    gate_sure: float = 0.8
+    # Shadow mode: Haiku also judges every note the decision model was sure about, and both are kept, so
+    # the two can be compared on real notes before the cheaper one is trusted alone.
+    gate_shadow: bool = True
 
 
 __all__ = [
     "MAIN_THREAD",
     "Answer",
     "ApprovalEvent",
+    "Note",
+    "NoteEvent",
+    "Triage",
+    "Verdict",
     "ChatRequest",
     "EndEvent",
     "FeedEvent",

@@ -72,10 +72,18 @@ from ..providers import (
     Answer,
     Say,
     FeedEvent,
+    NOTICED_FILE,
+    Inbox,
+    Note,
+    NoteEvent,
+    Triage,
+    Verdict,
+    remember_note,
     Waiting,
     feed_read,
     feed_write
 )
+from .gate import note_message, triage
 from .compaction import HISTORY_DIR, OPEN_LOOPS, pinned_notes, summarizer
 from .bypass import approval_problem, asks_anyway
 from .files import FilesFolder
@@ -114,6 +122,8 @@ MEMORY_PROMPT = (
     " Other chats write here too: read a note again right before changing it, and edit it rather than replace"
     " it. Record only what has already happened, never what you are about to say or do. Do not store numbers"
     " that change, such as a GPA or a balance: store where to find them, like the site and course numbers."
+    f" /memory/{NOTICED_FILE} lists mail and messages that arrived for the user and were kept without a"
+    " turn; search it when they ask about something that came in."
 )
 OPEN_LOOPS_PROMPT = (
     f" {OPEN_LOOPS} is your list of open loops, and it is shown to you with every message, however long this"
@@ -306,6 +316,15 @@ __all__ = [
     "Answer",
     "Say",
     "FeedEvent",
+    "note_message",
+    "triage",
+    "NOTICED_FILE",
+    "Inbox",
+    "Note",
+    "NoteEvent",
+    "Triage",
+    "Verdict",
+    "remember_note",
     "Waiting",
     "feed_read",
     "feed_write",

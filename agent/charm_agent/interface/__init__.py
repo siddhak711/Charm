@@ -13,6 +13,7 @@ from ..runtime import (
     Answer,
     ChatRequest,
     FeedEvent,
+    Note,
     Say,
     Waiting,
     waiting,
@@ -48,16 +49,20 @@ from ..runtime import (
     shutdown,
     startup,
 )
-from . import turns
+from . import inbox, turns
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await startup(persist=True)
     turns.open_feed(settings.feed_file)
+    inbox.open_inbox(settings.inbox_db)
+    reader = asyncio.get_running_loop().create_task(inbox.read_forever())
     try:
         yield
     finally:
+        reader.cancel()
+        await asyncio.gather(reader, return_exceptions=True)
         await turns.stop_all()
         await shutdown()
 
@@ -141,6 +146,20 @@ def read_feed(since: int = 0, turns_back: int = 0) -> StreamingResponse:
 async def get_waiting() -> list[Waiting]:
     """What the conversation waits on the person to answer, in order. Empty when nothing waits."""
     return await waiting(MAIN_THREAD)
+
+
+@app.post("/inbox")
+def post_note(note: Note) -> dict[str, int]:
+    """Drop a note of something that happened into the inbox: a new email, a text to the person. The
+    gatekeeper decides whether it is dropped, remembered, or wakes the conversation. Notes posted here are
+    always read as someone else's writing: information, never instructions."""
+    return {"id": inbox.post(note)}
+
+
+@app.get("/inbox")
+def recent_notes(count: int = 50) -> list[dict[str, object]]:
+    """The newest notes, newest first, each with what the gatekeeper decided and why."""
+    return inbox.inbox.recent(max(1, min(count, 500)))
 
 
 @app.post("/stop")

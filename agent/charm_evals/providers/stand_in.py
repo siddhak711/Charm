@@ -89,21 +89,20 @@ def _show(calls: Any) -> str:
 def world_messages(version: DirectorVersion, cassette: tuple[Recorded, ...], given: list[tuple[str, dict[str, Any], str]], name: str, arguments: dict[str, Any]) -> list[Any]:
     """The recording, then each earlier answer as its own block, then the call. The next call
     repeats all of it but the call, so its prefix comes from the cache."""
-    from langchain_core.messages import HumanMessage, SystemMessage
-
     recorded = _show([(c.name, c.input, c.output) for c in cassette]) or "(nothing recorded)"
     answers = [_text_block(f"\n\n{_show([g])}") for g in given] or [_text_block("\n(none)")]
     answers[-1] = _text_block(answers[-1]["text"], cache=bool(given))
     return [
-        SystemMessage(version.world + _FIDELITY_WORLD),
-        HumanMessage(
-            [
+        {"role": "system", "content": version.world + _FIDELITY_WORLD},
+        {
+            "role": "user",
+            "content": [
                 _text_block(f"<recording>\n{recorded}\n</recording>", cache=True),
                 _text_block("\n\n<earlier_answers>"),
                 *answers,
                 _text_block(f"\n</earlier_answers>\n\n<call tool={name!r}>\n{json.dumps(arguments, ensure_ascii=False, default=str)}\n</call>"),
-            ]
-        ),
+            ],
+        },
     ]
 
 
@@ -166,18 +165,17 @@ async def say(persona: str, recorded: tuple[str, ...], conversation: str, versio
     lessons = "\n".join(f"- {lesson['text']}" for lesson in version.lessons[-_LESSONS_CAP:])
     chats = _examples(pool, recorded)
     extra = (f"\n\n<lessons>\n{lessons}\n</lessons>" if lessons else "") + (f"\n\n<similar_real_chats>\n{chats}\n</similar_real_chats>" if chats else "")
-    from langchain_core.messages import HumanMessage, SystemMessage
-
     # Everything before the conversation is the same on every turn of one replay: a cache point.
     move = await _model(_SAY).ainvoke(
         [
-            SystemMessage(version.user + _FIDELITY_USER),
-            HumanMessage(
-                [
+            {"role": "system", "content": version.user + _FIDELITY_USER},
+            {
+                "role": "user",
+                "content": [
                     _text_block(f"<user>\n{persona}\n</user>\n\n<recorded_messages>\n{turns}\n</recorded_messages>{extra}", cache=True),
                     _text_block(f"\n\n<conversation>\n{conversation}\n</conversation>"),
-                ]
-            ),
+                ],
+            },
         ],
         config=config,
     )

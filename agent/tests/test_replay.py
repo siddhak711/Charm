@@ -429,7 +429,7 @@ class Recording(unittest.TestCase):
 
         cassette = (Recorded("gmail_search", {"q": "acme"}, "x" * 50),)
         first = [("gmail_read", {"id": "1"}, "made up one")]
-        blocks = lambda given, name: world_messages(built_in(), cassette, given, name, {})[1].content
+        blocks = lambda given, name: world_messages(built_in(), cassette, given, name, {})[1]["content"]
         before = blocks(first, "gmail_read")
         after = blocks([*first, ("gmail_read", {"id": "2"}, "made up two")], "calendar_list")
         marked = [n for n, b in enumerate(before) if "cache_control" in b]

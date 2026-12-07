@@ -35,8 +35,11 @@ const TONE: Record<string, string> = {
   proposing: "live",
 };
 
+// Statuses whose stored name reads wrong to a person.
+const LABEL: Record<string, string> = { needs_you: "unsuccessful" };
+
 function Tag({ value, label }: { value: string; label?: string }) {
-  return <span className={`tag ${TONE[value] ?? ""}`}>{label ?? value.replace(/_/g, " ")}</span>;
+  return <span className={`tag ${TONE[value] ?? ""}`}>{label ?? LABEL[value] ?? value.replace(/_/g, " ")}</span>;
 }
 
 // A card that opens and closes. `open` from outside wins until the person toggles it.

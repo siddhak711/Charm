@@ -74,7 +74,13 @@ async def read_forever() -> None:
     _arrived = asyncio.Event()
     while True:
         _arrived.clear()
-        for note in inbox.open():
+        try:
+            notes = inbox.open()
+        except Exception:  # Boundary: the inbox file could not be read. Try again rather than stop for good.
+            _log.exception("could not read the inbox")
+            await asyncio.sleep(RETRY_SECONDS)
+            continue
+        for note in notes:
             try:
                 await handle(note)
             except Exception:  # Boundary: one bad note must not stop the inbox. It is tried again, then given up on.

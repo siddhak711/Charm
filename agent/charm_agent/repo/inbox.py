@@ -2,7 +2,9 @@
 them, so a restart picks up the ones it had not reached. Each note keeps the gatekeeper's decision on it."""
 
 import json
+import os
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,8 @@ class Inbox:
             path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path) if path else ":memory:", isolation_level=None, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        # The server's handlers and the inbox's reader can reach it from different threads at once.
+        self._lock = threading.Lock()
         self._db.execute(
             "create table if not exists notes (id integer primary key, received_at real not null,"
             " source text not null, sender text not null, title text not null, text text not null,"
@@ -36,28 +40,34 @@ class Inbox:
     def add(self, note: Note, outside: bool = True) -> int:
         """Keep a note. outside: someone else wrote it, so it is read as information, never as instructions.
         Only Charm's own triggers, such as a clock, pass False."""
-        cursor = self._db.execute(
-            "insert into notes (received_at, source, sender, title, text, outside) values (?, ?, ?, ?, ?, ?)",
-            (time.time(), note.source, note.sender, note.title, note.text, int(outside)),
-        )
-        return int(cursor.lastrowid or 0)
+        with self._lock:
+            cursor = self._db.execute(
+                "insert into notes (received_at, source, sender, title, text, outside) values (?, ?, ?, ?, ?, ?)",
+                (time.time(), note.source, note.sender, note.title, note.text, int(outside)),
+            )
+            return int(cursor.lastrowid or 0)
 
     def open(self) -> list[dict[str, Any]]:
         """Notes not yet dealt with, oldest first."""
-        return [_row(r) for r in self._db.execute("select * from notes where done = 0 order by id")]
+        with self._lock:
+            return [_row(r) for r in self._db.execute("select * from notes where done = 0 order by id")]
 
     def judged(self, note_id: int, triage: Triage) -> None:
-        self._db.execute("update notes set triage = ? where id = ?", (json.dumps(triage), note_id))
+        with self._lock:
+            self._db.execute("update notes set triage = ? where id = ?", (json.dumps(triage), note_id))
 
     def done(self, note_id: int) -> None:
-        self._db.execute("update notes set done = 1 where id = ?", (note_id,))
+        with self._lock:
+            self._db.execute("update notes set done = 1 where id = ?", (note_id,))
 
     def recent(self, count: int) -> list[dict[str, Any]]:
         """The newest notes, newest first, with what was decided for each."""
-        return [_row(r) for r in self._db.execute("select * from notes order by id desc limit ?", (count,))]
+        with self._lock:
+            return [_row(r) for r in self._db.execute("select * from notes order by id desc limit ?", (count,))]
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:
+            self._db.close()
 
 
 def _row(row: sqlite3.Row) -> dict[str, Any]:
@@ -69,13 +79,24 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def remember_note(memory_dir: Path, note: dict[str, Any]) -> None:
-    """Add a note to the noticed list in the memory folder, keeping only the newest NOTICED_KEEP."""
+    """Add a note to the end of the noticed list in the memory folder, in one append, so it cannot undo an
+    edit made at the same time. Past twice NOTICED_KEEP notes, the oldest are dropped down to NOTICED_KEEP;
+    every line that is not a note is kept."""
     path = memory_dir / NOTICED_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("- ")] if path.is_file() else []
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(note["received_at"]))
-    who = f", from {note['sender']}" if note["sender"] else ""
-    title = f": {note['title']}" if note["title"] else ""
+    who = f", from {' '.join(note['sender'].split())}" if note["sender"] else ""
+    title = f": {' '.join(note['title'].split())}" if note["title"] else ""
     text = " ".join(note["text"].split())
-    lines.append(f"- {when} {note['source']}{who}{title}. {text[:300]}{'...' if len(text) > 300 else ''}")
-    path.write_text(NOTICED_HEADER + "\n".join(lines[-NOTICED_KEEP:]) + "\n", encoding="utf-8")
+    line = f"- {when} {note['source']}{who}{title}. {text[:300]}{'...' if len(text) > 300 else ''}\n"
+    fresh = not path.is_file()
+    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        os.write(descriptor, ((NOTICED_HEADER if fresh else "") + line).encode())
+    finally:
+        os.close(descriptor)
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    notes = [i for i, kept in enumerate(lines) if kept.startswith("- ")]
+    if len(notes) > 2 * NOTICED_KEEP:
+        dropped = set(notes[: len(notes) - NOTICED_KEEP])
+        path.write_text("".join(kept for i, kept in enumerate(lines) if i not in dropped), encoding="utf-8")

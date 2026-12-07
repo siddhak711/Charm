@@ -123,7 +123,7 @@ MEMORY_PROMPT = (
     " it. Record only what has already happened, never what you are about to say or do. Do not store numbers"
     " that change, such as a GPA or a balance: store where to find them, like the site and course numbers."
     f" /memory/{NOTICED_FILE} lists mail and messages that arrived for the user and were kept without a"
-    " turn; search it when they ask about something that came in."
+    " turn; search it when they ask about something that came in. Charm adds to it: leave it unedited."
 )
 OPEN_LOOPS_PROMPT = (
     f" {OPEN_LOOPS} is your list of open loops, and it is shown to you with every message, however long this"

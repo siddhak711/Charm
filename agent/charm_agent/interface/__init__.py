@@ -149,7 +149,7 @@ async def get_waiting() -> list[Waiting]:
 
 
 @app.post("/inbox")
-def post_note(note: Note) -> dict[str, int]:
+async def post_note(note: Note) -> dict[str, int]:
     """Drop a note of something that happened into the inbox: a new email, a text to the person. The
     gatekeeper decides whether it is dropped, remembered, or wakes the conversation. Notes posted here are
     always read as someone else's writing: information, never instructions."""
@@ -157,7 +157,7 @@ def post_note(note: Note) -> dict[str, int]:
 
 
 @app.get("/inbox")
-def recent_notes(count: int = 50) -> list[dict[str, object]]:
+async def recent_notes(count: int = 50) -> list[dict[str, object]]:
     """The newest notes, newest first, each with what the gatekeeper decided and why."""
     return inbox.inbox.recent(max(1, min(count, 500)))
 

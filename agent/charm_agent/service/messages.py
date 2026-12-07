@@ -223,4 +223,39 @@ def messages_search(query: str, person: str = "", limit: int = 30) -> str:
     return "\n".join(out) if out else f"No messages contain {query!r}."
 
 
-MESSAGES_TOOLS = [messages_chats, messages_read, messages_search]
+_CODE_WORDS = re.compile(r"code|passcode|pin|verif|one[- ]time|otp|mfa|2fa|sign[- ]?in|log[- ]?in", re.IGNORECASE)
+_CODE = re.compile(r"(?<![\d.,:/$-])\d{4,8}(?![\d.,:/%-]\d)")
+_CODE_MINUTES = 15  # The longest any sign-in code lasts. Older ones have expired.
+
+
+def sign_in_codes(rows: Iterator[tuple[int, datetime, str, str]], now: datetime, minutes: int) -> list[str]:
+    """Sign-in codes texted within the last `minutes`, newest first, each with when it came and its age."""
+    since = now - timedelta(minutes=minutes)
+    found = []
+    for _, when, sender, text in rows:
+        if when < since:
+            break  # Rows come newest first: everything after this is older still.
+        codes = _CODE.findall(text) if sender != "Me" and _CODE_WORDS.search(text) else []
+        if codes:
+            age = max(0, int((now - when).total_seconds() // 60))
+            found.append(f"{', '.join(codes)} from {sender} at {when:%H:%M} ({age} min ago): {text[:160]}")
+    return found
+
+
+def messages_codes(minutes: int = 5) -> str:
+    """Sign-in codes (Duo, verification, one-time passcodes) texted to the user in the last `minutes`
+    (at most 15), newest first, each with the time it came. Call it right after the site sends a code and
+    type the newest one. Older codes have expired and are never listed."""
+    minutes = max(1, min(int(minutes), _CODE_MINUTES))
+    now = datetime.now().astimezone()
+    try:
+        with _reading() as db:
+            found = sign_in_codes(_Reader(db).rows(), now, minutes)
+    except sqlite3.Error as error:
+        return _unreadable(error)
+    if not found:
+        return f"No sign-in code has come in the last {minutes} minutes ({now:%H:%M} now). Wait a little and call again."
+    return f"Now {now:%H:%M}. Newest first:\n" + "\n".join(found)
+
+
+MESSAGES_TOOLS = [messages_chats, messages_read, messages_search, messages_codes]

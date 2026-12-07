@@ -172,8 +172,12 @@ class VaultSites(unittest.TestCase):
 class AutoApprove(unittest.TestCase):
     """runtime._stream answers a batch of approvals itself in bypass mode, unless one of them still asks."""
 
-    def run_turn(self, pauses: list[dict], on: bool) -> tuple[list[dict], list]:
+    def run_turn(self, pauses: list[dict], on: bool, problems: dict[str, str] | None = None) -> tuple[list[dict], list]:
         inputs: list = []
+        problems = problems or {}
+
+        async def problem(name, raw, thread_id):
+            return problems.get(json.loads(raw).get("description", name), "")
 
         async def once(graph_input, thread_id, out):
             inputs.append(graph_input)
@@ -191,8 +195,23 @@ class AutoApprove(unittest.TestCase):
             mock.patch.object(runtime, "_stream_once", once),
             mock.patch.object(runtime, "read_preferences", lambda: prefs),
             mock.patch.object(runtime, "_trace", lambda *a: True),
+            mock.patch.object(runtime, "approval_problem", problem),
         ):
             return asyncio.run(drain()), inputs
+
+    def test_a_broken_call_is_refused_without_asking_the_user(self):
+        events, inputs = self.run_turn([self.PAY], on=False, problems={"Pay $5": "Error: control [86] is gone"})
+        self.assertEqual([e.get("text") for e in events], ["working", "done"])
+        self.assertEqual(inputs[1].resume["decisions"], [{"type": "reject", "message": "Error: control [86] is gone"}])
+
+    def test_only_the_working_calls_of_a_batch_are_shown_and_the_broken_one_is_put_back(self):
+        runtime._held_reasons.clear()
+        events, inputs = self.run_turn([self.PAY, self.SEND], on=False, problems={"Pay $5": "Error: bad"})
+        self.assertEqual(events[-1], self.SEND)
+        self.assertEqual(len(inputs), 1)
+        answer = runtime._answer("t", ["approve"])
+        self.assertEqual(answer.resume["decisions"], [{"type": "reject", "message": "Error: bad"}, {"type": "approve"}])
+        self.assertNotIn("t", runtime._held_reasons)
 
     PAY = {"type": "approval", "id": "1", "name": "browser_confirm_action", "input": json.dumps({"description": "Pay $5", "label": "Pay"})}
     SEND = {"type": "approval", "id": "2", "name": "GMAIL_SEND_EMAIL", "input": json.dumps({"to": "a@b.co"})}
@@ -222,6 +241,37 @@ class AutoApprove(unittest.TestCase):
             events, inputs = self.run_turn([self.PAY, self.SEND], on=True)
         self.assertEqual(events[-2:], [self.PAY, self.SEND])
         self.assertEqual(len(inputs), 1)
+
+
+
+class ApprovalProblems(unittest.TestCase):
+    """bypass.approval_problem: a call that cannot work is caught before the user is asked."""
+
+    def check(self, name, args):
+        return asyncio.run(bypass.approval_problem(name, json.dumps(args), "t"))
+
+    def test_a_secret_of_a_kind_the_vault_does_not_take_is_refused_with_the_kinds(self):
+        said = self.check("request_secret", {"label": "Visa", "kind": "card", "domain": "shop.example.com"})
+        self.assertIn("password, api_key, other", said)
+        self.assertEqual(self.check("request_secret", {"label": "GitHub", "kind": "password", "domain": "github.com"}), "")
+        self.assertIn("not a website", self.check("request_secret", {"label": "GitHub", "kind": "password", "domain": "github"}))
+
+    def test_confirm_needs_element_or_url(self):
+        with mock.patch("charm_agent.providers.browser._browser", None):
+            self.assertIn("not both and not neither", self.check("browser_confirm_action", {"description": "Pay"}))
+            self.assertIn("not running", self.check("browser_confirm_action", {"description": "Pay", "element": "3", "label": "Pay"}))
+            self.assertEqual(self.check("browser_confirm_action", {"description": "Open", "url": "https://a.example/x"}), "")
+
+    def test_confirm_on_a_stale_control_is_refused(self):
+        browser = mock.Mock()
+        browser.check_confirm = mock.AsyncMock(return_value="Error: control [86] is not on the page now.")
+        with mock.patch("charm_agent.providers.browser._browser", browser):
+            said = self.check("browser_confirm_action", {"description": "Sign in", "element": "86", "label": "Next"})
+        self.assertIn("not on the page", said)
+        browser.check_confirm.assert_awaited_once_with("t", "Sign in", "86", "Next", "")
+
+    def test_other_tools_are_never_judged(self):
+        self.assertEqual(self.check("GMAIL_SEND_EMAIL", {}), "")
 
 
 if __name__ == "__main__":

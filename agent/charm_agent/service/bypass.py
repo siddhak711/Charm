@@ -7,8 +7,8 @@ coursework, or asks for a secret (a form the user fills in, so nothing can answe
 import json
 from typing import Any
 
-from ..providers import GMAIL_NEEDS_APPROVAL, browser_page_url, hard_stop, is_coursework
-from .vault import SECRET_TOOL
+from ..providers import GMAIL_NEEDS_APPROVAL, browser_confirm_problem, browser_page_url, hard_stop, is_coursework
+from .vault import SECRET_TOOL, VaultError, check_request
 
 # LinkedIn tools that send a message to someone.
 _LINKEDIN_SENDS = {"send_message", "reply_to_conversation"}
@@ -45,3 +45,18 @@ def asks_anyway(name: str, raw_args: Any, thread_id: str) -> str | None:
         said = f"{args.get('description', '')} {args.get('label', '')}"
         return hard_stop(said, str(args.get("url") or "") or browser_page_url(thread_id))
     return None
+
+
+async def approval_problem(name: str, raw_args: Any, thread_id: str) -> str:
+    """Why this approval request cannot work as given, so the user is not asked to approve it: "" if it can.
+    A broken call answers itself as rejected, with this reason, and the agent fixes its call."""
+    args = _args(raw_args)
+    if name == SECRET_TOOL:
+        try:
+            check_request(*(str(args.get(key) or "") for key in ("label", "kind", "domain")))
+        except VaultError as error:
+            return f"Error: not asked. {error}"
+        return ""
+    if name == "browser_confirm_action":
+        return await browser_confirm_problem(thread_id, args)
+    return ""

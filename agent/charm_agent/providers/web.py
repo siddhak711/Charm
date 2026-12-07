@@ -239,10 +239,28 @@ def _download(url: str) -> tuple[str, str]:
 _pages: OrderedDict[str, tuple[str, str]] = OrderedDict()  # Address -> (final address, text). For reading on without fetching again.
 
 
+# Search engines' result pages: they answer an automated read with an empty page or a bot challenge.
+_SEARCH_PAGES = re.compile(
+    r"^(www\.|html\.|lite\.)?(google\.[a-z.]+/search|bing\.com/search|duckduckgo\.com/(html|lite)?/?\?|"
+    r"search\.yahoo\.com/search)"
+)
+
+
+def search_engine_page(url: str) -> bool:
+    """Whether the address is a search engine's results page."""
+    parts = urlsplit(url if "://" in url else "https://" + url)
+    return bool(_SEARCH_PAGES.match(f"{parts.netloc.lower()}{parts.path}{'?' if parts.query else ''}"))
+
+
 def read_page(url: str, offset: int = 0) -> str:
     url = url.strip()
     if "://" not in url:
         url = "https://" + url
+    if search_engine_page(url):
+        return (
+            "Error: search engine result pages block automated reads, so this returns nothing useful. Use"
+            " web_search if you have it, or fetch the site you are looking for directly."
+        )
     key = urldefrag(url)[0]
     if key not in _pages or offset <= 0:
         try:
@@ -319,7 +337,12 @@ def search_web(query: str) -> str:
     except urllib.error.HTTPError as error:
         said = error.read(300).decode(errors="replace")
         if error.code in (401, 402, 403, 404):
-            return f"Error: web search is not set up on this account ({error.code}: {said}). Retrying will not help: use the browser on a search page instead."
+            return (
+                f"Error: web search is not working: the search service refused the request ({error.code}: {said})."
+                f" The search model is {settings.search_model}. Retrying will not help, and search engine pages"
+                " (Google, Bing, DuckDuckGo) block automated reads. Fetch sites you know directly, or tell the user"
+                " web search needs fixing."
+            )
         return f"Error: the search service answered {error.code}: {said}"
     except Exception as error:  # Boundary: an outside service.
         return f"Error: the search did not run: {error}"

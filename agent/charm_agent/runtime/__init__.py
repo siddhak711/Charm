@@ -59,6 +59,7 @@ from ..service import (
     linkedin_signed_in,
     open_linkedin,
     Preferences,
+    approval_problem,
     asks_anyway,
     read_preferences,
     resume_input,
@@ -342,6 +343,22 @@ def _search_events(chunk: AIMessage, seen: set[str]) -> list[Event]:
     return events
 
 
+def failure_reply(error: BaseException, done: list[str]) -> str:
+    """What the user reads when a turn fails: what happened, in plain words, and what was done before it."""
+    names = " ".join(type(e).__name__ for e in (error, error.__cause__, error.__context__) if e is not None)
+    if "Timeout" in names or isinstance(error, TimeoutError):
+        what = "A service I was waiting on took too long to answer, even after retrying, so I had to stop."
+    else:
+        what = f"Something went wrong and I had to stop ({type(error).__name__})."
+    if not done:
+        return f"\n\n{what} Nothing was done yet. Ask again and I will start over."
+    counted: dict[str, int] = {}
+    for name in done:
+        counted[name] = counted.get(name, 0) + 1
+    steps = ", ".join(f"{name} x{count}" if count > 1 else name for name, count in counted.items())
+    return f"\n\n{what} Before that I ran: {steps}. Ask me to continue and I will pick up from there."
+
+
 def _cause_chain(error: BaseException) -> str:
     """Every exception behind a failure, with the address each was talking to when it knows one:
     a bare "ReadTimeout" names no service."""
@@ -451,6 +468,16 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
             yield event
         if not pauses:
             return
+        # A call that cannot work as given is answered here, rejected with the reason, and never shown.
+        reasons = [await approval_problem(p["name"], p["input"], thread_id) for p in pauses]
+        if all(reasons):
+            for pause, reason in zip(pauses, reasons, strict=True):
+                _trace(thread_id, {"type": "refused", "id": pause["id"], "name": pause["name"], "reason": reason})
+            graph_input = resume_input(["reject"] * len(pauses), reasons)
+            continue
+        if any(reasons):
+            _held_reasons[thread_id] = reasons
+            pauses = [p for p, reason in zip(pauses, reasons, strict=True) if not reason]
         auto = read_preferences().bypass and all(
             p["type"] == "approval" and asks_anyway(p["name"], p["input"], thread_id) is None for p in pauses
         )
@@ -462,7 +489,21 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
         for pause in pauses:
             _trace(thread_id, {**pause, "args": _args(dict(pause))})
         _trace(thread_id, {"type": "decisions", "decisions": ["approve"] * len(pauses), "bypass": True})
-        graph_input = resume_input(["approve"] * len(pauses))
+        graph_input = _answer(thread_id, ["approve"] * len(pauses))
+
+
+# thread -> the reasons a paused batch's broken calls were refused, "" for each one the user was shown.
+_held_reasons: dict[str, list[str]] = {}
+
+
+def _answer(thread_id: str, decisions: list[Any]) -> Any:
+    """The resume input for the user's decisions on the calls they were shown, with the broken calls held back
+    from them put back in their places as rejected."""
+    reasons = _held_reasons.pop(thread_id, None)
+    if not reasons:
+        return resume_input(decisions)
+    given = iter(decisions)
+    return resume_input([next(given, "reject") if not reason else "reject" for reason in reasons], reasons)
 
 
 async def _stream_once(graph_input: Any, thread_id: str, pauses: list[Event]) -> AsyncIterator[Event]:
@@ -470,6 +511,7 @@ async def _stream_once(graph_input: Any, thread_id: str, pauses: list[Event]) ->
     config = {"configurable": {"thread_id": thread_id}}
     searches: set[str] = set()
     calls: list[tuple[str, str]] = []  # (id, name) of every tool call this turn, for matching approvals
+    done: list[str] = []  # Names of every tool called this turn, for the reply if the turn fails.
     _close_secret_requests(thread_id)
     try:
         async for mode, data in _agent.astream(graph_input, config=config, stream_mode=["messages", "updates"]):
@@ -508,11 +550,14 @@ async def _stream_once(graph_input: Any, thread_id: str, pauses: list[Event]) ->
                         for call in message.tool_calls:
                             call_id = call["id"] or ""
                             calls.append((call_id, call["name"]))
+                            done.append(call["name"])
                             yield {"type": "tool", "id": call_id, "name": call["name"], "input": _as_text(call["args"])}
                     elif isinstance(message, ToolMessage):
                         yield {"type": "tool_result", "id": message.tool_call_id, "output": _as_text(message.content)}
     except Exception as error:  # Boundary: report every failure to the client as an event.
         _log.exception("turn failed in %s", thread_id)
+        # The user always gets a reply, even when the model or a tool never answered.
+        yield {"type": "text", "text": failure_reply(error, done)}
         yield {"type": "error", "message": f"{type(error).__name__}: {error}", "detail": _cause_chain(error)}
 
 
@@ -536,6 +581,7 @@ def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
     """Stream one turn: text as it is written, each tool call and result, and any approval requests.
     A new message is where a newly promoted harness version takes over."""
     _follow_harness()
+    _held_reasons.pop(request.thread_id, None)
     _trace_session(request.thread_id)
     _trace(request.thread_id, {"type": "user", "text": request.message})
     return _traced(_stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id), request.thread_id)
@@ -550,7 +596,7 @@ def file_report(report: IssueReport) -> bool:
 def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
     """Continue a turn that paused for approval."""
     _trace(request.thread_id, {"type": "decisions", "decisions": list(request.decisions)})
-    return _traced(_stream(resume_input(request.decisions), request.thread_id), request.thread_id)
+    return _traced(_stream(_answer(request.thread_id, list(request.decisions)), request.thread_id), request.thread_id)
 
 
 __all__ = [

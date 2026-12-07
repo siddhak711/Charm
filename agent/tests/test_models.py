@@ -234,7 +234,9 @@ class Search(unittest.TestCase):
         refused = web.urllib.error.HTTPError("u", 404, "Not Found", {}, io.BytesIO(b"restricted to BYOK"))
         with self.setting("openrouter:x/y"), mock.patch.object(web.urllib.request, "urlopen", side_effect=refused):
             said = web.search_web("q")
-        self.assertIn("not set up", said)
+        self.assertIn("not working", said)
+        self.assertIn("block automated reads", said)
+        self.assertNotIn("use the browser on a search page", said)
         self.assertIn("Retrying will not help", said)
 
 

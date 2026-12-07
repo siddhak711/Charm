@@ -18,6 +18,15 @@ DEFAULT_PROMPT = (
     "Keep replies short unless asked for detail."
 )
 
+
+def haiku_only(name: str) -> str:
+    """This project runs on Claude Haiku alone: Sonnet and Opus cost 20 to 40 times as much, and
+    a setting that names one stops the program instead of quietly spending."""
+    if "haiku" not in name.lower():
+        raise RuntimeError(f"{name!r} is not a Haiku model. This project uses Claude Haiku only.")
+    return name
+
+
 def _harness(root: Path) -> tuple[str, str]:
     """(version, prompt overlay) of the harness the agent runs. CHARM_HARNESS_VERSION picks one
     (replays use this to test a candidate); otherwise the version named in <root>/active, which
@@ -48,7 +57,7 @@ _HARNESS_VERSION, _OVERLAY = _harness(_HARNESS_DIR)
 _BASE_PROMPT = os.environ.get("CHARM_AGENT_SYSTEM_PROMPT", DEFAULT_PROMPT)
 
 # The agent works on Claude Haiku 5.5 through OpenRouter, as do grading and review (charm_evals, charm_improve).
-_MODEL = os.environ.get("CHARM_AGENT_MODEL", "openrouter:anthropic/claude-haiku-5.5")
+_MODEL = haiku_only(os.environ.get("CHARM_AGENT_MODEL", "openrouter:anthropic/claude-haiku-5.5"))
 # Each model service reads its own key: openrouter:<vendor>/<model> needs OpenRouter's, everything else Anthropic's.
 _KEY_NAME = "OPENROUTER_API_KEY" if _MODEL.startswith("openrouter:") else "ANTHROPIC_API_KEY"
 
@@ -61,7 +70,7 @@ settings = Settings(
     has_api_key=bool(os.environ.get(_KEY_NAME)),
     api_key_name=_KEY_NAME,
     openrouter_api_key=os.environ.get("OPENROUTER_API_KEY", ""),
-    search_model=os.environ.get("CHARM_AGENT_SEARCH_MODEL", "anthropic/claude-haiku-5.5"),
+    search_model=haiku_only(os.environ.get("CHARM_AGENT_SEARCH_MODEL", "anthropic/claude-haiku-5.5")),
     browser_profile=Path(os.environ.get("CHARM_AGENT_BROWSER_PROFILE", "~/.charm/browser-profile")).expanduser(),
     browser=os.environ.get("CHARM_AGENT_BROWSER", ""),
     browser_visible=os.environ.get("CHARM_AGENT_BROWSER_VISIBLE", "") not in ("", "0", "false"),

@@ -90,6 +90,18 @@ class Usage(unittest.TestCase):
         self.assertEqual(usage["input_token_details"]["cache_read"], 900)
         self.assertEqual(usage["input_token_details"]["cache_creation"], 100)
 
+    def test_claude_requests_ask_for_prompt_caching(self):
+        """Each step resends the step before it. Anthropic's automatic caching bills that part at a
+        tenth of the price; other models get no marker, since it means nothing to them."""
+        for name, wanted in (("anthropic/claude-haiku-5.5", {"type": "ephemeral"}), ("acme/model-1", None)):
+            _OpenRouter.asked.clear()
+            fake = SimpleNamespace(model=f"openrouter:{name}")
+            with mock.patch.object(providers, "settings", fake), mock.patch.dict(
+                os.environ, {"OPENROUTER_API_KEY": "test-key", "OPENROUTER_API_BASE": f"http://127.0.0.1:{self.server.server_port}/api/v1"}
+            ):
+                providers.build_model().invoke("hi")
+            self.assertEqual(_OpenRouter.asked[-1].get("cache_control"), wanted, name)
+
     def test_an_openrouter_model_is_built_from_its_prefix(self):
         self.assertEqual(type(self.model()).__name__, "ChatOpenRouter")
         self.assertEqual(self.model().model_name, "acme/model-1")
@@ -127,9 +139,18 @@ class Settings(unittest.TestCase):
         return done.stdout.strip().split("|")
 
     def test_each_model_service_reads_its_own_key(self):
-        self.assertEqual(self.read(CHARM_AGENT_MODEL="openrouter:openai/gpt-5-mini", OPENROUTER_API_KEY="k")[1:], ["OPENROUTER_API_KEY", "True"])
-        self.assertEqual(self.read(CHARM_AGENT_MODEL="openrouter:openai/gpt-5-mini", ANTHROPIC_API_KEY="k")[1:], ["OPENROUTER_API_KEY", "False"])
-        self.assertEqual(self.read(CHARM_AGENT_MODEL="anthropic:claude-sonnet-5-5", ANTHROPIC_API_KEY="k")[1:], ["ANTHROPIC_API_KEY", "True"])
+        self.assertEqual(self.read(CHARM_AGENT_MODEL="openrouter:anthropic/claude-haiku-5.5", OPENROUTER_API_KEY="k")[1:], ["OPENROUTER_API_KEY", "True"])
+        self.assertEqual(self.read(CHARM_AGENT_MODEL="openrouter:anthropic/claude-haiku-5.5", ANTHROPIC_API_KEY="k")[1:], ["OPENROUTER_API_KEY", "False"])
+        self.assertEqual(self.read(CHARM_AGENT_MODEL="anthropic:claude-haiku-5-5", ANTHROPIC_API_KEY="k")[1:], ["ANTHROPIC_API_KEY", "True"])
+
+    def test_only_haiku_runs(self):
+        """Sonnet and Opus cost 20 to 40 times as much. A setting naming one stops the agent."""
+        for name in ("openrouter:anthropic/claude-sonnet-5.5", "anthropic:claude-opus-5-5", "openrouter:openai/gpt-5-mini"):
+            code = "import charm_agent.config"
+            clean = {k: v for k, v in os.environ.items() if k != "CHARM_AGENT_MODEL"}
+            done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1], env={**clean, "CHARM_AGENT_MODEL": name}, capture_output=True, text=True)
+            self.assertNotEqual(done.returncode, 0, name)
+            self.assertIn("Claude Haiku only", done.stderr)
 
     def test_a_missing_key_is_named_in_the_error(self):
         async def first_line():

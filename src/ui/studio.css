@@ -99,7 +99,8 @@
 .studio .brand { display: flex; align-items: center; gap: 9px; }
 .studio .mark { width: 18px; height: 18px; color: var(--text); }
 .studio .name { font-weight: 600; font-size: 15px; letter-spacing: -0.02em; }
-.studio .status { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; padding: 2px 9px 2px 8px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); font-size: 12px; line-height: 18px; }
+.studio .status { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.studio .status .dot { box-shadow: none; }
 .studio .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
 .studio .dot.off { background: var(--faint); box-shadow: none; }
 .studio .top-actions { display: flex; gap: 4px; }

@@ -434,8 +434,14 @@ export function Charm() {
           <div className="brand">
             <Mark />
             <span className="name">Charm</span>
-            <span className="status" title={demo ? "Replies are simulated. Start the agent for real ones." : undefined}>
-              <i className={demo ? "dot busy" : "dot"} /> {demo ? "Demo" : "Online"}
+            <span
+              className="status"
+              role="status"
+              aria-label={demo ? "Demo mode" : "Online"}
+              title={demo ? "Replies are simulated. Start the agent for real ones." : "Online"}
+            >
+              <i className={demo ? "dot busy" : "dot"} />
+              {demo && "Demo"}
             </span>
             {!demo && (
               <div className="view-switch" role="tablist" aria-label="Page">

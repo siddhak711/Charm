@@ -11,7 +11,8 @@ from typing import Any
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from ..config import COMPACT_KEEP_TOKENS, COMPACT_TRIGGER_TOKENS, TRUNCATE_ARGS_TOKENS, ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, current_harness, settings, MAIN_THREAD, Answer, Say, FeedEvent, Waiting
+from ..config import COMPACT_KEEP_TOKENS, COMPACT_TRIGGER_TOKENS, TRUNCATE_ARGS_TOKENS, ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, current_harness, settings, MAIN_THREAD, Answer, Say, FeedEvent, Waiting, Note, NoteEvent, Triage, Verdict
+from .inbox import NOTICED_FILE, Inbox, remember_note
 from .preferences import read_preferences, write_preferences
 from .vault import fits_site, site_family, site_host, vault_delete, vault_entries, vault_put, vault_redact, vault_value
 
@@ -88,6 +89,13 @@ __all__ = [
     "Answer",
     "Say",
     "FeedEvent",
+    "NOTICED_FILE",
+    "Inbox",
+    "Note",
+    "NoteEvent",
+    "Triage",
+    "Verdict",
+    "remember_note",
     "Waiting",
     "feed_read",
     "feed_write",

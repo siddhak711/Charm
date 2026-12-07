@@ -39,8 +39,9 @@ export interface ToolCall {
 
 export type Decision = "approve" | "reject";
 
-// Where a message was sent from: the web page, or a text to Charm's number.
-export type Source = "web" | "imessage";
+// Where a message came from: the web page, a text to Charm's number, or a note of something that happened
+// (a new email, a text to the person) that the gatekeeper woke the conversation for.
+export type Source = "web" | "imessage" | "note";
 
 export interface Message {
   id: string;
@@ -49,6 +50,8 @@ export interface Message {
   tools: ToolCall[];
   pending: boolean;
   source?: Source;
+  // For a note: what it came through, such as "gmail".
+  via?: string;
 }
 
 export type Chunk =
@@ -66,7 +69,7 @@ export interface Provider {
 
 // One step of the conversation: what started a turn, what the turn did, and its end.
 export type Step =
-  | { type: "user"; text: string; source: Source }
+  | { type: "user"; text: string; source: Source; via?: string }
   | { type: "resume"; decisions: Decision[] }
   | Chunk
   | { type: "error"; message: string }

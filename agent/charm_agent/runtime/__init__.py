@@ -77,6 +77,15 @@ from ..service import (
     Answer,
     Say,
     FeedEvent,
+    NOTICED_FILE,
+    Inbox,
+    Note,
+    NoteEvent,
+    Triage,
+    Verdict,
+    remember_note,
+    note_message,
+    triage,
     Waiting,
     feed_read,
     feed_write
@@ -516,7 +525,8 @@ async def _stream(graph_input: Any, thread_id: str) -> AsyncIterator[Event]:
         if any(reasons):
             _held_reasons[thread_id] = reasons
             pauses = [p for p, reason in zip(pauses, reasons, strict=True) if not reason]
-        auto = read_preferences().bypass and all(
+        # A turn a note started never approves by itself: an email must not approve what it asked for.
+        auto = read_preferences().bypass and not _outside and all(
             p["type"] == "approval" and asks_anyway(p["name"], p["input"], thread_id) is None for p in pauses
         )
         if not auto:
@@ -689,10 +699,34 @@ async def _said(request: ChatRequest) -> AsyncIterator[Event]:
 def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
     """Stream one turn: text as it is written, each tool call and result, and any approval requests.
     A new message is where a newly promoted harness version takes over."""
+    global _outside
+    _outside = False
     _follow_harness()
     _trace_session(request.thread_id)
     _trace(request.thread_id, {"type": "user", "text": request.message, "source": request.source})
     return _traced(_said(request), request.thread_id)
+
+
+# Whether the turns since the person last said something began with a note someone else wrote. Until
+# they speak again, bypass mode answers no approval by itself.
+_outside = False
+
+
+def run_note(note: dict[str, Any], verdict: Verdict) -> AsyncIterator[Event]:
+    """Stream a turn the gatekeeper woke the conversation for. Only start it when nothing waits for the
+    person: like any new message, it would answer "no" to whatever does."""
+    global _outside
+    _outside = bool(note["outside"])
+    message = note_message(note, verdict)
+    _follow_harness()
+    _trace_session(MAIN_THREAD)
+    _trace(MAIN_THREAD, {"type": "user", "text": message, "source": "note", "note": note["id"], "verdict": verdict})
+    return _traced(_said(ChatRequest(thread_id=MAIN_THREAD, message=message)), MAIN_THREAD)
+
+
+def keep_note(note: dict[str, Any]) -> None:
+    """Add a note to the noticed list in the agent's memory folder, where it can look it up later."""
+    remember_note(settings.memory_dir, note)
 
 
 def file_report(report: IssueReport) -> bool:
@@ -708,10 +742,20 @@ def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
 
 
 __all__ = [
+    "keep_note",
+    "run_note",
+    "triage",
     "MAIN_THREAD",
     "Answer",
     "Say",
     "FeedEvent",
+    "NOTICED_FILE",
+    "Inbox",
+    "Note",
+    "NoteEvent",
+    "Triage",
+    "Verdict",
+    "remember_note",
     "Waiting",
     "feed_read",
     "feed_write",

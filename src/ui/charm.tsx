@@ -140,6 +140,7 @@ function Turn({ message, accounts, onDecide, onReopen }: { message: Message; acc
       <motion.li className="turn user" layout="position" {...rise}>
         <p>{message.text}</p>
         {message.source === "imessage" && <span className="turn-source">By text</span>}
+        {message.source === "note" && <span className="turn-source">Noticed{message.via ? ` in ${message.via}` : ""}</span>}
       </motion.li>
     );
   const thinking = message.pending && !message.text && message.tools.every((t) => t.output !== undefined || t.status);

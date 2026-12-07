@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from ..types import ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, MAIN_THREAD, Answer, Say, FeedEvent, Waiting
+from ..types import ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, MAIN_THREAD, Answer, Say, FeedEvent, Waiting, Note, NoteEvent, Triage, Verdict
 
 # The key lives in the repo-root .env.local, shared with the web app.
 _ROOT = Path(__file__).resolve().parents[3]
@@ -104,6 +104,10 @@ settings = Settings(
     state_db=Path(os.environ.get("CHARM_STATE_DB", "~/.charm/state.db")).expanduser(),
     archive_dir=Path(os.environ.get("CHARM_ARCHIVE_DIR", "~/.charm/archive")).expanduser(),
     feed_file=Path(os.environ.get("CHARM_FEED_FILE", "~/.charm/feed.jsonl")).expanduser(),
+    inbox_db=Path(os.environ.get("CHARM_INBOX_DB", "~/.charm/inbox.db")).expanduser(),
+    gate_model=os.environ.get("CHARM_GATE_MODEL", "typesafe/jev-1.14"),
+    gate_fallback_model=haiku_only(os.environ.get("CHARM_GATE_FALLBACK_MODEL", "anthropic/claude-haiku-5.5")),
+    gate_shadow=os.environ.get("CHARM_GATE_SHADOW", "1") not in ("", "0", "false", "off"),
 )
 
 __all__ = [
@@ -112,6 +116,10 @@ __all__ = [
     "Say",
     "FeedEvent",
     "Waiting",
+    "Note",
+    "NoteEvent",
+    "Triage",
+    "Verdict",
     "COMPACT_KEEP_TOKENS",
     "COMPACT_TRIGGER_TOKENS",
     "TRUNCATE_ARGS_TOKENS",

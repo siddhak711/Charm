@@ -58,6 +58,7 @@ from ..service import (
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
+    open_state,
     Preferences,
     approval_problem,
     asks_anyway,
@@ -77,6 +78,9 @@ _log = logging.getLogger("uvicorn.error")
 
 _agent = None
 _stack: AsyncExitStack | None = None
+# The saved conversations, open from startup(persist=True) to shutdown(). None keeps them in memory.
+_state: AsyncExitStack | None = None
+_saver: Any = None
 _gmail: list[Any] = []
 _drive: list[Any] = []
 _calendar: list[Any] = []
@@ -100,6 +104,13 @@ def _tools() -> list[Any]:
     if _contain:
         tools = [contained(tool, _contain) if tool.name in WRITE_TOOLS else tool for tool in tools]
     return tools
+
+
+def _build_agent() -> Any:
+    # With no saver open, build_agent keeps its own: conversations in memory.
+    return build_agent(_tools(), saver=_saver) if _saver else build_agent(_tools())
+
+
 _linkedin: list[Any] = []
 _linkedin_state = "disconnected"  # disconnected | connecting | connected
 _linkedin_error: str | None = None
@@ -120,7 +131,7 @@ async def _open_linkedin_tools() -> None:
         raise
     previous, _stack, _linkedin = _stack, stack, tools
     # In-flight turns finish on the old agent. The checkpointer is shared, so conversations carry over.
-    _agent = build_agent(_tools())
+    _agent = _build_agent()
     if previous:
         await previous.aclose()
 
@@ -129,6 +140,7 @@ async def startup(
     accounts: bool = True,
     contain: Callable[[str, dict[str, Any]], str] | None = None,
     replay: Callable[[str, dict[str, Any]], str] | None = None,
+    persist: bool = False,
 ) -> None:
     """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown().
 
@@ -139,14 +151,21 @@ async def startup(
 
     replay is for replays of recorded conversations: every account tool, reading ones too, calls
     replay(name, arguments) and returns what it answers. Nothing reaches a real account.
+
+    persist=True saves every conversation to settings.state_db until shutdown(), so a restart
+    carries on from there. Only the server asks for it: evals, replays and tests keep conversations
+    in memory and never touch the user's saved ones.
     """
-    global _agent, _gmail, _drive, _calendar, _granola, _texts, _browser, _linkedin_state, _contain, _replay
+    global _agent, _gmail, _drive, _calendar, _granola, _texts, _browser, _linkedin_state, _contain, _replay, _state, _saver
     _contain, _replay = contain, replay
+    if persist and _state is None:
+        _state = AsyncExitStack()
+        _saver = await _state.enter_async_context(open_state(settings.state_db))
     if browser_available():
         # With no accounts the browser keeps no profile either: the public web only, no sign-ins.
         _browser = browser_tools(saved_profile=accounts)
     if not accounts:
-        _agent = build_agent(_tools())
+        _agent = _build_agent()
         return
     if linkedin_available() and await asyncio.to_thread(linkedin_signed_in):
         try:
@@ -178,7 +197,7 @@ async def startup(
         _texts = [StructuredTool.from_function(read) for read in MESSAGES_TOOLS]
     else:
         _log.info("Messages tools off: this process cannot read the Messages database (needs Full Disk Access)")
-    _agent = build_agent(_tools())
+    _agent = _build_agent()
 
 
 def loaded_tools() -> list[str]:
@@ -239,9 +258,12 @@ def connections() -> dict[str, dict[str, Any]]:
 
 async def shutdown() -> None:
     global _agent, _stack, _gmail, _drive, _calendar, _granola, _texts, _linkedin, _linkedin_state, _linkedin_error, _contain
-    global _browser, _browser_error, _replay
+    global _browser, _browser_error, _replay, _state, _saver
     if _stack:
         await _stack.aclose()
+    if _state:
+        await _state.aclose()
+    _state, _saver = None, None
     await close_browser()
     _agent, _stack, _gmail, _drive, _calendar, _granola, _texts, _linkedin = None, None, [], [], [], [], [], []
     _browser, _browser_error = [], None
@@ -574,7 +596,7 @@ def _follow_harness() -> None:
         return
     if version != version_in_use():
         _log.info("harness %r is now active (was %r): rebuilding the agent", version, version_in_use())
-        _agent = build_agent(_tools())
+        _agent = _build_agent()
 
 
 def run_turn(request: ChatRequest) -> AsyncIterator[Event]:

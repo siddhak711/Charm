@@ -92,6 +92,8 @@ settings = Settings(
     harness_dir=_HARNESS_DIR,
     memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
     preferences_file=Path(os.environ.get("CHARM_PREFERENCES_FILE", "~/.charm/preferences.json")).expanduser(),
+    state_db=Path(os.environ.get("CHARM_STATE_DB", "~/.charm/state.db")).expanduser(),
+    archive_dir=Path(os.environ.get("CHARM_ARCHIVE_DIR", "~/.charm/archive")).expanduser(),
 )
 
 __all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "IssueReport", "Preferences", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "SessionRecord", "Settings", "current_harness", "settings"]

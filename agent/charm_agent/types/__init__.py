@@ -153,6 +153,10 @@ class Settings:
     memory_dir: Path = Path("~/.charm/memory")
     # The user's switches, such as bypass mode. Outside the files folder, so no agent tool reaches it.
     preferences_file: Path = Path("~/.charm/preferences.json")
+    # Every conversation, saved so a restart picks up where it left off. One SQLite file.
+    state_db: Path = Path("~/.charm/state.db")
+    # Full older history and large tool results, mounted at /archive/. Outside the files folder.
+    archive_dir: Path = Path("~/.charm/archive")
 
 
 __all__ = [

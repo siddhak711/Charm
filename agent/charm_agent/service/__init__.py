@@ -60,6 +60,7 @@ from ..providers import (
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
+    open_state,
     read_preferences,
     search_tools,
     settings,
@@ -192,7 +193,8 @@ def _tool_name(tool: Any) -> str:
     return tool.get("name", "") if isinstance(tool, dict) else getattr(tool, "name", None) or tool.__name__
 
 
-def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
+def build_agent(extra_tools: list[Any] = (), saver: Any = None) -> CompiledStateGraph:
+    """saver: where conversations are saved. Left out, they live in memory and end with the process."""
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
     # The active harness version, read now: a promote since the last build shows up here.
     version, overlay = current_harness()
@@ -248,7 +250,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         # Whatever a tool returns, a saved secret is blanked out before the model reads it.
         # Every user message starts with the user's local time, so relative dates land on the right day.
         middleware=[RedactSecrets(), NoteRepeats(), StampTurns(), NoteUnlinked()],
-        checkpointer=checkpointer,
+        checkpointer=saver or checkpointer,
     )
 
 
@@ -321,6 +323,7 @@ __all__ = [
     "linkedin_sign_in",
     "linkedin_signed_in",
     "open_linkedin",
+    "open_state",
     "resume_input",
     "current_harness",
     "harness_view",

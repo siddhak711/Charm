@@ -46,7 +46,7 @@ from . import turns
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    await startup()
+    await startup(persist=True)
     try:
         yield
     finally:

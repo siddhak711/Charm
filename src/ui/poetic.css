@@ -1,0 +1,200 @@
+/* The Poetic look: a warm white canvas, quiet grey type, hollow timeline nodes on dashed lines,
+   tinted dashed blocks for the step in motion, and soft floating cards.
+   Loaded after studio.css and layered over it. Light unless the dark theme is picked by hand. */
+
+.studio:not([data-theme="dark"]) {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --raised: #f4f4f2;
+  --panel: #f6f6f4;
+  --border: rgb(33 32 28 / 0.08);
+  --border-strong: rgb(33 32 28 / 0.14);
+  --dash: rgb(33 32 28 / 0.16);
+  --text: #21201c;
+  --muted: #6f6e69;
+  --faint: #a8a7a1;
+  --accent: #21201c;
+  --on-accent: #ffffff;
+  --blue: #3279fc;
+  --green: #16a34a;
+  --danger: #e5484d;
+  --amber: #c27c0e;
+  --tint-blue: #eef3ff;
+  --tint-red: #fdf1f1;
+  --tint-amber: #fdf6e8;
+  --tint-green: #eefaf2;
+  --shadow: 0 1px 2px rgb(33 32 28 / 0.04), 0 12px 32px -12px rgb(33 32 28 / 0.14);
+  --shadow-sm: 0 1px 2px rgb(33 32 28 / 0.05);
+  color-scheme: light;
+}
+.studio[data-theme="dark"] {
+  --panel: #161618;
+  --dash: rgb(255 255 255 / 0.16);
+  --blue: #6a9bff;
+  --tint-blue: rgb(106 155 255 / 0.1);
+  --tint-red: rgb(242 134 125 / 0.1);
+  --tint-amber: rgb(229 181 103 / 0.1);
+  --tint-green: rgb(62 207 142 / 0.1);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+}
+body { background: #ffffff; }
+
+.studio {
+  --r1: 8px;
+  --r2: 12px;
+  --r3: 20px;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+/* Top bar: quiet tabs with a grey pill for the one that is open, counts in grey beside labels. */
+.studio .name { font-weight: 600; letter-spacing: -0.03em; }
+.studio .view-switch { border: 0; gap: 4px; padding: 0; margin-left: 14px; }
+.studio .view-btn { height: 28px; padding: 0 12px; font-size: 13px; }
+.studio .view-pill { background: var(--raised); border: 0; }
+.studio .top-btn { height: 30px; font-size: 13px; padding: 0 10px; }
+.studio .top-btn:hover, .studio .top-btn[aria-expanded="true"] { background: var(--raised); }
+.studio .top-btn-meta { min-width: 0; height: auto; padding: 0; border: 0; background: none; color: var(--faint); font-size: 12.5px; }
+
+/* Popovers and popups: white, soft lift, no hard edge. */
+.studio .popover, .studio .popup { border-radius: 14px; border-color: var(--border); box-shadow: var(--shadow); }
+.studio .popover { padding: 6px; }
+
+/* Empty state: a tight, heavy headline over a big message box and file-style suggestion cards. */
+.studio .hero { gap: 26px; }
+.studio .hero h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.045em; line-height: 1.05; }
+.studio .chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; width: 100%; }
+.studio .chip {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 12px 8px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  text-align: left;
+}
+.studio .chip:hover { border-color: var(--border-strong); background: var(--surface); }
+.studio .chip-tile { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 8px; color: #fff; }
+.studio .chip-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.studio .chip-text strong { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .chip-text span { color: var(--muted); font-size: 12px; }
+
+/* Message box. */
+.studio .s-composer { padding: 14px 12px 10px 18px; border-radius: 24px; border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+.studio .s-composer:focus-within { border-color: var(--border-strong); box-shadow: var(--shadow); }
+.studio .s-composer.lifted { box-shadow: var(--shadow); }
+.studio .s-composer.lifted textarea { min-height: 84px; }
+.studio .s-composer textarea { font-size: 14.5px; }
+.studio .send { width: 34px; height: 34px; }
+.studio .fine { color: var(--faint); }
+
+/* Thread. */
+.studio .turn.user { background: var(--raised); border: 0; border-radius: 18px; border-bottom-right-radius: 6px; }
+.studio .md { font-size: 14px; line-height: 1.65; }
+.studio .md code { background: var(--panel); border: 0; }
+.studio .md pre { background: var(--panel); border: 0; }
+.studio .md table { border-radius: 12px; }
+.studio .md th { background: var(--panel); color: var(--muted); font-weight: 500; }
+.studio .md th, .studio .md td { padding: 11px 16px; }
+
+/* What the agent did, as a timeline: hollow nodes joined by a dashed line.
+   The step in motion sits in a tinted dashed block: blue while running, red when it failed, amber while it waits. */
+.studio .activities { gap: 4px; }
+.studio .activity { position: relative; }
+.studio .activities > .activity:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 25px;
+  bottom: -11px;
+  border-left: 1px dashed var(--dash);
+}
+.studio .activity-head { padding: 6px 12px 6px 8px; border-radius: 10px; border: 1px dashed transparent; color: var(--text); font-size: 13.5px; }
+.studio .activity-head:not(:disabled):hover { background: var(--panel); }
+.studio .activity-icon { position: relative; width: 24px; height: 24px; border: 0; background: none; border-radius: 0; }
+.studio .activity-icon > svg { display: none; }
+.studio .activity-icon::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--faint);
+  background: var(--surface);
+}
+.studio .activity.done .activity-title { color: var(--text); }
+.studio .activity.running .activity-head { background: var(--tint-blue); border-color: color-mix(in srgb, var(--blue) 35%, transparent); }
+.studio .activity.running .activity-icon::after { border-color: var(--blue); border-top-color: transparent; animation: studio-spin 0.9s linear infinite; }
+.studio .activity.failed .activity-head { background: var(--tint-red); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.studio .activity.failed .activity-icon::after { border-color: var(--danger); background: radial-gradient(circle, var(--danger) 0 2px, var(--surface) 2.5px); }
+.studio .activity.waiting .activity-head { background: var(--tint-amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); }
+.studio .activity.waiting .activity-icon::after { border-color: var(--amber); background: radial-gradient(circle, var(--amber) 0 2px, var(--surface) 2.5px); }
+.studio .activity-check { color: var(--green); }
+.studio .activity-note { color: var(--muted); }
+.studio .activity-detail-body { margin-left: 42px; padding-left: 0; border-left: 0; font-size: 13px; line-height: 1.55; }
+.studio .kv pre { background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+.studio .shimmer { background-image: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, var(--text) 50%, var(--muted) 60%, var(--muted) 100%); }
+
+/* Cards: approval, secret, feedback. */
+.studio .card { padding: 18px; border-radius: 16px; border: 1px solid var(--border); box-shadow: var(--shadow); gap: 14px; }
+.studio .card-head strong { font-weight: 500; font-size: 14.5px; }
+.studio .email { border-radius: 10px; background: var(--panel); border: 0; }
+.studio .email div + div { border-top-color: var(--border); }
+.studio .email-body { font-size: 13.5px; }
+.studio .activities > .card { margin-left: 34px; }
+
+/* Buttons: black pill first, white pill second. */
+.studio .btn { height: 32px; padding: 0 15px; border-color: var(--border-strong); background: var(--surface); box-shadow: var(--shadow-sm); font-size: 13px; }
+.studio .btn:hover { background: var(--panel); }
+.studio .btn.primary { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.studio .btn.primary:hover { background: var(--accent); opacity: 0.86; }
+.studio .pill-btn { border-color: var(--border-strong); background: var(--surface); box-shadow: var(--shadow-sm); }
+
+/* Inputs. */
+.studio .text-input, .studio .input { border-radius: 10px; background: var(--surface); }
+
+/* Notices. */
+.studio .banner, .studio .notice { border-style: dashed; background: var(--tint-red); }
+
+/* Harness: white folds, dashed when open, a dashed track with hollow nodes. */
+.studio .h-head h2 { font-size: 22px; font-weight: 600; letter-spacing: -0.035em; }
+.studio .stats { border-radius: 12px; border-color: var(--border); box-shadow: var(--shadow-sm); }
+.studio .stat span { color: var(--muted); }
+.studio .fold { border-radius: 12px; border-color: var(--border); box-shadow: var(--shadow-sm); }
+.studio .fold.open { border-style: dashed; border-color: var(--dash); box-shadow: none; }
+.studio .fold.row { background: var(--panel); border: 0; box-shadow: none; }
+.studio .fold-title { font-weight: 500; }
+.studio .track::before { left: 13px; width: 0; background: none; border-left: 1px dashed var(--dash); }
+.studio .stage-node { width: 11px; height: 11px; margin: 17px 8px 0; font-size: 0; border: 1.5px solid var(--faint); background: var(--surface); }
+.studio .stage-node svg, .studio .stage-node span { display: none; }
+.studio .stage.done .stage-node { background: var(--text); border-color: var(--text); }
+.studio .stage.active .stage-node { background: var(--blue); border-color: var(--blue); box-shadow: 0 0 0 4px var(--tint-blue); animation: none; }
+.studio .stage.active > .fold { background: var(--tint-blue); border-style: dashed; border-color: color-mix(in srgb, var(--blue) 35%, transparent); box-shadow: none; }
+.studio .console { background: var(--panel); border: 0; border-radius: 10px; }
+.studio .console-caret { color: var(--blue); }
+.studio .line-item { background: var(--panel); border: 0; border-radius: 10px; }
+.studio .tag { height: 22px; padding: 0 9px; border: 0; border-radius: 6px; background: var(--raised); text-transform: none; font-size: 12px; }
+.studio .tag.good { background: var(--tint-green); }
+.studio .tag.bad { background: var(--tint-red); }
+.studio .tag.wait { background: var(--tint-amber); }
+.studio .tag.live { background: var(--tint-blue); color: var(--blue); }
+.studio .tool-chip { border-radius: 6px; border: 0; background: var(--panel); }
+.studio .tool-chip.waits { background: var(--tint-amber); }
+.studio .evidence li { border-left: 1px dashed var(--dash); }
+
+/* Design preview controls. */
+.studio .switcher { border-radius: 14px; }
+
+@media (max-width: 640px) {
+  .studio .hero h1 { font-size: 30px; }
+  .studio .chips { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio .activity.running .activity-icon::after { animation: none; border-top-color: var(--blue); }
+}
+
+/* Each step spans the column, so a tinted block reads as a full row. */
+.studio .activities { align-items: stretch; }
+.studio .activity-head { flex: 1 1 auto; }

@@ -17,8 +17,10 @@ import {
   Lock,
   Mail,
   MessageCircle,
-  Paperclip,
+  Plane,
+  Plus,
   Search,
+  Sparkles,
   Square,
   User,
   Video,
@@ -28,6 +30,7 @@ import {
 import type { ActivityIcon } from "./tools";
 import { collapse, pop, rise, soft, spring } from "./studio-motion";
 import "./studio.css";
+import "./poetic.css";
 
 export const stroke = 1.6;
 
@@ -194,7 +197,7 @@ export function Composer(props: {
       />
       <div className="composer-row">
         <button type="button" className="icon-btn" aria-label="Attach a file" title="Attaching files is coming soon" disabled>
-          <Paperclip size={16} strokeWidth={stroke} />
+          <Plus size={17} strokeWidth={stroke} />
         </button>
         {props.busy ? (
           <button type="button" className="send" aria-label="Stop" title="Stop" onClick={props.onStop}>
@@ -210,6 +213,28 @@ export function Composer(props: {
   );
 }
 
+// A suggestion drawn like an attached file: a colored tile, the request, and what it touches.
+const KINDS: { match: RegExp; icon: typeof Calendar; color: string; label: string }[] = [
+  { match: /calendar|week|meeting/i, icon: Calendar, color: "#3279fc", label: "Calendar" },
+  { match: /mail|inbox|unread/i, icon: Mail, color: "#e5484d", label: "Email" },
+  { match: /flight|trip|travel/i, icon: Plane, color: "#221fc3", label: "Travel" },
+];
+function SuggestionTile({ text }: { text: string }) {
+  const kind = KINDS.find((k) => k.match.test(text)) ?? { icon: Sparkles, color: "#21201c", label: "Task" };
+  const Icon = kind.icon;
+  return (
+    <>
+      <span className="chip-tile" style={{ background: kind.color }}>
+        <Icon size={16} strokeWidth={1.8} />
+      </span>
+      <span className="chip-text">
+        <strong>{text}</strong>
+        <span>{kind.label}</span>
+      </span>
+    </>
+  );
+}
+
 // The greeting, centered message box and suggestions shown before the first message.
 export function Hero(props: { suggestions: string[]; onPick: (text: string) => void; children: ReactNode }) {
   return (
@@ -220,7 +245,7 @@ export function Hero(props: { suggestions: string[]; onPick: (text: string) => v
         <motion.div className="chips" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.05, delayChildren: 0.1 } } }}>
           {props.suggestions.map((s) => (
             <motion.button key={s} className="chip" onClick={() => props.onPick(s)} variants={{ hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }}>
-              {s}
+              <SuggestionTile text={s} />
             </motion.button>
           ))}
         </motion.div>

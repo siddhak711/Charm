@@ -38,7 +38,7 @@ The Python agent in `agent/charm_agent/<layer>/` follows the same rules with the
 | --- | --- |
 | types | Request and event shapes. |
 | config | Settings read from the environment. |
-| repo | Saved conversation threads. |
+| repo | The saved conversation and its feed. |
 | providers | The model backend. |
 | service | What the agent is: model, tools, instructions. |
 | runtime | Runs one live turn as a stream of events. |

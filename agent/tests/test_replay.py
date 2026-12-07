@@ -421,6 +421,23 @@ class Recording(unittest.TestCase):
         self.assertEqual(tape.answer("calendar_list", {}), "made up")
         self.assertEqual((tape.played, tape.made_up), (2, 2))
 
+    def test_the_next_stand_in_call_repeats_the_last_cache_point_exactly(self):
+        # Anthropic reuses a cached prefix only if it matches block for block. Each made-up
+        # answer must find the recording and every earlier answer already cached.
+        from charm_evals.providers.stand_in import world_messages
+        from charm_evals.runtime import Recorded, built_in
+
+        cassette = (Recorded("gmail_search", {"q": "acme"}, "x" * 50),)
+        first = [("gmail_read", {"id": "1"}, "made up one")]
+        blocks = lambda given, name: world_messages(built_in(), cassette, given, name, {})[1]["content"]
+        before = blocks(first, "gmail_read")
+        after = blocks([*first, ("gmail_read", {"id": "2"}, "made up two")], "calendar_list")
+        marked = [n for n, b in enumerate(before) if "cache_control" in b]
+        self.assertEqual(marked, [0, 2])
+        self.assertEqual([b["text"] for b in after[: marked[-1] + 1]], [b["text"] for b in before[: marked[-1] + 1]])
+        self.assertIn("made up two", after[3]["text"])
+        self.assertTrue(all("cache_control" not in b for b in blocks([], "x")[1:]))
+
     def test_a_replay_task_on_a_backend_that_cannot_replay_errors(self):
         from tests.test_evals import backend as plain
 

@@ -58,6 +58,17 @@ _DECIDE = {
     "required": ["reasoning", "decision"],
 }
 
+# Anthropic bills a prompt prefix it has cached at a tenth of the input price. One replay asks the
+# stand-in many times with the same recording and the same earlier answers in front, so each of
+# those ends a cache point. Without them every made-up answer paid full price for the whole
+# recording again. Only prefixes that repeat are marked: a cache write costs more than plain input.
+_CACHE = {"type": "ephemeral"}
+
+
+def _text_block(text: str, cache: bool = False) -> dict[str, Any]:
+    return {"type": "text", "text": text, **({"cache_control": _CACHE} if cache else {})}
+
+
 _models: dict[str, Any] = {}
 
 
@@ -75,15 +86,23 @@ def _show(calls: Any) -> str:
     return "\n\n".join(f"<call tool={n!r}>\n{json.dumps(a, ensure_ascii=False, default=str)}\n<output>\n{o}\n</output></call>" for n, a, o in calls)
 
 
-def world_messages(version: DirectorVersion, cassette: tuple[Recorded, ...], given: list[tuple[str, dict[str, Any], str]], name: str, arguments: dict[str, Any]) -> list[tuple[str, str]]:
+def world_messages(version: DirectorVersion, cassette: tuple[Recorded, ...], given: list[tuple[str, dict[str, Any], str]], name: str, arguments: dict[str, Any]) -> list[Any]:
+    """The recording, then each earlier answer as its own block, then the call. The next call
+    repeats all of it but the call, so its prefix comes from the cache."""
     recorded = _show([(c.name, c.input, c.output) for c in cassette]) or "(nothing recorded)"
+    answers = [_text_block(f"\n\n{_show([g])}") for g in given] or [_text_block("\n(none)")]
+    answers[-1] = _text_block(answers[-1]["text"], cache=bool(given))
     return [
-        ("system", version.world + _FIDELITY_WORLD),
-        (
-            "user",
-            f"<recording>\n{recorded}\n</recording>\n\n<earlier_answers>\n{_show(given) or '(none)'}\n</earlier_answers>\n\n"
-            f"<call tool={name!r}>\n{json.dumps(arguments, ensure_ascii=False, default=str)}\n</call>",
-        ),
+        {"role": "system", "content": version.world + _FIDELITY_WORLD},
+        {
+            "role": "user",
+            "content": [
+                _text_block(f"<recording>\n{recorded}\n</recording>", cache=True),
+                _text_block("\n\n<earlier_answers>"),
+                *answers,
+                _text_block(f"\n</earlier_answers>\n\n<call tool={name!r}>\n{json.dumps(arguments, ensure_ascii=False, default=str)}\n</call>"),
+            ],
+        },
     ]
 
 
@@ -146,10 +165,17 @@ async def say(persona: str, recorded: tuple[str, ...], conversation: str, versio
     lessons = "\n".join(f"- {lesson['text']}" for lesson in version.lessons[-_LESSONS_CAP:])
     chats = _examples(pool, recorded)
     extra = (f"\n\n<lessons>\n{lessons}\n</lessons>" if lessons else "") + (f"\n\n<similar_real_chats>\n{chats}\n</similar_real_chats>" if chats else "")
+    # Everything before the conversation is the same on every turn of one replay: a cache point.
     move = await _model(_SAY).ainvoke(
         [
-            ("system", version.user + _FIDELITY_USER),
-            ("user", f"<user>\n{persona}\n</user>\n\n<recorded_messages>\n{turns}\n</recorded_messages>{extra}\n\n<conversation>\n{conversation}\n</conversation>"),
+            {"role": "system", "content": version.user + _FIDELITY_USER},
+            {
+                "role": "user",
+                "content": [
+                    _text_block(f"<user>\n{persona}\n</user>\n\n<recorded_messages>\n{turns}\n</recorded_messages>{extra}", cache=True),
+                    _text_block(f"\n\n<conversation>\n{conversation}\n</conversation>"),
+                ],
+            },
         ],
         config=config,
     )

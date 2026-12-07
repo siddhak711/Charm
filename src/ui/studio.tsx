@@ -19,8 +19,8 @@ function TopBar({ scrolled }: { scrolled: boolean }) {
       <div className="brand">
         <Mark />
         <span className="name">Charm</span>
-        <span className="status">
-          <i className="dot" /> Online
+        <span className="status" role="status" aria-label="Online" title="Online">
+          <i className="dot" />
         </span>
       </div>
       <div className="top-actions">

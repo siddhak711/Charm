@@ -155,6 +155,24 @@ class Rebuild(Isolated):
         self.assertEqual([(c.name, c.input, c.output) for c in replay_.cassette], [("GMAIL_FETCH_EMAILS", {"query": "acme"}, "Acme quote: 40 bearings, $400")])
         self.assertIn("no-george-1", scenario_lines())
 
+    def test_checks_are_written_for_the_next_level_only(self):
+        """Checks test the earliest point this issue failed, not the whole task, later steps or
+        facts from exact tool output, so a fix for this one problem can pass."""
+        self.trace("t1", V2)
+        systems = []
+        inner = fake_ask(pick=1)
+
+        async def ask(system, user, schema):
+            systems.append((schema["title"], system))
+            return await inner(system, user, schema)
+
+        issue = {**ISSUE, "evidence": [{"trace_id": "live:t1", "quote": "something nobody said anywhere"}]}
+        self.build(issue, ask=ask)
+        prompts = dict(systems)
+        self.assertIn("EARLIEST", prompts["turn"])
+        for phrase in ("next level", "Never check that the whole task got done", "never check later steps", "exact tool output", "ignore everything the assistant does after"):
+            self.assertIn(phrase, prompts["checks"])
+
     def test_a_later_turn_includes_the_turns_before_it(self):
         self.trace("t1", V2)
         issue = {**ISSUE, "evidence": [{"trace_id": "live:t1", "quote": "Sorry about that."}]}

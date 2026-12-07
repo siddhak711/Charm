@@ -16,6 +16,7 @@ from ..providers import (
     Preferences,
     WRITE_TOOLS,
     WEB_SEARCH,
+    NoteRepeats,
     RedactSecrets,
     NoteUnlinked,
     StampTurns,
@@ -68,7 +69,7 @@ from ..providers import (
     vault_delete,
     vault_entries,
 )
-from .bypass import asks_anyway
+from .bypass import approval_problem, asks_anyway
 from .harness import BUILT_IN_NEEDS_APPROVAL, DEEPAGENTS_TOOLS, approval_rules, harness_parts, tool_prompt, use_version, version_changes, version_in_use
 from .session import harness_view as _harness_view, note_tools, session_record
 from .messages import MESSAGES_TOOLS, messages_available
@@ -181,7 +182,7 @@ BROWSER_PROMPT = (
     " vault holds for that site: follow it. Sign in with browser_fill_secret, never browser_type, and when nothing"
     " is saved, call request_secret for that exact site without asking first. When the site sends a code to the"
     " user's phone (Duo, a text) and you have Messages tools, choose the option that texts a code, send it, then"
-    " read the newest code with messages_search or messages_chats and type it in: the user allows this for their"
+    " read the code with messages_codes, which lists only codes from the last few minutes, and type the newest: the user allows this for their"
     " own accounts. Only when no code arrives within about a minute, or the site wants something else the vault"
     " cannot give, tell the user to click Open browser and finish there."
 )
@@ -246,7 +247,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         interrupt_on={name: True for name in approval},
         # Whatever a tool returns, a saved secret is blanked out before the model reads it.
         # Every user message starts with the user's local time, so relative dates land on the right day.
-        middleware=[RedactSecrets(), StampTurns(), NoteUnlinked()],
+        middleware=[RedactSecrets(), NoteRepeats(), StampTurns(), NoteUnlinked()],
         checkpointer=checkpointer,
     )
 
@@ -256,13 +257,17 @@ def harness_view() -> dict[str, Any]:
     return _harness_view({**version_changes(), "built_in": sorted(DEEPAGENTS_TOOLS)})
 
 
-def resume_input(decisions: list[Decision]) -> Command:
-    """The graph input that answers pending approvals, one decision per request, in order."""
+def resume_input(decisions: list[Decision], reasons: list[str] | None = None) -> Command:
+    """The graph input that answers pending approvals, one decision per request, in order. A reason given
+    for a request rejects it with that reason instead: the call was broken, the user was never asked."""
+    reasons = reasons or [""] * len(decisions)
     return Command(
         resume={
             "decisions": [
-                {"type": "approve"} if decision == "approve" else {"type": "reject", "message": REJECTED}
-                for decision in decisions
+                {"type": "reject", "message": reason}
+                if reason
+                else {"type": "approve"} if decision == "approve" else {"type": "reject", "message": REJECTED}
+                for decision, reason in zip(decisions, reasons, strict=True)
             ]
         }
     )
@@ -270,6 +275,7 @@ def resume_input(decisions: list[Decision]) -> Command:
 
 __all__ = [
     "Preferences",
+    "approval_problem",
     "asks_anyway",
     "read_preferences",
     "write_preferences",

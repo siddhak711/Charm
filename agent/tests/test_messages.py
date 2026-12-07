@@ -145,7 +145,7 @@ class Wiring(unittest.TestCase):
         ):
             try:
                 asyncio.run(runtime.startup(replay=lambda name, arguments: replayed.append(name) or "from the replay"))
-                self.assertEqual(sorted(tool.name for tool in built[-1]), ["messages_chats", "messages_read", "messages_search"])
+                self.assertEqual(sorted(tool.name for tool in built[-1]), ["messages_chats", "messages_codes", "messages_read", "messages_search"])
                 self.assertTrue(runtime.connections()["messages"]["connected"])
                 said = {tool.name: tool for tool in built[-1]}["messages_search"].invoke({"query": "dinner"})
                 self.assertEqual((said, replayed), ("from the replay", ["messages_search"]))

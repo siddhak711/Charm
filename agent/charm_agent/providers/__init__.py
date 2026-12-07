@@ -38,6 +38,7 @@ from .browser import (
     BROWSER_WRITES,
     browser_available,
     browser_fill_tool,
+    browser_confirm_problem,
     browser_page_url,
     browser_sign_in,
     browser_tools,
@@ -61,6 +62,7 @@ from .granola import granola_available, granola_connect_url, granola_connected, 
 from .linking import LINKABLE, NoteUnlinked
 from .openrouter import OpenRouterModel
 from .redact import RedactSecrets
+from .repeats import NoteRepeats
 from .linkedin import LINKEDIN_NEEDS_APPROVAL, linkedin_available, linkedin_sign_in, linkedin_signed_in, open_linkedin
 from .web import WEB_SEARCH, search_tools, web_tools
 
@@ -107,6 +109,7 @@ __all__ = [
     "DRIVE_NEEDS_APPROVAL",
     "GMAIL_NEEDS_APPROVAL",
     "LINKEDIN_NEEDS_APPROVAL",
+    "NoteRepeats",
     "RedactSecrets",
     "LINKABLE",
     "NoteUnlinked",
@@ -121,6 +124,7 @@ __all__ = [
     "Preferences",
     "read_preferences",
     "write_preferences",
+    "browser_confirm_problem",
     "browser_page_url",
     "fits_site",
     "site_host",

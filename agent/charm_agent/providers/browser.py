@@ -257,6 +257,12 @@ class Browser:
                         self._tabs.pop(chat, None)
                 return f"Error: {_brief(error)}"
 
+    async def check_confirm(self, chat: str, description: str, element: str, label: str, url: str) -> str:
+        """Why a browser_confirm_action call cannot work as given, or "". Opens no tab: with none, no control exists."""
+        if chat not in self._tabs and element.strip() and not url.strip():
+            return "Error: no page is open in this chat, so there is no control to press. Open the page first."
+        return await self.run(chat, "check_confirm", description, element, label, url)
+
     def page_url(self, chat: str) -> str:
         """The address of the page the chat's tab is on, or "" when it has none open."""
         tab = self._tabs.get(chat)
@@ -824,6 +830,22 @@ class Tab:
             value = ""
         return await self._after(f'Filled the saved {field} into "{info["label"][:80]}".')
 
+    async def _do_check_confirm(self, description: str, element: str, label: str, url: str) -> str:
+        """Why a browser_confirm_action call cannot work as given, checked before the user is asked. "" if it can."""
+        if bool(element.strip()) == bool(url.strip()):
+            return "Error: give either element (with its label) or url, not both and not neither."
+        if not description.strip():
+            return "Error: give a description of exactly what will happen."
+        if url.strip():
+            refused = await self._refused(url.strip())
+            return f"Error: cannot open {url}: {refused}." if refused else ""
+        if not label.strip():
+            return "Error: give the control's label exactly as the page shows it."
+        info = await self._describe(await self._find(element))
+        if not _same_label(label, info["label"]):
+            return f'Error: [{element}] is labelled "{info["label"][:120]}", not "{label}". Call browser_read and try again.'
+        return ""
+
     async def _do_confirm(self, description: str, element: str, label: str, url: str) -> str:
         if bool(element.strip()) == bool(url.strip()):
             return "Error: give either element (with its label) or url, not both and not neither."
@@ -855,6 +877,16 @@ _browser: Browser | None = None
 def browser_page_url(chat: str) -> str:
     """The address of the page the chat's tab is on, or "" when it has none open."""
     return _browser.page_url(chat) if _browser else ""
+
+
+async def browser_confirm_problem(chat: str, args: dict[str, Any]) -> str:
+    """Why a browser_confirm_action call would fail, checked before the user is asked to approve it. "" if none."""
+    given = [str(args.get(name) or "") for name in ("description", "element", "label", "url")]
+    if _browser is None:
+        if bool(given[1].strip()) == bool(given[3].strip()):
+            return "Error: give either element (with its label) or url, not both and not neither."
+        return "Error: the browser is not running. Open the page first." if given[1].strip() else ""
+    return await _browser.check_confirm(chat, *given)
 
 
 def browser_available() -> bool:

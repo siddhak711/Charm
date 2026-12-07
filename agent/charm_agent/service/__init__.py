@@ -60,6 +60,7 @@ from ..providers import (
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
+    open_state,
     read_preferences,
     search_tools,
     settings,
@@ -67,7 +68,15 @@ from ..providers import (
     web_tools,
     vault_delete,
     vault_entries,
+    MAIN_THREAD,
+    Answer,
+    Say,
+    FeedEvent,
+    Waiting,
+    feed_read,
+    feed_write
 )
+from .compaction import HISTORY_DIR, OPEN_LOOPS, pinned_notes, summarizer
 from .bypass import approval_problem, asks_anyway
 from .files import FilesFolder
 from .harness import BUILT_IN_NEEDS_APPROVAL, DEEPAGENTS_TOOLS, approval_rules, harness_parts, tool_prompt, use_version, version_changes, version_in_use
@@ -105,6 +114,13 @@ MEMORY_PROMPT = (
     " Other chats write here too: read a note again right before changing it, and edit it rather than replace"
     " it. Record only what has already happened, never what you are about to say or do. Do not store numbers"
     " that change, such as a GPA or a balance: store where to find them, like the site and course numbers."
+)
+OPEN_LOOPS_PROMPT = (
+    f" {OPEN_LOOPS} is your list of open loops, and it is shown to you with every message, however long this"
+    " conversation grows: the tasks in progress, what you promised the user, what you are waiting on them for,"
+    " and the reminders and follow-ups you owe. Keep it current as things change, and remove an item when it is"
+    f" done. Older parts of this conversation are condensed into summaries; the full history is kept in"
+    f" {HISTORY_DIR}, and you can search it with grep when you need a detail a summary dropped."
 )
 WORK_PROMPT = (
     " Facts from the user's own records (grades, enrolment, courses, assignments, bills) come from the site"
@@ -192,7 +208,8 @@ def _tool_name(tool: Any) -> str:
     return tool.get("name", "") if isinstance(tool, dict) else getattr(tool, "name", None) or tool.__name__
 
 
-def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
+def build_agent(extra_tools: list[Any] = (), saver: Any = None) -> CompiledStateGraph:
+    """saver: where conversations are saved. Left out, they live in memory and end with the process."""
     approval = NEEDS_APPROVAL | BUILT_IN_NEEDS_APPROVAL
     # The active harness version, read now: a promote since the last build shows up here.
     version, overlay = current_harness()
@@ -207,6 +224,7 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         + tool_prompt("web", WEB_PROMPT)
         + tool_prompt("documents", DOCUMENTS_PROMPT)
         + MEMORY_PROMPT
+        + OPEN_LOOPS_PROMPT
         + WORK_PROMPT
     )
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
@@ -236,8 +254,9 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
     # The harness version may add tools to the approval set, or take some out that are not locked.
     approval = approval_rules(approval, {_tool_name(tool) for tool in tools})
     note_tools(tools, approval, prompt)
+    model = build_model()
     return create_deep_agent(
-        model=build_model(),
+        model=model,
         tools=tools,
         system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
@@ -245,10 +264,19 @@ def build_agent(extra_tools: list[Any] = ()) -> CompiledStateGraph:
         skills=parts.skills or None,
         permissions=parts.permissions or None,
         interrupt_on={name: True for name in approval},
+        memory=[OPEN_LOOPS],
         # Whatever a tool returns, a saved secret is blanked out before the model reads it.
         # Every user message starts with the user's local time, so relative dates land on the right day.
-        middleware=[RedactSecrets(), NoteRepeats(), StampTurns(), NoteUnlinked()],
-        checkpointer=checkpointer,
+        # The summarizer and the pinned notes take the place of deepagents' own, which carry the same names.
+        middleware=[
+            RedactSecrets(),
+            NoteRepeats(),
+            StampTurns(),
+            NoteUnlinked(),
+            summarizer(model, parts.backend),
+            pinned_notes(parts.backend),
+        ],
+        checkpointer=saver or checkpointer,
     )
 
 
@@ -274,6 +302,13 @@ def resume_input(decisions: list[Decision], reasons: list[str] | None = None) ->
 
 
 __all__ = [
+    "MAIN_THREAD",
+    "Answer",
+    "Say",
+    "FeedEvent",
+    "Waiting",
+    "feed_read",
+    "feed_write",
     "Preferences",
     "approval_problem",
     "asks_anyway",
@@ -321,6 +356,7 @@ __all__ = [
     "linkedin_sign_in",
     "linkedin_signed_in",
     "open_linkedin",
+    "open_state",
     "resume_input",
     "current_harness",
     "harness_view",

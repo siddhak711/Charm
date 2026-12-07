@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langchain_core.tools import StructuredTool
 
 from ..service import (
+    Decision,
     folder_file,
     MESSAGES_TOOLS,
     ChatRequest,
@@ -58,6 +59,7 @@ from ..service import (
     linkedin_sign_in,
     linkedin_signed_in,
     open_linkedin,
+    open_state,
     Preferences,
     approval_problem,
     asks_anyway,
@@ -71,12 +73,22 @@ from ..service import (
     settings,
     vault_delete,
     vault_entries,
+    MAIN_THREAD,
+    Answer,
+    Say,
+    FeedEvent,
+    Waiting,
+    feed_read,
+    feed_write
 )
 
 _log = logging.getLogger("uvicorn.error")
 
 _agent = None
 _stack: AsyncExitStack | None = None
+# The saved conversations, open from startup(persist=True) to shutdown(). None keeps them in memory.
+_state: AsyncExitStack | None = None
+_saver: Any = None
 _gmail: list[Any] = []
 _drive: list[Any] = []
 _calendar: list[Any] = []
@@ -100,6 +112,13 @@ def _tools() -> list[Any]:
     if _contain:
         tools = [contained(tool, _contain) if tool.name in WRITE_TOOLS else tool for tool in tools]
     return tools
+
+
+def _build_agent() -> Any:
+    # With no saver open, build_agent keeps its own: conversations in memory.
+    return build_agent(_tools(), saver=_saver) if _saver else build_agent(_tools())
+
+
 _linkedin: list[Any] = []
 _linkedin_state = "disconnected"  # disconnected | connecting | connected
 _linkedin_error: str | None = None
@@ -120,7 +139,7 @@ async def _open_linkedin_tools() -> None:
         raise
     previous, _stack, _linkedin = _stack, stack, tools
     # In-flight turns finish on the old agent. The checkpointer is shared, so conversations carry over.
-    _agent = build_agent(_tools())
+    _agent = _build_agent()
     if previous:
         await previous.aclose()
 
@@ -129,6 +148,7 @@ async def startup(
     accounts: bool = True,
     contain: Callable[[str, dict[str, Any]], str] | None = None,
     replay: Callable[[str, dict[str, Any]], str] | None = None,
+    persist: bool = False,
 ) -> None:
     """Build the agent once. LinkedIn tools open only if someone is already signed in; the session stays open until shutdown().
 
@@ -139,14 +159,21 @@ async def startup(
 
     replay is for replays of recorded conversations: every account tool, reading ones too, calls
     replay(name, arguments) and returns what it answers. Nothing reaches a real account.
+
+    persist=True saves every conversation to settings.state_db until shutdown(), so a restart
+    carries on from there. Only the server asks for it: evals, replays and tests keep conversations
+    in memory and never touch the user's saved ones.
     """
-    global _agent, _gmail, _drive, _calendar, _granola, _texts, _browser, _linkedin_state, _contain, _replay
+    global _agent, _gmail, _drive, _calendar, _granola, _texts, _browser, _linkedin_state, _contain, _replay, _state, _saver
     _contain, _replay = contain, replay
+    if persist and _state is None:
+        _state = AsyncExitStack()
+        _saver = await _state.enter_async_context(open_state(settings.state_db))
     if browser_available():
         # With no accounts the browser keeps no profile either: the public web only, no sign-ins.
         _browser = browser_tools(saved_profile=accounts)
     if not accounts:
-        _agent = build_agent(_tools())
+        _agent = _build_agent()
         return
     if linkedin_available() and await asyncio.to_thread(linkedin_signed_in):
         try:
@@ -178,7 +205,7 @@ async def startup(
         _texts = [StructuredTool.from_function(read) for read in MESSAGES_TOOLS]
     else:
         _log.info("Messages tools off: this process cannot read the Messages database (needs Full Disk Access)")
-    _agent = build_agent(_tools())
+    _agent = _build_agent()
 
 
 def loaded_tools() -> list[str]:
@@ -239,9 +266,12 @@ def connections() -> dict[str, dict[str, Any]]:
 
 async def shutdown() -> None:
     global _agent, _stack, _gmail, _drive, _calendar, _granola, _texts, _linkedin, _linkedin_state, _linkedin_error, _contain
-    global _browser, _browser_error, _replay
+    global _browser, _browser_error, _replay, _state, _saver
     if _stack:
         await _stack.aclose()
+    if _state:
+        await _state.aclose()
+    _state, _saver = None, None
     await close_browser()
     _agent, _stack, _gmail, _drive, _calendar, _granola, _texts, _linkedin = None, None, [], [], [], [], [], []
     _browser, _browser_error = [], None
@@ -375,16 +405,23 @@ def _cause_chain(error: BaseException) -> str:
     return " <- ".join(found)
 
 
+def _trace_name(thread_id: str) -> str:
+    """The trace file a conversation writes to. The one conversation never ends, so it gets a file a day:
+    the self-improvement loop reads each file as one chat."""
+    if thread_id == MAIN_THREAD:
+        return f"{MAIN_THREAD}-{datetime.now().date().isoformat()}"
+    return thread_id if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", thread_id) else hashlib.sha256(thread_id.encode()).hexdigest()[:32]
+
+
 def _trace(thread_id: str, record: dict[str, Any]) -> bool:
     """Append one line to this conversation's trace, for the self-improvement loop (charm_improve).
     Never breaks a chat: a failed write is logged and dropped. True if the line was written."""
     if settings.traces_dir is None:
         return False
-    name = thread_id if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", thread_id) else hashlib.sha256(thread_id.encode()).hexdigest()[:32]
     line = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "thread_id": thread_id, **record}
     try:
         settings.traces_dir.mkdir(parents=True, exist_ok=True)
-        with (settings.traces_dir / f"{name}.jsonl").open("a", encoding="utf-8") as file:
+        with (settings.traces_dir / f"{_trace_name(thread_id)}.jsonl").open("a", encoding="utf-8") as file:
             file.write(json.dumps(line, ensure_ascii=False) + "\n")
     except OSError as error:
         _log.warning("could not write trace: %s", error)
@@ -404,7 +441,7 @@ def _args(record: dict[str, Any]) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-# thread -> digest of the session record last written to its trace, started_local aside.
+# trace file -> digest of the session record last written to it, started_local aside.
 _sessions: dict[str, str] = {}
 _MAX_SESSIONS = 1000
 
@@ -421,11 +458,12 @@ def _trace_session(thread_id: str) -> None:
     if left_out:
         record = {**record, "memory_omitted": left_out}
     digest = hashlib.sha256(json.dumps({k: v for k, v in record.items() if k != "started_local"}, sort_keys=True).encode()).hexdigest()
-    if _sessions.get(thread_id) == digest:
+    name = _trace_name(thread_id)
+    if _sessions.get(name) == digest:
         return
     if _trace(thread_id, {"type": "session", **record}):
-        _sessions.pop(thread_id, None)
-        _sessions[thread_id] = digest
+        _sessions.pop(name, None)
+        _sessions[name] = digest
         if len(_sessions) > _MAX_SESSIONS:
             del _sessions[next(iter(_sessions))]
 
@@ -574,17 +612,87 @@ def _follow_harness() -> None:
         return
     if version != version_in_use():
         _log.info("harness %r is now active (was %r): rebuilding the agent", version, version_in_use())
-        _agent = build_agent(_tools())
+        _agent = _build_agent()
+
+
+async def _paused(thread_id: str) -> list[dict[str, Any]]:
+    """Every call the conversation is paused on, the ones held back as broken included, in order. Each
+    carries the id its approval event had: the tool call's own, matched by name as _stream_once does."""
+    if _agent is None:
+        return []
+    state = await _agent.aget_state({"configurable": {"thread_id": thread_id}})
+    asked = next((m for m in reversed(state.values.get("messages", [])) if isinstance(m, AIMessage) and m.tool_calls), None)
+    calls = [(c["id"] or "", c["name"]) for c in asked.tool_calls] if asked else []
+    paused = []
+    for interrupt in state.interrupts:
+        for request in (interrupt.value or {}).get("action_requests", []):
+            match = next((c for c in calls if c[1] == request["name"]), None)
+            if match:
+                calls.remove(match)
+            paused.append({**request, "id": match[0] if match else f"approval-{interrupt.id}"})
+    return paused
+
+
+async def waiting(thread_id: str = MAIN_THREAD) -> list[Waiting]:
+    """The calls waiting for the person's answer, in the order the answers go. Empty when nothing waits."""
+    requests = await _paused(thread_id)
+    reasons = _held_reasons.get(thread_id) or [""] * len(requests)
+    return [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "input": _as_text(r.get("args")),
+            "type": "secret_request" if r["name"] == SECRET_TOOL else "approval",
+        }
+        for r, reason in zip(requests, reasons, strict=False)
+        if not reason
+    ]
+
+
+async def answer_problem(thread_id: str, decisions: list[Decision], ids: list[str]) -> str | None:
+    """Why an answer cannot be used, or None. From a second screen, or queued behind another turn, an answer
+    can arrive after its question was answered or moved past, while a different one waits."""
+    shown = [w["id"] for w in await waiting(thread_id)]
+    if not shown:
+        return "Nothing is waiting for an answer now."
+    if shown != list(ids) or len(decisions) != len(ids):
+        return "That answer was for a request that is no longer the one waiting. Look again at what is waiting now."
+    return None
+
+
+# What the agent reads for each call left unanswered when the person says something new instead.
+MOVED_ON = "Not done: the person moved on without answering this request."
+MOVED_ON_SAYING = MOVED_ON + " Instead they said:\n\n{message}"
+
+
+async def _said(request: ChatRequest) -> AsyncIterator[Event]:
+    """A new message. If calls are still waiting for an answer, it answers them all "no" and reaches the
+    agent with the last one, so the conversation never sits on a question nobody will answer."""
+    try:
+        paused = await _paused(request.thread_id)
+    except Exception as error:  # Boundary: the saved conversation could not be read. Say so.
+        _log.exception("could not read the conversation %s", request.thread_id)
+        yield {"type": "text", "text": failure_reply(error, [])}
+        yield {"type": "error", "message": f"{type(error).__name__}: {error}", "detail": _cause_chain(error)}
+        return
+    _held_reasons.pop(request.thread_id, None)
+    if paused:
+        _trace(request.thread_id, {"type": "decisions", "decisions": ["reject"] * len(paused), "moved_on": True})
+        reasons = [MOVED_ON] * (len(paused) - 1) + [MOVED_ON_SAYING.format(message=request.message)]
+        graph_input: Any = resume_input(["reject"] * len(paused), reasons)
+    else:
+        graph_input = {"messages": [{"role": "user", "content": request.message}]}
+    async for event in _stream(graph_input, request.thread_id):
+        yield event
 
 
 def run_turn(request: ChatRequest) -> AsyncIterator[Event]:
     """Stream one turn: text as it is written, each tool call and result, and any approval requests.
     A new message is where a newly promoted harness version takes over."""
     _follow_harness()
-    _held_reasons.pop(request.thread_id, None)
     _trace_session(request.thread_id)
-    _trace(request.thread_id, {"type": "user", "text": request.message})
-    return _traced(_stream({"messages": [{"role": "user", "content": request.message}]}, request.thread_id), request.thread_id)
+    _trace(request.thread_id, {"type": "user", "text": request.message, "source": request.source})
+    return _traced(_said(request), request.thread_id)
 
 
 def file_report(report: IssueReport) -> bool:
@@ -600,6 +708,13 @@ def resume_turn(request: ResumeRequest) -> AsyncIterator[Event]:
 
 
 __all__ = [
+    "MAIN_THREAD",
+    "Answer",
+    "Say",
+    "FeedEvent",
+    "Waiting",
+    "feed_read",
+    "feed_write",
     "current_harness",
     "version_in_use",
     "Preferences",
@@ -629,8 +744,10 @@ __all__ = [
     "harness_view",
     "linkedin_ready",
     "loaded_tools",
+    "answer_problem",
     "resume_turn",
     "run_turn",
+    "waiting",
     "secrets_saved",
     "settings",
     "shutdown",

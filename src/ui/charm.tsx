@@ -1,9 +1,9 @@
-// The live chat: one conversation with the agent per task, with a list to switch between them.
+// The live chat: the one ongoing conversation with Charm, the same one texts to Charm go into.
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { Check, Download, Flag, KeyRound, MessageSquare, MessagesSquare, MoreHorizontal, Plug, ShieldCheck, ShieldOff, SquarePen, Trash2, Workflow, X } from "lucide-react";
+import { Download, Flag, KeyRound, MessageSquare, Plug, ShieldCheck, ShieldOff, Workflow, X } from "lucide-react";
 import { hasCardNumber, madeFile, providerLabel, spotSecret, useBypass, useChat, useConnections, useVault, withoutSecret } from "../runtime";
-import type { Chat, ChatSummary, ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
+import type { ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
 import { describe, email, fields, request } from "./tools";
@@ -139,6 +139,7 @@ function Turn({ message, accounts, onDecide, onReopen }: { message: Message; acc
     return (
       <motion.li className="turn user" layout="position" {...rise}>
         <p>{message.text}</p>
+        {message.source === "imessage" && <span className="turn-source">By text</span>}
       </motion.li>
     );
   const thinking = message.pending && !message.text && message.tools.every((t) => t.output !== undefined || t.status);
@@ -223,96 +224,6 @@ function ConnectionsContent({ connections }: { connections: ConnectionsState }) 
   );
 }
 
-function MoreContent({ onClear, close, empty }: { onClear: () => void; close: () => void; empty: boolean }) {
-  const [confirm, setConfirm] = useState(false);
-  return confirm ? (
-    <div className="confirm-box">
-      <p>Delete this chat? Charm forgets it on this page.</p>
-      <div className="card-actions">
-        <button
-          className="btn small danger-btn"
-          onClick={() => {
-            onClear();
-            close();
-          }}
-        >
-          Delete
-        </button>
-        <button className="btn small" onClick={() => setConfirm(false)}>
-          Keep
-        </button>
-      </div>
-    </div>
-  ) : (
-    <button className="menu-item" onClick={() => setConfirm(true)} disabled={empty}>
-      <Trash2 size={14} strokeWidth={stroke} /> Delete this chat
-    </button>
-  );
-}
-
-function ChatRow({ summary, chat, close }: { summary: ChatSummary; chat: Chat; close: () => void }) {
-  const [asking, setAsking] = useState(false);
-  const current = summary.id === chat.chatId;
-  return (
-    <li>
-      <button
-        className="chat-item"
-        aria-current={current}
-        onClick={() => {
-          chat.open(summary.id);
-          close();
-        }}
-      >
-        <span className="chat-title">{summary.title}</span>
-        {current && <Check size={14} strokeWidth={stroke} />}
-      </button>
-      {asking ? (
-        <span className="confirm chat-delete">
-          <button type="button" className="link-btn danger" onClick={() => chat.remove(summary.id)}>
-            Delete
-          </button>
-          <button type="button" className="link-btn" onClick={() => setAsking(false)}>
-            Keep
-          </button>
-        </span>
-      ) : (
-        <button type="button" className="icon-link chat-delete" onClick={() => setAsking(true)} aria-label={`Delete ${summary.title}`}>
-          <Trash2 size={14} strokeWidth={stroke} />
-        </button>
-      )}
-    </li>
-  );
-}
-
-function ChatsContent({ chat, close }: { chat: Chat; close: () => void }) {
-  return (
-    <>
-      <div className="pop-head">
-        <strong>Chats</strong>
-        <span>One chat per task keeps each one on its own.</span>
-      </div>
-      {chat.chats.length === 0 ? (
-        <p className="pop-empty">No saved chats yet.</p>
-      ) : (
-        <ul className="pop-list chat-list">
-          {chat.chats.map((c) => (
-            <ChatRow key={c.id} summary={c} chat={chat} close={close} />
-          ))}
-        </ul>
-      )}
-      <button
-        className="pop-foot"
-        onClick={() => {
-          chat.newChat();
-          close();
-        }}
-      >
-        <SquarePen size={14} strokeWidth={stroke} /> New chat
-      </button>
-    </>
-  );
-}
-
 type View = "chat" | "harness";
 const viewFromHash = (): View => (location.hash === "#harness" ? "harness" : "chat");
 
@@ -348,11 +259,6 @@ export function Charm() {
   const waiting = tools.find((tool) => tool.secret && tool.status === "pending-approval");
   const asking = waiting && waiting.id !== hidden ? waiting : tools.find((tool) => tool.secret && tool.id === reopened && tool.status === "rejected");
   const empty = chat.messages.length === 0;
-
-  // Another chat opens at its latest message, whatever the last one was scrolled to.
-  useEffect(() => {
-    pinned.current = true;
-  }, [chat.chatId]);
 
   // Follow new content only while the reader is at the bottom, so scrolling back to read is never interrupted.
   useEffect(() => {
@@ -424,7 +330,7 @@ export function Charm() {
       lifted={empty}
     />
   );
-  const shownError = connections.error ?? bypass.error;
+  const shownError = chat.error ?? connections.error ?? bypass.error;
   const error = shownError && shownError !== errorHidden ? shownError : null;
 
   return (
@@ -478,17 +384,6 @@ export function Charm() {
                 <span className="top-btn-label">Report issue</span>
               </button>
             )}
-            {view === "chat" && (
-              <button type="button" className="top-btn" onClick={chat.newChat} disabled={empty}>
-                <SquarePen size={15} strokeWidth={stroke} />
-                <span className="top-btn-label">New chat</span>
-              </button>
-            )}
-            {view === "chat" && (
-              <Popover label="Chats" icon={<MessagesSquare size={15} strokeWidth={stroke} />} meta={chat.chats.length ? `${chat.chats.length}` : undefined}>
-                {(close) => <ChatsContent chat={chat} close={close} />}
-              </Popover>
-            )}
             <Popover label="Connections" icon={<Plug size={15} strokeWidth={stroke} />}>
               <ConnectionsContent connections={connections} />
             </Popover>
@@ -497,9 +392,6 @@ export function Charm() {
                 <VaultContent vault={vault} />
               </Popover>
             )}
-            <Popover label="More" hideLabel icon={<MoreHorizontal size={16} strokeWidth={stroke} />}>
-              {(close) => <MoreContent onClear={chat.remove} close={close} empty={empty} />}
-            </Popover>
           </div>
         </header>
         <AnimatePresence>
@@ -523,7 +415,7 @@ export function Charm() {
           ) : (
             <main className="thread-wrap">
               <div className="scroll" ref={scroller} onScroll={onScroll}>
-                <ul className="thread" key={chat.chatId}>
+                <ul className="thread">
                   <AnimatePresence initial={false}>
                     {chat.messages.map((message) => (
                       <Turn key={message.id} message={message} accounts={connections.accounts} onDecide={chat.decide} onReopen={reopen} />
@@ -566,7 +458,7 @@ export function Charm() {
               <ReportForm
                 onDone={() => {
                   setReporting(false);
-                  setNotice("Report saved. The review step will read it with this chat.");
+                  setNotice("Report saved. The review step will read it with today's conversation.");
                 }}
               />
             </Popup>

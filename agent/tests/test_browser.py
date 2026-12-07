@@ -18,6 +18,7 @@ from unittest import mock
 
 try:  # The agent's own dependencies live in agent/.venv. Plain python3 skips this file.
     from charm_agent import providers, runtime, service
+    from tests.fakes import fake_model
     from charm_agent.providers import _files, _net, _page, browser
 except ImportError as error:
     raise unittest.SkipTest(f"agent dependencies not installed: {error}") from error
@@ -210,7 +211,7 @@ class Wiring(unittest.TestCase):
     def build(self, extra_tools):
         with (
             mock.patch.object(service, "create_deep_agent") as create,
-            mock.patch.object(service, "build_model", return_value=object()),
+            mock.patch.object(service, "build_model", return_value=fake_model()),
             mock.patch.object(service, "gmail_available", return_value=False),
         ):
             service.build_agent(extra_tools)

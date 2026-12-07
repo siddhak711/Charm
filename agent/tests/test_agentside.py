@@ -90,7 +90,10 @@ class TraceVersion2(Base):
         async def drain():
             return [e async for e in runtime.run_turn(runtime.ChatRequest(thread_id=thread, message=message))]
 
-        with mock.patch.object(runtime, "_stream", stream):
+        async def nothing_waits(thread_id):
+            return []
+
+        with mock.patch.object(runtime, "_stream", stream), mock.patch.object(runtime, "_paused", nothing_waits):
             asyncio.run(drain())
 
     def test_session_comes_first_with_the_contract_fields(self):
@@ -186,7 +189,10 @@ class TraceVersion2(Base):
             async for e in runtime.run_turn(runtime.ChatRequest(thread_id="t", message="x")):
                 seen.append(e)
 
-        with mock.patch.object(runtime, "_stream", stream):
+        async def nothing_waits(thread_id):
+            return []
+
+        with mock.patch.object(runtime, "_stream", stream), mock.patch.object(runtime, "_paused", nothing_waits):
             asyncio.run(drain())
         rows = {r["id"]: r for r in self.rows() if r["type"] in ("tool", "approval")}
         self.assertEqual(rows["1"]["args"], {"query": "bearings"})

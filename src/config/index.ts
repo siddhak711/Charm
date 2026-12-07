@@ -1,7 +1,7 @@
 // Layer 2: config. Settings read from the environment. Imports: types.
 import type { Config, Effort } from "../types";
 
-export type { ChatSummary, Chunk, Config, Connections, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, ToolCall } from "../types";
+export type { Chunk, Config, Conversation, Entry, Connections, Decision, HarnessVersion, HarnessView, LoopAttempt, LoopEvent, LoopGate, LoopIssue, LoopRate, LoopRun, LoopStage, LoopState, LinkedAccount, Message, NewSecret, Provider, Role, SecretEntry, SecretRequest, Source, Step, ToolCall } from "../types";
 
 // This project runs on Claude Haiku alone: a setting naming any other model stops the app.
 function haikuOnly(model: string): string {
@@ -15,9 +15,7 @@ export const config: Config = {
   effort: (import.meta.env.VITE_ANTHROPIC_EFFORT ?? "medium") as Effort,
   system: import.meta.env.VITE_SYSTEM_PROMPT ?? "",
   tokenDelayMs: Number(import.meta.env.VITE_TOKEN_DELAY_MS ?? 25),
-  storageKey: "charm.conversation",
-  threadKey: "charm.thread",
-  chatsKey: "charm.chats",
+  feedKey: "charm.feed",
   agentUrl: "/api/agent",
   improveUrl: "/api/improve",
 };

@@ -198,6 +198,12 @@ def agent_backend(
     vault = Path(tempfile.mkdtemp(prefix="charm-eval-vault-")).resolve()
     atexit.register(shutil.rmtree, vault, ignore_errors=True)
     os.environ["CHARM_VAULT_DIR"] = str(vault)
+    # And the archive and the saved conversations: an eval writes to neither of the user's. The agent
+    # keeps conversations in memory here (startup is not asked to persist); the path is a second guard.
+    scratch = Path(tempfile.mkdtemp(prefix="charm-eval-state-")).resolve()
+    atexit.register(shutil.rmtree, scratch, ignore_errors=True)
+    os.environ["CHARM_ARCHIVE_DIR"] = str(scratch / "archive")
+    os.environ["CHARM_STATE_DB"] = str(scratch / "state.db")
     # Live chats the director may show as examples, read before the agent's own logging is turned off.
     live_chats = configured_traces_dir()
     # Eval trials are saved in the run folder; keep them out of the live-chat traces.

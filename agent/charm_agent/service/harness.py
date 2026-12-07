@@ -39,6 +39,8 @@ TOOL_PROMPTS = ("time", "connect", "vault", "linkedin", "gmail", "drive", "calen
 SKILLS_ROUTE = "/charm-skills/"
 # Where the agent's memory folder appears in its file system. Writable.
 MEMORY_ROUTE = "/memory/"
+# Where older conversation history and large tool results are kept, outside the user's files folder.
+ARCHIVE_ROUTE = "/archive/"
 
 # Built-in deepagents tools that also wait for the user.
 BUILT_IN_NEEDS_APPROVAL = {"delete"}
@@ -149,18 +151,24 @@ def approval_rules(approval: set[str], known: set[str]) -> set[str]:
 
 def harness_parts(files: Any) -> HarnessParts:
     """files: the backend for the user's files folder, which stays the default route. The memory
-    folder is mounted beside it at MEMORY_ROUTE, writable. With skills in the version, they are
+    folder is mounted beside it at MEMORY_ROUTE, writable, and the archive at ARCHIVE_ROUTE. The
+    archive is where deepagents saves history it condenses and tool results too big to keep in the
+    conversation, so neither lands in the user's files folder. With skills in the version, they are
     mounted at SKILLS_ROUTE too, and the agent may read them but never change them: a
     version is fixed once written, and only promote may make a new one."""
     settings.memory_dir.mkdir(parents=True, exist_ok=True)
-    routes: dict[str, Any] = {MEMORY_ROUTE: FilesystemBackend(root_dir=settings.memory_dir, virtual_mode=True)}
+    settings.archive_dir.mkdir(parents=True, exist_ok=True)
+    routes: dict[str, Any] = {
+        MEMORY_ROUTE: FilesystemBackend(root_dir=settings.memory_dir, virtual_mode=True),
+        ARCHIVE_ROUTE: FilesystemBackend(root_dir=settings.archive_dir, virtual_mode=True),
+    }
     folder = _version()
     skills = folder / "skills" if folder else None
     if skills is None or not any(skills.glob("*/SKILL.md")):
-        return HarnessParts(backend=CompositeBackend(default=files, routes=routes))
+        return HarnessParts(backend=CompositeBackend(default=files, routes=routes, artifacts_root=ARCHIVE_ROUTE.rstrip("/")))
     routes[SKILLS_ROUTE] = FilesystemBackend(root_dir=skills, virtual_mode=True)
     return HarnessParts(
-        backend=CompositeBackend(default=files, routes=routes),
+        backend=CompositeBackend(default=files, routes=routes, artifacts_root=ARCHIVE_ROUTE.rstrip("/")),
         skills=[(SKILLS_ROUTE, "Charm")],
         # Rules are checked in order and anything unmatched is allowed, so the files folder
         # keeps working as before.
@@ -169,6 +177,7 @@ def harness_parts(files: Any) -> HarnessParts:
 
 
 __all__ = [
+    "ARCHIVE_ROUTE",
     "BUILT_IN_NEEDS_APPROVAL",
     "LOCKED_APPROVALS",
     "MEMORY_ROUTE",

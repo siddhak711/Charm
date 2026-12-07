@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from ..types import ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings
+from ..types import ChatRequest, Decision, Event, IssueReport, Preferences, ResumeRequest, SecretEntry, SecretFill, SecretKind, SecretNew, SessionRecord, Settings, MAIN_THREAD, Answer, Say, FeedEvent, Waiting
 
 # The key lives in the repo-root .env.local, shared with the web app.
 _ROOT = Path(__file__).resolve().parents[3]
@@ -17,6 +17,15 @@ DEFAULT_PROMPT = (
     "and search files in the user's Charm folder. Use your tools when they help. "
     "Keep replies short unless asked for detail."
 )
+
+
+# How the one long conversation is kept short, in tokens as the agent counts them. Haiku 5.5 on
+# OpenRouter costs five times as much once a request passes 100k tokens, and models find things worse
+# in a very long history, so the hard limit sits well below that. These are starting points: tune them
+# on real conversations.
+COMPACT_TRIGGER_TOKENS = 80_000  # Older history is condensed once a model call reaches this, prompt and tools included.
+COMPACT_KEEP_TOKENS = 20_000  # The newest stretch kept word for word when it is condensed.
+TRUNCATE_ARGS_TOKENS = 40_000  # From here, long arguments of old tool calls (a whole file written) are shortened.
 
 
 def haiku_only(name: str) -> str:
@@ -92,6 +101,32 @@ settings = Settings(
     harness_dir=_HARNESS_DIR,
     memory_dir=Path(os.environ.get("CHARM_MEMORY_DIR", "~/.charm/memory")).expanduser(),
     preferences_file=Path(os.environ.get("CHARM_PREFERENCES_FILE", "~/.charm/preferences.json")).expanduser(),
+    state_db=Path(os.environ.get("CHARM_STATE_DB", "~/.charm/state.db")).expanduser(),
+    archive_dir=Path(os.environ.get("CHARM_ARCHIVE_DIR", "~/.charm/archive")).expanduser(),
+    feed_file=Path(os.environ.get("CHARM_FEED_FILE", "~/.charm/feed.jsonl")).expanduser(),
 )
 
-__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "IssueReport", "Preferences", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "SessionRecord", "Settings", "current_harness", "settings"]
+__all__ = [
+    "MAIN_THREAD",
+    "Answer",
+    "Say",
+    "FeedEvent",
+    "Waiting",
+    "COMPACT_KEEP_TOKENS",
+    "COMPACT_TRIGGER_TOKENS",
+    "TRUNCATE_ARGS_TOKENS",
+    "ChatRequest",
+    "Decision",
+    "Event",
+    "ResumeRequest",
+    "IssueReport",
+    "Preferences",
+    "SecretEntry",
+    "SecretFill",
+    "SecretKind",
+    "SecretNew",
+    "SessionRecord",
+    "Settings",
+    "current_harness",
+    "settings",
+]

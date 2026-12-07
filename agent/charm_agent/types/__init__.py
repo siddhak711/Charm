@@ -7,9 +7,24 @@ from typing import Literal, TypedDict
 from pydantic import BaseModel, Field
 
 
+# The one conversation the person has with Charm, from the web page and by text alike.
+MAIN_THREAD = "main"
+
+# Where a message came from.
+Source = Literal["web", "imessage"]
+
+
 class ChatRequest(BaseModel):
     thread_id: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1)
+    source: Source = "web"
+
+
+class Say(BaseModel):
+    """A message to the one conversation, as it arrives over HTTP."""
+
+    message: str = Field(min_length=1)
+    source: Source = "web"
 
 
 class TextEvent(TypedDict):
@@ -101,13 +116,55 @@ class SessionRecord(TypedDict):
 
 Event = TextEvent | ToolEvent | ToolResultEvent | ApprovalEvent | SecretRequestEvent | ErrorEvent
 
+
+class UserEvent(TypedDict):
+    """A turn that starts with something the person said."""
+
+    type: Literal["user"]
+    text: str
+    source: Source
+
+
+class ResumeEvent(TypedDict):
+    """A turn that starts with the person's answers to the approvals that were waiting."""
+
+    type: Literal["resume"]
+    decisions: list[str]
+
+
+class EndEvent(TypedDict):
+    """A turn is over: finished, paused for approval, failed or stopped."""
+
+    type: Literal["end"]
+
+
+class RefusedEvent(TypedDict):
+    """An answer that came too late: what it was for no longer waits. Nothing ran, and no turn began."""
+
+    type: Literal["refused"]
+    message: str
+
+
+# One line of the conversation's feed: every turn, from what started it to its end, and refused answers.
+FeedEvent = UserEvent | ResumeEvent | Event | EndEvent | RefusedEvent
+
+
+class Waiting(TypedDict):
+    """A call paused for the person: a plain approval, or a vault form only the web page can fill.
+    `id` is the one its approval event carried, so an answer can say which call it is for."""
+
+    id: str
+    name: str
+    input: str
+    type: Literal["approval", "secret_request"]
+
 Decision = Literal["approve", "reject"]
 
 
 class IssueReport(BaseModel):
     """The user flagging a problem in a chat: what went wrong and what they wanted instead."""
 
-    thread_id: str = Field(min_length=1, max_length=200)
+    thread_id: str = Field(default=MAIN_THREAD, min_length=1, max_length=200)
     problem: str = Field(min_length=1, max_length=4000)
     wanted: str = Field(default="", max_length=4000)
 
@@ -121,6 +178,14 @@ class Preferences(BaseModel):
 class ResumeRequest(BaseModel):
     thread_id: str = Field(min_length=1, max_length=200)
     decisions: list[Decision] = Field(min_length=1)
+
+
+class Answer(BaseModel):
+    """The person's decisions on the approvals waiting in the one conversation, in order, with the id of
+    each call they were shown. An answer meant for calls that are no longer the ones waiting is refused."""
+
+    decisions: list[Decision] = Field(min_length=1)
+    ids: list[str] = Field(min_length=1)
 
 
 @dataclass(frozen=True)
@@ -153,11 +218,27 @@ class Settings:
     memory_dir: Path = Path("~/.charm/memory")
     # The user's switches, such as bypass mode. Outside the files folder, so no agent tool reaches it.
     preferences_file: Path = Path("~/.charm/preferences.json")
+    # Every conversation, saved so a restart picks up where it left off. One SQLite file.
+    state_db: Path = Path("~/.charm/state.db")
+    # Full older history and large tool results, mounted at /archive/. Outside the files folder.
+    archive_dir: Path = Path("~/.charm/archive")
+    # The one conversation as the person saw it, every turn's events, one JSON line each.
+    feed_file: Path = Path("~/.charm/feed.jsonl")
 
 
 __all__ = [
+    "MAIN_THREAD",
+    "Answer",
     "ApprovalEvent",
     "ChatRequest",
+    "EndEvent",
+    "FeedEvent",
+    "RefusedEvent",
+    "ResumeEvent",
+    "Say",
+    "Source",
+    "UserEvent",
+    "Waiting",
     "IssueReport",
     "Decision",
     "ErrorEvent",

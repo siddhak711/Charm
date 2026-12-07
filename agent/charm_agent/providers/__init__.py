@@ -7,6 +7,9 @@ from langchain.chat_models import init_chat_model
 from langchain.chat_models.base import BaseChatModel
 
 from ..repo import (
+    COMPACT_KEEP_TOKENS,
+    COMPACT_TRIGGER_TOKENS,
+    TRUNCATE_ARGS_TOKENS,
     ChatRequest,
     Decision,
     Event,
@@ -23,6 +26,7 @@ from ..repo import (
     current_harness,
     files_dir,
     fits_site,
+    open_state,
     read_preferences,
     site_host,
     settings,
@@ -32,6 +36,13 @@ from ..repo import (
     vault_redact,
     vault_value,
     write_preferences,
+    MAIN_THREAD,
+    Answer,
+    Say,
+    FeedEvent,
+    Waiting,
+    feed_read,
+    feed_write
 )
 from .browser import (
     BROWSER_NEEDS_APPROVAL,
@@ -55,6 +66,7 @@ from .calendar import (
 from ._files import folder_file
 from ._page import hard_stop, is_coursework
 from .clock import StampTurns, clock_text, session_clock
+from .compaction import SAVE_NOTE, NotesAsked, recording, with_save_note
 from .documents import document_tools, pdf_text
 from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_connect_url, drive_connected, drive_tools
 from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
@@ -104,6 +116,20 @@ def build_model() -> BaseChatModel:
 
 
 __all__ = [
+    "MAIN_THREAD",
+    "Answer",
+    "Say",
+    "FeedEvent",
+    "Waiting",
+    "feed_read",
+    "feed_write",
+    "COMPACT_KEEP_TOKENS",
+    "COMPACT_TRIGGER_TOKENS",
+    "TRUNCATE_ARGS_TOKENS",
+    "SAVE_NOTE",
+    "NotesAsked",
+    "recording",
+    "with_save_note",
     "BROWSER_NEEDS_APPROVAL",
     "CALENDAR_NEEDS_APPROVAL",
     "DRIVE_NEEDS_APPROVAL",
@@ -143,6 +169,7 @@ __all__ = [
     "build_model",
     "checkpointer",
     "current_harness",
+    "open_state",
     "clock_text",
     "session_clock",
     "close_browser",

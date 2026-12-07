@@ -30,4 +30,7 @@ class Inbound:
 # The agent's HTTP API, as a function: (path, JSON body) -> the events it streams back.
 AgentCall = Callable[[str, dict[str, Any]], Iterator[dict[str, Any]]]
 
-__all__ = ["AgentCall", "Inbound", "Settings"]
+# What the conversation waits on the person to answer, in order: [{"name": ..., "type": "approval" | "secret_request"}].
+Waiting = Callable[[], list[dict[str, Any]]]
+
+__all__ = ["AgentCall", "Inbound", "Settings", "Waiting"]

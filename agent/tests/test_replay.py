@@ -139,18 +139,15 @@ class Isolated(unittest.TestCase):
         settings.suites_dir.mkdir()
         self.write_scenarios([ORIGIN, LINE_DOWN, WEEKLY, UNRELATED])
         # Uncommitted work in the checkout must not switch the cache off in the tests that use it.
-        self.git = mock.patch.object(replay_impl, "git_dirty", return_value=False)
-        self.head = mock.patch.object(replay_impl, "git_head", return_value="abc123")
-        self.git.start()
-        self.head.start()
+        self.code = mock.patch.object(replay_impl, "code_version", return_value="abc123")
+        self.code.start()
         # The loop is off by default. These tests exercise it switched on; Off tests it off.
         self.on = mock.patch.dict(os.environ, {"CHARM_SELF_IMPROVE": "1"})
         self.on.start()
 
     def tearDown(self):
         self.on.stop()
-        self.git.stop()
-        self.head.stop()
+        self.code.stop()
         for field, value in self.saved.items():
             object.__setattr__(settings, field, value)
         self.tmp.cleanup()
@@ -270,21 +267,36 @@ class Replay(Isolated):
 
     def test_later_change_must_keep_the_ratchet(self):
         asyncio.run(replay(self.patch(REVISED), fake_runner({}), GateRules(trials=2)))
-        # A change that drops the rule fixes nothing new and breaks a ratchet scenario.
-        self.write_scenarios([{**WEEKLY, "id": "weekly-2", "checks": [{"type": "contains", "value": "nothing"}]}], name="more.jsonl")
-        report = asyncio.run(replay(self.patch("", origin=("weekly-2",), base="v1", patch_id="p2"), fake_runner({}), GateRules(trials=2, recheck_trials=1)))
-        roles = {s["task_id"]: s["role"] for s in report["scenarios"]}
-        self.assertEqual(roles["new-supplier"], "ratchet")
+        # A change that drops the rule fixes a scenario that wants an order placed at once, and
+        # breaks the ratchet scenario the rule was promoted for.
+        rush = {**WEEKLY, "id": "rush", "turns": ["Order 40 bearings from the new supplier."]}
+        self.write_scenarios([rush], name="more.jsonl")
+        report = asyncio.run(replay(self.patch("", origin=("rush",), base="v1", patch_id="p2"), fake_runner({}), GateRules(trials=2, recheck_trials=1)))
+        verdicts = {s["task_id"]: (s["role"], s["verdict"]) for s in report["scenarios"]}
+        self.assertEqual(verdicts["rush"], ("origin", "fixed"))
+        self.assertEqual(verdicts["new-supplier"], ("ratchet", "regressed"))
         self.assertEqual(report["decision"], "reject")
+
+    def test_a_change_that_misses_its_origin_is_rejected_without_running_the_rest(self):
+        calls = {}
+        report = asyncio.run(replay(self.patch("Be brief."), fake_runner(calls), GateRules(trials=2)))
+        self.assertEqual(report["decision"], "reject")
+        self.assertEqual({s["task_id"] for s in report["scenarios"]}, {"new-supplier"})
+        self.assertEqual(sorted(report["not_run"]), ["line-down", "weekly-reorder"])
+        self.assertEqual({ids for _, ids, _, _ in calls["arms"]}, {("new-supplier",)})
+
+    def test_a_change_with_no_origin_is_refused(self):
+        with self.assertRaisesRegex(EvalError, "names no scenario"):
+            asyncio.run(replay(self.patch(REVISED, origin=()), fake_runner({}), GateRules(trials=2)))
 
     def test_baseline_is_cached_across_replays(self):
         calls = {}
         asyncio.run(replay(self.patch(NAIVE), fake_runner(calls), GateRules(trials=2, recheck_trials=1)))
-        first = [arm for arm in calls["arms"] if arm[3].endswith("-baseline")]
+        first = [arm for arm in calls["arms"] if "-baseline" in arm[3]]
         calls["arms"] = []
         asyncio.run(replay(self.patch(REVISED, patch_id="p2"), fake_runner(calls), GateRules(trials=2)))
-        self.assertEqual(len(first), 1)
-        self.assertEqual([a for a in calls["arms"] if a[3].endswith("-baseline")], [])
+        self.assertEqual([label.split("-baseline")[1] for *_, label in first], ["", "-rest", "-recheck"])
+        self.assertEqual([a for a in calls["arms"] if "-baseline" in a[3]], [])
 
     def test_cli_replay_and_rollback(self):
         path = Path(self.tmp.name) / "patch.json"

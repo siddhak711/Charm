@@ -16,7 +16,7 @@ try:
     import deepagents  # noqa: F401
     import langgraph.checkpoint.sqlite  # noqa: F401
     from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
     from langchain_core.tools import StructuredTool
     from langgraph.checkpoint.memory import InMemorySaver
@@ -27,7 +27,12 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "test")
 
 from charm_agent import runtime, service  # noqa: E402
 from charm_agent.runtime import ChatRequest, ResumeRequest  # noqa: E402
+from charm_agent import config  # noqa: E402
+from charm_agent.providers import compaction as providers_compaction  # noqa: E402
+from charm_agent.providers.compaction import SAVE_NOTE  # noqa: E402
+from charm_agent.service import compaction as service_compaction  # noqa: E402
 from charm_agent.service import harness  # noqa: E402
+from tests.fakes import fake_model  # noqa: E402
 
 
 class _Model(BaseChatModel):
@@ -147,6 +152,128 @@ class Archive(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list((self.machine.root / "files").rglob("*")), [])
         told = "".join(str(m.content) for m in model.seen[1] if isinstance(m, ToolMessage))
         self.assertIn("/archive/large_tool_results/", told)
+
+
+class _Talker(BaseChatModel):
+    """Answers "ok" to everything and a fixed summary when asked to condense. Records what each call saw."""
+
+    calls: list = []
+
+    @property
+    def _llm_type(self) -> str:
+        return "talker"
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        text = "\n".join(str(m.content) for m in messages)
+        condensing = "condensing the oldest part" in text
+        self.calls.append(
+            {
+                "condensing": condensing,
+                "prompt": text,
+                "saw_note": SAVE_NOTE in text,
+                "system": str(messages[0].content) if isinstance(messages[0], SystemMessage) else "",
+                "summary_shown": "has been summarized" in text,
+            }
+        )
+        return ChatResult(generations=[ChatGeneration(message=AIMessage("## In progress\nNone" if condensing else "ok"))])
+
+
+# Small limits so a short test conversation crosses them. Their ratios follow the real ones.
+SMALL = {"COMPACT_TRIGGER_TOKENS": 30_000, "COMPACT_KEEP_TOKENS": 8_000, "TRUNCATE_ARGS_TOKENS": 15_000}
+SMALL_MEMORY_SAVE = 24_000
+TURN = "alpha " * 2_700  # About 4,000 tokens.
+
+
+class LongConversation(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.machine = Machine(Path(tmp.name))
+        for name, value in SMALL.items():
+            patch = mock.patch.object(service_compaction, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(providers_compaction, "MEMORY_SAVE_TOKENS", SMALL_MEMORY_SAVE)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    async def talk(self, model, turns: int) -> None:
+        async with self.machine.running(model, persist=False):
+            for number in range(turns):
+                await _events(runtime.run_turn(ChatRequest(thread_id="long", message=f"Message {number}. {TURN}")))
+
+    async def test_the_agent_saves_notes_once_per_crossing_then_condenses_and_does_it_again(self):
+        model = _Talker(calls=[])
+        await self.talk(model, 16)
+        marks = ["note" if c["saw_note"] else "condense" if c["condensing"] else "-" for c in model.calls]
+        marks = [m for m in marks if m != "-"]
+        # Each stretch of growth: notes first, exactly once, then the conversation is condensed.
+        self.assertGreaterEqual(marks.count("condense"), 2, marks)
+        self.assertEqual(marks[0], "note", marks)
+        for before, after in zip(marks, marks[1:]):
+            self.assertNotEqual((before, after), ("note", "note"), "the note was given twice in one crossing")
+        self.assertEqual(marks.count("note"), marks.count("condense") + (1 if marks[-1] == "note" else 0), marks)
+
+    async def test_condensed_history_goes_to_the_archive_and_the_summary_has_its_sections(self):
+        model = _Talker(calls=[])
+        await self.talk(model, 10)
+        asked = next(c for c in model.calls if c["condensing"])
+        for heading in ("In progress", "Promised to the user", "Waiting on the user", "Reminders and follow-ups", "People involved", "Recent decisions"):
+            self.assertIn(f"## {heading}", asked["prompt"])
+        self.assertIn("/archive/conversation_history/", asked["prompt"])
+        saved = list((self.machine.root / "archive" / "conversation_history").glob("*.md"))
+        self.assertEqual(len(saved), 1)
+        self.assertIn("Message 0.", saved[0].read_text())
+        self.assertEqual(list((self.machine.root / "files").rglob("*")), [])
+        later = [c for c in model.calls if not c["condensing"]][-1]
+        self.assertTrue(later["summary_shown"])
+        self.assertIn(f"/archive/conversation_history/{saved[0].name}", later["prompt"])
+
+    async def test_the_open_loops_note_is_in_front_of_every_call_and_is_read_fresh(self):
+        loops = self.machine.root / "memory" / "open_loops.md"
+        loops.write_text("Promised: call the dentist on Friday.")
+        model = _Talker(calls=[])
+        async with self.machine.running(model, persist=False):
+            await _events(runtime.run_turn(ChatRequest(thread_id="long", message="First.")))
+            loops.write_text("Promised: send Ada the invoice.")
+            for number in range(14):
+                await _events(runtime.run_turn(ChatRequest(thread_id="long", message=f"Message {number}. {TURN}")))
+        answers = [c for c in model.calls if not c["condensing"]]
+        self.assertIn("call the dentist", answers[0]["system"])
+        self.assertTrue(any(c["condensing"] for c in model.calls), "the conversation was never condensed")
+        for call in answers[1:]:
+            self.assertIn("send Ada the invoice", call["system"])
+            self.assertNotIn("call the dentist", call["system"])
+
+
+class Limits(unittest.TestCase):
+    """The agent is built with the limits from config."""
+
+    def test_the_limits_are_the_ones_we_chose(self):
+        self.assertEqual(
+            (config.COMPACT_TRIGGER_TOKENS, config.COMPACT_KEEP_TOKENS, config.TRUNCATE_ARGS_TOKENS, config.MEMORY_SAVE_TOKENS),
+            (80_000, 20_000, 40_000, 65_000),
+        )
+        self.assertLess(config.MEMORY_SAVE_TOKENS, config.COMPACT_TRIGGER_TOKENS)
+
+    def test_the_summarizer_is_set_up_with_them(self):
+        built = {}
+        with (
+            mock.patch.object(service, "create_deep_agent", lambda **kwargs: built.update(kwargs)),
+            mock.patch.object(service, "build_model", fake_model),
+            mock.patch.object(service, "gmail_available", lambda: False),
+        ):
+            service.build_agent([])
+        summarizing = next(m for m in built["middleware"] if m.name == "SummarizationMiddleware")
+        helper = summarizing._lc_helper
+        self.assertEqual((helper.trigger, helper.keep), (("tokens", 80_000), ("tokens", 20_000)))
+        self.assertEqual(summarizing._truncate_args_trigger, ("tokens", 40_000))
+        self.assertEqual(built["memory"], ["/memory/open_loops.md"])
+        self.assertIn("/archive/conversation_history/", built["system_prompt"])
+        self.assertIn("open_loops.md", built["system_prompt"])
 
 
 if __name__ == "__main__":

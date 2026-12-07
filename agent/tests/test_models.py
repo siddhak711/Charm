@@ -18,6 +18,7 @@ from unittest import mock
 
 try:  # The agent's own dependencies live in agent/.venv. Plain python3 skips this file.
     from charm_agent import interface, providers, service
+    from tests.fakes import fake_model
     from charm_agent.providers import web
 except ImportError as error:
     raise unittest.SkipTest(f"agent dependencies not installed: {error}") from error
@@ -194,7 +195,7 @@ class Search(unittest.TestCase):
         with (
             self.setting("openrouter:openai/gpt-5-mini"),
             mock.patch.object(service, "create_deep_agent") as create,
-            mock.patch.object(service, "build_model", return_value=object()),
+            mock.patch.object(service, "build_model", return_value=fake_model()),
             mock.patch.object(service, "gmail_available", return_value=False),
         ):
             service.build_agent([])

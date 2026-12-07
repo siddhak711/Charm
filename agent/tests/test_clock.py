@@ -17,6 +17,7 @@ try:  # The agent's own dependencies live in agent/.venv. Plain python3 skips th
     from langgraph.checkpoint.memory import InMemorySaver
 
     from charm_agent import service
+    from tests.fakes import fake_model
     from charm_agent.service import tools
 except ImportError as error:
     raise unittest.SkipTest(f"agent dependencies not installed: {error}") from error
@@ -126,7 +127,7 @@ class AgentWiring(unittest.TestCase):
         built = {}
         with (
             mock.patch.object(service, "create_deep_agent", lambda **kwargs: built.update(kwargs)),
-            mock.patch.object(service, "build_model", lambda: None),
+            mock.patch.object(service, "build_model", fake_model),
             mock.patch.object(service, "gmail_available", lambda: False),
         ):
             service.build_agent([])

@@ -7,6 +7,10 @@ from langchain.chat_models import init_chat_model
 from langchain.chat_models.base import BaseChatModel
 
 from ..repo import (
+    COMPACT_KEEP_TOKENS,
+    COMPACT_TRIGGER_TOKENS,
+    MEMORY_SAVE_TOKENS,
+    TRUNCATE_ARGS_TOKENS,
     ChatRequest,
     Decision,
     Event,
@@ -55,6 +59,7 @@ from .calendar import (
 )
 from ._files import folder_file
 from ._page import hard_stop, is_coursework
+from .compaction import SaveNotesFirst, count_tokens
 from .clock import StampTurns, clock_text, session_clock
 from .documents import document_tools, pdf_text
 from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_connect_url, drive_connected, drive_tools
@@ -105,6 +110,12 @@ def build_model() -> BaseChatModel:
 
 
 __all__ = [
+    "COMPACT_KEEP_TOKENS",
+    "COMPACT_TRIGGER_TOKENS",
+    "MEMORY_SAVE_TOKENS",
+    "TRUNCATE_ARGS_TOKENS",
+    "SaveNotesFirst",
+    "count_tokens",
     "BROWSER_NEEDS_APPROVAL",
     "CALENDAR_NEEDS_APPROVAL",
     "DRIVE_NEEDS_APPROVAL",

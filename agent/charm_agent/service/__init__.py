@@ -17,6 +17,7 @@ from ..providers import (
     WEB_SEARCH,
     NoteRepeats,
     RedactSecrets,
+    SaveNotesFirst,
     NoteUnlinked,
     StampTurns,
     SecretNew,
@@ -69,6 +70,7 @@ from ..providers import (
     vault_delete,
     vault_entries,
 )
+from .compaction import HISTORY_DIR, OPEN_LOOPS, pinned_notes, summarizer
 from .bypass import approval_problem, asks_anyway
 from .files import FilesFolder
 from .harness import BUILT_IN_NEEDS_APPROVAL, DEEPAGENTS_TOOLS, approval_rules, harness_parts, tool_prompt, use_version, version_changes, version_in_use
@@ -106,6 +108,13 @@ MEMORY_PROMPT = (
     " Other chats write here too: read a note again right before changing it, and edit it rather than replace"
     " it. Record only what has already happened, never what you are about to say or do. Do not store numbers"
     " that change, such as a GPA or a balance: store where to find them, like the site and course numbers."
+)
+OPEN_LOOPS_PROMPT = (
+    f" {OPEN_LOOPS} is your list of open loops, and it is shown to you with every message, however long this"
+    " conversation grows: the tasks in progress, what you promised the user, what you are waiting on them for,"
+    " and the reminders and follow-ups you owe. Keep it current as things change, and remove an item when it is"
+    f" done. Older parts of this conversation are condensed into summaries; the full history is kept in"
+    f" {HISTORY_DIR}, and you can search it with grep when you need a detail a summary dropped."
 )
 WORK_PROMPT = (
     " Facts from the user's own records (grades, enrolment, courses, assignments, bills) come from the site"
@@ -209,6 +218,7 @@ def build_agent(extra_tools: list[Any] = (), saver: Any = None) -> CompiledState
         + tool_prompt("web", WEB_PROMPT)
         + tool_prompt("documents", DOCUMENTS_PROMPT)
         + MEMORY_PROMPT
+        + OPEN_LOOPS_PROMPT
         + WORK_PROMPT
     )
     if any(tool.name in LINKEDIN_NEEDS_APPROVAL for tool in extra_tools):
@@ -238,8 +248,9 @@ def build_agent(extra_tools: list[Any] = (), saver: Any = None) -> CompiledState
     # The harness version may add tools to the approval set, or take some out that are not locked.
     approval = approval_rules(approval, {_tool_name(tool) for tool in tools})
     note_tools(tools, approval, prompt)
+    model = build_model()
     return create_deep_agent(
-        model=build_model(),
+        model=model,
         tools=tools,
         system_prompt=prompt,
         # virtual_mode confines every path to the folder: no "..", no absolute paths outside it.
@@ -247,9 +258,19 @@ def build_agent(extra_tools: list[Any] = (), saver: Any = None) -> CompiledState
         skills=parts.skills or None,
         permissions=parts.permissions or None,
         interrupt_on={name: True for name in approval},
+        memory=[OPEN_LOOPS],
         # Whatever a tool returns, a saved secret is blanked out before the model reads it.
         # Every user message starts with the user's local time, so relative dates land on the right day.
-        middleware=[RedactSecrets(), NoteRepeats(), StampTurns(), NoteUnlinked()],
+        # The summarizer and the pinned notes take the place of deepagents' own, which carry the same names.
+        middleware=[
+            RedactSecrets(),
+            NoteRepeats(),
+            StampTurns(),
+            NoteUnlinked(),
+            summarizer(model, parts.backend),
+            SaveNotesFirst(),
+            pinned_notes(parts.backend),
+        ],
         checkpointer=saver or checkpointer,
     )
 

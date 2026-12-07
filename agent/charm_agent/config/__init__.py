@@ -19,6 +19,16 @@ DEFAULT_PROMPT = (
 )
 
 
+# How the one long conversation is kept short, in tokens as the agent counts them. Haiku 5.5 on
+# OpenRouter costs five times as much once a request passes 100k tokens, and models find things worse
+# in a very long history, so the hard limit sits well below that. These are starting points: tune them
+# on real conversations.
+COMPACT_TRIGGER_TOKENS = 80_000  # Older history is condensed into a summary once the conversation reaches this.
+COMPACT_KEEP_TOKENS = 20_000  # The newest stretch kept word for word when it is condensed.
+TRUNCATE_ARGS_TOKENS = 40_000  # From here, long arguments of old tool calls (a whole file written) are shortened.
+MEMORY_SAVE_TOKENS = 65_000  # Charm is told to save to its notes, once, before the hard limit above.
+
+
 def haiku_only(name: str) -> str:
     """This project runs on Claude Haiku alone: Sonnet and Opus cost 20 to 40 times as much, and
     a setting that names one stops the program instead of quietly spending."""
@@ -96,4 +106,23 @@ settings = Settings(
     archive_dir=Path(os.environ.get("CHARM_ARCHIVE_DIR", "~/.charm/archive")).expanduser(),
 )
 
-__all__ = ["ChatRequest", "Decision", "Event", "ResumeRequest", "IssueReport", "Preferences", "SecretEntry", "SecretFill", "SecretKind", "SecretNew", "SessionRecord", "Settings", "current_harness", "settings"]
+__all__ = [
+    "COMPACT_KEEP_TOKENS",
+    "COMPACT_TRIGGER_TOKENS",
+    "MEMORY_SAVE_TOKENS",
+    "TRUNCATE_ARGS_TOKENS",
+    "ChatRequest",
+    "Decision",
+    "Event",
+    "ResumeRequest",
+    "IssueReport",
+    "Preferences",
+    "SecretEntry",
+    "SecretFill",
+    "SecretKind",
+    "SecretNew",
+    "SessionRecord",
+    "Settings",
+    "current_harness",
+    "settings",
+]

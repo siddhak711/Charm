@@ -7,6 +7,8 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 from ..providers import (
+    fetch_calendar,
+    fetch_mail,
     BROWSER_NEEDS_APPROVAL,
     CALENDAR_NEEDS_APPROVAL,
     DRIVE_NEEDS_APPROVAL,
@@ -84,6 +86,7 @@ from ..providers import (
     feed_write
 )
 from .gate import note_message, triage
+from .watch import calendar_notes, mail_notes
 from .compaction import HISTORY_DIR, OPEN_LOOPS, pinned_notes, summarizer
 from .bypass import approval_problem, asks_anyway
 from .files import FilesFolder
@@ -318,6 +321,10 @@ __all__ = [
     "FeedEvent",
     "note_message",
     "triage",
+    "calendar_notes",
+    "fetch_calendar",
+    "fetch_mail",
+    "mail_notes",
     "NOTICED_FILE",
     "Inbox",
     "Note",

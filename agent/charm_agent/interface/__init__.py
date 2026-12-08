@@ -49,7 +49,7 @@ from ..runtime import (
     shutdown,
     startup,
 )
-from . import inbox, turns
+from . import inbox, turns, watch
 
 
 @asynccontextmanager
@@ -57,12 +57,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await startup(persist=True)
     turns.open_feed(settings.feed_file)
     inbox.open_inbox(settings.inbox_db)
-    reader = asyncio.get_running_loop().create_task(inbox.read_forever())
+    tasks = [asyncio.get_running_loop().create_task(inbox.read_forever())]
+    if settings.watch:
+        tasks.append(asyncio.get_running_loop().create_task(watch.watch_forever()))
     try:
         yield
     finally:
-        reader.cancel()
-        await asyncio.gather(reader, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await turns.stop_all()
         await shutdown()
 

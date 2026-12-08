@@ -244,21 +244,75 @@ function stageCount(stage: LoopStage, loop: LoopState): string {
   }
 }
 
+// Issues and attempts carry no dates, so "old" means finished: an issue the loop is done with
+// (not open, not waiting on you), an attempt a later one replaced, a harness version past the last few.
+const WAITING = ["held", "needs_you"];
+const RECENT_VERSIONS = 3;
+const oldIssue = (issue: LoopIssue) => !OPEN.includes(issue.status) && !WAITING.includes(issue.status);
+const oldAttempt = (issue: LoopIssue, attempt: LoopAttempt) => oldIssue(issue) || attempt.number < Math.max(...issue.attempts.map((a) => a.number));
+
+// Each stage remembers its own choice; old items start hidden.
+function useHideOld(stage: LoopStage): [boolean, () => void] {
+  const key = `charm.harness.hideOld.${stage}`;
+  const [hide, setHide] = useState(() => localStorage.getItem(key) !== "0");
+  const toggle = () => {
+    localStorage.setItem(key, hide ? "0" : "1");
+    setHide(!hide);
+  };
+  return [hide, toggle];
+}
+
+function HideOld({ hide, hidden, onToggle }: { hide: boolean; hidden: number; onToggle: () => void }) {
+  return (
+    <button type="button" className={`hide-old ${hide ? "on" : ""}`} onClick={onToggle} aria-pressed={hide}>
+      <span className="hide-old-switch" />
+      Hide old
+      {hide && hidden > 0 && <span className="muted">· {hidden} hidden</span>}
+    </button>
+  );
+}
+
 function StageBody({ stage, loop }: { stage: LoopStage; loop: LoopState }) {
-  const withAttempts = loop.issues.flatMap((issue) => issue.attempts.map((attempt) => ({ issue, attempt })));
+  const [hide, toggle] = useHideOld(stage);
+  const all = loop.issues.flatMap((issue) => issue.attempts.map((attempt) => ({ issue, attempt })));
+  const keepIssue = (issue: LoopIssue) => !hide || !oldIssue(issue);
+  const issues = loop.issues.filter(keepIssue);
+  const withAttempts = all.filter(({ issue, attempt }) => !hide || !oldAttempt(issue, attempt));
+  const versions = hide ? loop.versions.slice(-RECENT_VERSIONS) : loop.versions;
+  const tried = loop.issues.filter((i) => i.scenarios?.length || i.status === "unreplayable");
+  const gatedAll = all.filter(({ attempt }) => attempt.gate);
+  const gated = withAttempts.filter(({ attempt }) => attempt.gate);
+  const hidden = {
+    discover: loop.issues.length - issues.length,
+    replay: tried.length - tried.filter(keepIssue).length,
+    propose: all.length - withAttempts.length,
+    promote: gatedAll.length - gated.length + loop.versions.length - versions.length,
+  }[stage];
+  return (
+    <>
+      <HideOld hide={hide} hidden={hidden} onToggle={toggle} />
+      <StageItems stage={stage} loop={loop} issues={issues} tried={tried.filter(keepIssue)} withAttempts={withAttempts} gated={gated} versions={versions} hidden={hidden} />
+    </>
+  );
+}
+
+type Pair = { issue: LoopIssue; attempt: LoopAttempt };
+
+function StageItems(props: { stage: LoopStage; loop: LoopState; issues: LoopIssue[]; tried: LoopIssue[]; withAttempts: Pair[]; gated: Pair[]; versions: LoopState["versions"]; hidden: number }) {
+  const { stage, loop, issues, tried, withAttempts, gated, versions, hidden } = props;
+  const allOld = hidden > 0 ? <Empty>Nothing current. Turn off Hide old to see the {hidden} finished.</Empty> : null;
   switch (stage) {
     case "discover":
-      return loop.issues.length ? (
+      return issues.length ? (
         <div className="rows">
-          {loop.issues.map((issue) => (
+          {issues.map((issue) => (
             <IssueRow key={issue.id} issue={issue} />
           ))}
         </div>
       ) : (
-        <Empty>No issues yet. Discover reads the chats in your trace folder.</Empty>
+        allOld ?? <Empty>No issues yet. Discover reads the chats in your trace folder.</Empty>
       );
     case "replay": {
-      const tried = loop.issues.filter((i) => i.scenarios?.length || i.status === "unreplayable");
       return tried.length ? (
         <div className="rows">
           {tried.map((issue) => (
@@ -281,7 +335,7 @@ function StageBody({ stage, loop }: { stage: LoopStage; loop: LoopState }) {
           ))}
         </div>
       ) : (
-        <Empty>No issue has been replayed yet. The loop rebuilds an issue's chats as scenarios to check the problem is real.</Empty>
+        allOld ?? <Empty>No issue has been replayed yet. The loop rebuilds an issue's chats as scenarios to check the problem is real.</Empty>
       );
     }
     case "propose":
@@ -310,11 +364,10 @@ function StageBody({ stage, loop }: { stage: LoopStage; loop: LoopState }) {
           ))}
         </div>
       ) : (
-        <Empty>No change written yet. Propose runs once replay shows the problem is real.</Empty>
+        allOld ?? <Empty>No change written yet. Propose runs once replay shows the problem is real.</Empty>
       );
     case "promote": {
-      const held = loop.issues.filter((i) => i.status === "held" || i.status === "needs_you");
-      const gated = withAttempts.filter(({ attempt }) => attempt.gate);
+      const held = loop.issues.filter((i) => WAITING.includes(i.status));
       return (
         <>
           {gated.length > 0 && (
@@ -336,7 +389,7 @@ function StageBody({ stage, loop }: { stage: LoopStage; loop: LoopState }) {
             </div>
           )}
           <ol className="versions">
-            {loop.versions.map((v) => (
+            {versions.map((v) => (
               <li key={v.version}>
                 <span className="version-dot" />
                 <div>

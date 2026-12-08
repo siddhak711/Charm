@@ -69,13 +69,17 @@ window.render = async (t) => {
     $("card").querySelector(".tagline").style.opacity = ease((local - 2.3) / 0.4);
     return;
   }
-  // Camera: a slow move from one framing to the next across the whole shot, so nothing jumps.
-  const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  // Camera: still between moves. Each move ([at, x, y, scale]) starts at `at` seconds into the shot and
+  // eases into place over MOVE seconds, the way Screen Studio-style editors zoom: no drift, no chasing.
+  const MOVE = 1.2;
+  const inOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
   const span = shot.end - shot.start;
-  const [ax, ay, as] = shot.cam?.[0] ?? shot.zoom ?? [0.5, 0.5, 1];
-  const [bx, by, bs] = shot.cam?.[1] ?? [ax, ay, as];
-  const k = smooth(local / span);
-  const fx = ax + (bx - ax) * k, fy = ay + (by - ay) * k, z = as + (bs - as) * k;
+  const keys = shot.moves ?? [[0, 0.5, 0.5, 1]];
+  let [, fx, fy, z] = keys[0];
+  for (const [at, x, y, sc] of keys.slice(1)) {
+    const k = inOut((local - at) / MOVE);
+    fx += (x - fx) * k; fy += (y - fy) * k; z += (sc - z) * k;
+  }
   const W = 1600, H = 900, clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   // Center the focal point, but never pull the window's edges inside where they sit unzoomed.
   const a = clamp(960 - 160 - z * fx * W, W - W * z, 0), b = clamp(520 - 70 - z * fy * H, H - H * z, 0);

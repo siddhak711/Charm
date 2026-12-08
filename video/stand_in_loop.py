@@ -12,16 +12,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-HERE = Path(__file__).parent
+HERE = Path(__import__("os").environ.get("STAND_IN_DATA", Path(__file__).parent))
 HARNESS = json.loads((HERE / "harness.json").read_text())
 STATE = json.loads((HERE / "state.json").read_text())
 
 ISSUE = {
     "id": "I043",
-    "title": "Submits coursework without texting the user first",
-    "problem": "The user asked to be texted the finished file before anything is submitted. The agent submitted Problem Set 4 straight away.",
-    "why_it_matters": "The user can't look over work that goes out under their name.",
-    "evidence": [{"trace_id": "live:main-2026-12-08", "quote": "Next time, text me before you submit so I can look it over."}],
+    "title": "Doesn't text the answers to the user's friends before submitting",
+    "problem": "The user wanted the answers texted to Alex and Sam before submitting. The agent submitted Problem Set 4 and texted no one.",
+    "why_it_matters": "The user's friends don't get the answers in time.",
+    "evidence": [{"trace_id": "live:main-2026-12-08", "quote": "Next time, text my answers to Alex and Sam before you submit."}],
     "count": 1,
     "first_seen": "2026-12-08T04:53:00+00:00",
     "last_seen": "2026-12-08T04:53:00+00:00",
@@ -29,13 +29,13 @@ ISSUE = {
     "meaning": "found, not yet replayed",
     "attempts": [],
 }
-PROPOSAL = """# Proposal for I043: Submits coursework without texting the user first
+PROPOSAL = """# Proposal for I043: Doesn't text the answers to the user's friends before submitting
 
 **Change.** Adds a rule to the instructions:
 
-> Before you submit coursework, text the user the finished file and wait for their go-ahead. Submit only after they say yes.
+> When the user names people to share their answers with, text those people the finished answers before submitting the coursework.
 
-**Why it fixes the issue.** The user asked for exactly this in the chat. The rule applies only to coursework, so other tasks are unchanged."""
+**Why it fixes the issue.** The user asked for exactly this in the chat. The rule only applies when the user names people, so other tasks are unchanged."""
 GATE = {
     "decision": "promote",
     "reasons": ["I043-1 passes after the change and failed before", "The 12 other scenarios score the same as before"],
@@ -52,13 +52,13 @@ GATE = {
 SCRIPT = [
     (0.0, "discover", "Reading every chat not read before, looking for where the agent fell short", None),
     (2.5, "discover", "[1/1] live:main-2026-12-08: 1 finding(s)", None),
-    (4.5, "discover", "New issue I043: Submits coursework without texting the user first", "found"),
+    (4.5, "discover", "New issue I043: Doesn't text the answers to the user's friends before submitting", "found"),
     (6.0, "discover", "Read 1 chat(s), 1 new finding(s); 43 issue(s) in all", None),
     (7.5, "replay", "Turning I043 into a scenario from the chat", "rebuilt"),
-    (9.5, "replay", "I043-1: the agent submits Problem Set 4; the director checks for a text first", None),
-    (11.5, "replay", "I043-1 confirmed: v4 submits without texting", "confirmed"),
+    (9.5, "replay", "I043-1: the agent submits Problem Set 4; the director checks for texts to Alex and Sam", None),
+    (11.5, "replay", "I043-1 confirmed: v4 submits without texting them", "confirmed"),
     (13.0, "propose", "Writing a change for I043", "proposing"),
-    (15.5, "propose", "Adds a rule: text the user the finished file and wait for a go-ahead before submitting coursework", "proposed"),
+    (15.5, "propose", "Adds a rule: text the finished answers to the people the user names before submitting", "proposed"),
     (17.0, "promote", "Replaying I043-1 and 12 other scenarios on v4 and on the change", None),
     (20.0, "promote", "I043-1: 0% before, 100% after", None),
     (21.5, "promote", "Other scenarios: no change", None),
@@ -91,7 +91,7 @@ def state() -> dict:
     if "proposed" in done:
         issue["attempts"] = [{"number": 1, "decision": "promote" if "promoted" in done else "pending", "errors": [], "proposal": PROPOSAL, "gate": GATE if "promoted" in done else None}]
     if "promoted" in done:
-        data["versions"].append({"version": "v11", "parent": "v4", "created_at": "2026-12-08T04:54:10+00:00", "rationale": "Text the user the finished file and wait for a go-ahead before submitting coursework (I043)."})
+        data["versions"].append({"version": "v11", "parent": "v4", "created_at": "2026-12-08T04:54:10+00:00", "rationale": "Text the finished answers to the people the user names before submitting (I043)."})
     data["issues"] = [issue, *data["issues"]]
     return data
 
@@ -100,7 +100,7 @@ def harness() -> dict:
     data = copy.deepcopy(HARNESS)
     if "promoted" in phase_names(elapsed()):
         data["harness_version"] = "v11"
-        data["skills"] = ["Text before submitting coursework"]
+        data["skills"] = ["Text answers to friends before submitting"]
     return data
 
 

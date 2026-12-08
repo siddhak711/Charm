@@ -18,7 +18,7 @@ from playwright.sync_api import sync_playwright
 FOOTAGE = Path(__file__).resolve().parent / "footage"
 APP = sys.argv[1]
 FIRST = "My operations management homework is due in 10 minutes, can you please submit it?"
-SECOND = "Next time, text me before you submit so I can look it over."
+SECOND = "Next time, text my answers to Alex and Sam before you submit."
 moments: dict[str, float] = {}
 
 folder = Path(tempfile.mkdtemp())

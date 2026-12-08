@@ -35,13 +35,19 @@ async def ask_json(model: str, system: str, user: str, key: str, timeout: float 
         "model": model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "response_format": {"type": "json_object"},
+        # A quick judgment needs no thinking, and thinking would spend the answer's whole budget.
+        "reasoning": {"enabled": False},
         "max_tokens": 300,
         "usage": {"include": True},
     }
     body = await asyncio.to_thread(_post, "/v1/chat/completions", request, key, timeout)
     text = (body["choices"][0]["message"]["content"] or "").strip()
     # Some models wrap JSON in a code fence even when asked for an object.
-    answer = json.loads(text.removeprefix("```json").removeprefix("```").removesuffix("```"))
+    try:
+        answer = json.loads(text.removeprefix("```json").removeprefix("```").removesuffix("```"))
+    except json.JSONDecodeError:
+        answer = None
     if not isinstance(answer, dict):
-        raise ValueError(f"{model} did not answer with an object: {text[:200]}")
+        stop = body["choices"][0].get("finish_reason")
+        raise ValueError(f"{model} did not answer with an object (stopped: {stop}): {text[:200]}")
     return answer, float(body.get("usage", {}).get("cost") or 0)

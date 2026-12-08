@@ -271,6 +271,11 @@ class Settings:
     # Shadow mode: Haiku also judges every note the decision model was sure about, and both are kept, so
     # the two can be compared on real notes before the cheaper one is trusted alone.
     gate_shadow: bool = True
+    # Watchers that post notes on their own: new mail and Brightspace. Off unless asked for, so tests and
+    # evals never read a real mailbox.
+    watch: bool = False
+    # The private link to the person's Brightspace calendar feed (Calendar, Subscribe). Holds a token.
+    brightspace_calendar: str = field(default="", repr=False)
 
 
 __all__ = [

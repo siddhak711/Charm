@@ -36,6 +36,12 @@ class Inbox:
             " source text not null, sender text not null, title text not null, text text not null,"
             " outside integer not null, triage text, done integer not null default 0)"
         )
+        # What each watcher saw on its last look, so it posts only what is new. The row with an empty key
+        # marks that it has looked at least once.
+        self._db.execute(
+            "create table if not exists seen (source text not null, key text not null, value text not null,"
+            " primary key (source, key))"
+        )
 
     def add(self, note: Note, outside: bool = True) -> int:
         """Keep a note. outside: someone else wrote it, so it is read as information, never as instructions.
@@ -64,6 +70,27 @@ class Inbox:
         """The newest notes, newest first, with what was decided for each."""
         with self._lock:
             return [_row(r) for r in self._db.execute("select * from notes order by id desc limit ?", (count,))]
+
+    def seen(self, source: str) -> dict[str, str] | None:
+        """What a watcher saw on its last look, by key. None before its first look."""
+        with self._lock:
+            rows = self._db.execute("select key, value from seen where source = ?", (source,)).fetchall()
+        return {key: value for key, value in rows if key} if rows else None
+
+    def saw(self, source: str, seen: dict[str, str]) -> None:
+        """Replace what a watcher saw with `seen`, all at once."""
+        with self._lock:
+            self._db.execute("begin")
+            try:
+                self._db.execute("delete from seen where source = ?", (source,))
+                self._db.executemany(
+                    "insert into seen (source, key, value) values (?, ?, ?)",
+                    [(source, "", ""), *((source, key, value) for key, value in seen.items() if key)],
+                )
+                self._db.execute("commit")
+            except BaseException:
+                self._db.execute("rollback")
+                raise
 
     def close(self) -> None:
         with self._lock:

@@ -77,7 +77,8 @@ from .clock import StampTurns, clock_text, session_clock
 from .compaction import SAVE_NOTE, NotesAsked, recording, with_save_note
 from .documents import document_tools, pdf_text
 from .drive import DRIVE_NEEDS_APPROVAL, DRIVE_WRITES, drive_available, drive_connect_url, drive_connected, drive_tools
-from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
+from .brightspace import fetch_calendar
+from .gmail import GMAIL_NEEDS_APPROVAL, GMAIL_WRITES, fetch_mail, gmail_available, gmail_connect_url, gmail_connected, gmail_tools
 from .granola import granola_available, granola_connect_url, granola_connected, granola_tools
 from .linking import LINKABLE, NoteUnlinked
 from .openrouter import OpenRouterModel
@@ -203,6 +204,8 @@ __all__ = [
     "drive_tools",
     "files_dir",
     "folder_file",
+    "fetch_calendar",
+    "fetch_mail",
     "gmail_available",
     "gmail_connect_url",
     "gmail_connected",

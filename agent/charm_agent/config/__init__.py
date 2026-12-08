@@ -108,6 +108,8 @@ settings = Settings(
     gate_model=os.environ.get("CHARM_GATE_MODEL", "typesafe/jev-1.14"),
     gate_fallback_model=haiku_only(os.environ.get("CHARM_GATE_FALLBACK_MODEL", "anthropic/claude-haiku-5.5")),
     gate_shadow=os.environ.get("CHARM_GATE_SHADOW", "1") not in ("", "0", "false", "off"),
+    watch=os.environ.get("CHARM_WATCH", "") not in ("", "0", "false", "off"),
+    brightspace_calendar=os.environ.get("CHARM_BRIGHTSPACE_CALENDAR", "").strip(),
 )
 
 __all__ = [

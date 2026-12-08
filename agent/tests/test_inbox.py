@@ -28,16 +28,9 @@ from tests.test_state import Machine, _events, _Model  # noqa: E402
 RENT = {"id": 1, "received_at": 0.0, "source": "messages", "sender": "Rick", "title": "", "text": "Rent is late, send it today?", "outside": True, "triage": None, "done": False}
 
 
-def jev(verdict: str, sure: float, trick: float = 0.0):
+def haiku(verdict: str, trick: bool = False):
     async def answer(*_args, **_kwargs):
-        return {"verdict": {"type": "choice", "choice": verdict, "confidence": sure, "probabilities": {verdict: sure}}, "trick": {"type": "noul", "noul": trick}}, 0.00002
-
-    return answer
-
-
-def haiku(verdict: str):
-    async def answer(*_args, **_kwargs):
-        return {"verdict": verdict, "reason": "because"}, 0.0001
+        return {"verdict": verdict, "trick": trick, "reason": "because"}, 0.0001
 
     return answer
 
@@ -47,41 +40,27 @@ async def broken(*_args, **_kwargs):
 
 
 class Gatekeeper(unittest.IsolatedAsyncioTestCase):
-    async def judge(self, decide, ask, note=RENT, shadow=False):
-        settings = dataclasses.replace(gate.settings, gate_shadow=shadow)
-        with mock.patch.object(gate, "decide", decide), mock.patch.object(gate, "ask_json", ask), mock.patch.object(gate, "settings", settings):
+    async def judge(self, ask, note=RENT):
+        with mock.patch.object(gate, "ask_json", ask):
             return await gate.triage(note)
 
-    async def test_a_sure_decision_model_decides_alone(self):
-        result = await self.judge(jev("wake", 0.95), broken)
-        self.assertEqual((result["verdict"], result["by"]), ("wake", "jev"))
-
-    async def test_an_unsure_decision_model_hands_the_note_to_haiku(self):
-        result = await self.judge(jev("ignore", 0.5), haiku("wake"))
+    async def test_haiku_decides(self):
+        result = await self.judge(haiku("wake"))
         self.assertEqual((result["verdict"], result["by"]), ("wake", "haiku"))
-        self.assertEqual(result["detail"]["jev"]["sure"], 0.5)
 
-    async def test_haiku_judges_when_the_decision_model_cannot_be_reached(self):
-        result = await self.judge(broken, haiku("act"))
-        self.assertEqual((result["verdict"], result["by"]), ("act", "haiku"))
-        self.assertIn("no endpoint", result["detail"]["jev"]["error"])
-
-    async def test_with_no_model_answering_the_note_is_kept_and_nothing_runs(self):
-        result = await self.judge(broken, broken)
+    async def test_with_haiku_not_answering_the_note_is_kept_and_nothing_runs(self):
+        result = await self.judge(broken)
         self.assertEqual((result["verdict"], result["by"]), ("remember", "fallback"))
+        self.assertIn("no endpoint", result["detail"]["error"])
+        self.assertEqual((await self.judge(haiku("maybe")))["by"], "fallback")
 
     async def test_a_note_that_looks_like_a_trick_is_never_acted_on(self):
-        self.assertEqual((await self.judge(jev("wake", 0.99, trick=0.9), broken))["verdict"], "remember")
-        self.assertEqual((await self.judge(jev("act", 0.4, trick=0.9), haiku("act")))["verdict"], "remember")
-        self.assertEqual((await self.judge(jev("ignore", 0.99, trick=0.9), broken))["verdict"], "ignore")
-
-    async def test_shadow_mode_keeps_haikus_verdict_beside_a_sure_one(self):
-        result = await self.judge(jev("remember", 0.9), haiku("act"), shadow=True)
-        self.assertEqual((result["verdict"], result["by"]), ("remember", "jev"))
-        self.assertEqual(result["detail"]["shadow"]["verdict"], "act")
+        self.assertEqual((await self.judge(haiku("wake", trick=True)))["verdict"], "remember")
+        self.assertEqual((await self.judge(haiku("act", trick=True)))["verdict"], "remember")
+        self.assertEqual((await self.judge(haiku("ignore", trick=True)))["verdict"], "ignore")
 
     async def test_charms_own_notes_skip_the_gatekeeper(self):
-        result = await self.judge(broken, broken, note={**RENT, "outside": False, "source": "clock"})
+        result = await self.judge(broken, note={**RENT, "outside": False, "source": "clock"})
         self.assertEqual((result["verdict"], result["by"], result["cost"]), ("act", "rule", 0.0))
 
     def test_someone_elses_note_reaches_the_agent_as_information_it_cannot_break_out_of(self):
@@ -98,7 +77,7 @@ class Store(unittest.TestCase):
             first = Inbox(path)
             kept = first.add(Note(source="gmail", text="a"))
             done = first.add(Note(source="gmail", text="b"))
-            first.judged(kept, {"verdict": "wake", "by": "jev", "reason": "", "detail": {}, "cost": 0.0})
+            first.judged(kept, {"verdict": "wake", "by": "haiku", "reason": "", "detail": {}, "cost": 0.0})
             first.done(done)
             first.close()
             again = Inbox(path)
@@ -139,7 +118,7 @@ class Reader(unittest.IsolatedAsyncioTestCase):
 
         async def triage(note):
             self.judged.append(note["text"])
-            return {"verdict": self.verdicts[note["text"]], "by": "jev", "reason": "", "detail": {}, "cost": 0.0}
+            return {"verdict": self.verdicts[note["text"]], "by": "haiku", "reason": "", "detail": {}, "cost": 0.0}
 
         async def waiting(_thread):
             return self.waits.pop(0) if self.waits else []
@@ -203,7 +182,7 @@ class Reader(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             reader.open_inbox(Path(folder) / "inbox.db")
             note_id = reader.inbox.add(Note(source="gmail", text="judged before the crash"))
-            reader.inbox.judged(note_id, {"verdict": "wake", "by": "jev", "reason": "", "detail": {}, "cost": 0.0})
+            reader.inbox.judged(note_id, {"verdict": "wake", "by": "haiku", "reason": "", "detail": {}, "cost": 0.0})
             self.task = asyncio.get_running_loop().create_task(reader.read_forever())
             await self.settle()
             self.assertEqual(self.judged, [])

@@ -1,5 +1,5 @@
-"""Two small judgments through OpenRouter, for the inbox's gatekeeper: typed answers from a decision model
-(such as TypeSafe's Jev), and one JSON object from a chat model. Each returns what it cost."""
+"""One small judgment through OpenRouter, for the inbox's gatekeeper: a JSON object from a chat model, and
+what it cost."""
 
 import asyncio
 import json
@@ -21,12 +21,6 @@ def _post(path: str, body: dict[str, Any], key: str, timeout: float) -> dict[str
             return json.loads(response.read())
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"{body['model']} answered {error.code}: {error.read()[:300].decode(errors='replace')}") from None
-
-
-async def decide(model: str, state: str, questions: dict[str, Any], key: str, timeout: float = 20) -> tuple[dict[str, Any], float]:
-    """(answers by question key, cost in dollars). Raises on any failure: no answer is not a safe answer."""
-    body = await asyncio.to_thread(_post, "/alpha/decisions", {"model": model, "state": state, "questions": questions}, key, timeout)
-    return body["answers"], float(body.get("usage", {}).get("cost") or 0)
 
 
 async def ask_json(model: str, system: str, user: str, key: str, timeout: float = 30) -> tuple[dict[str, Any], float]:

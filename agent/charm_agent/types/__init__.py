@@ -162,12 +162,12 @@ class Note(BaseModel):
 
 class Triage(TypedDict):
     """The gatekeeper's decision on one note, kept with the note so its calls can be graded later.
-    by: "rule" (no model), "jev", "haiku" (Jev unsure or unreachable), or "fallback" (no model answered)."""
+    by: "rule" (no model), "haiku", or "fallback" (the model did not answer)."""
 
     verdict: Verdict
-    by: Literal["rule", "jev", "haiku", "fallback"]
+    by: Literal["rule", "haiku", "fallback"]
     reason: str
-    # What each model said: probabilities, and in shadow mode Haiku's verdict beside Jev's.
+    # What the model said, or why it could not answer.
     detail: dict[str, Any]
     cost: float
 
@@ -263,14 +263,8 @@ class Settings:
     feed_file: Path = Path("~/.charm/feed.jsonl")
     # Notes of things that happened, kept until the conversation has dealt with them. One SQLite file.
     inbox_db: Path = Path("~/.charm/inbox.db")
-    # The gatekeeper: a decision model first, then a Haiku model for notes it is unsure about.
-    gate_model: str = "typesafe/jev-1.14"
-    gate_fallback_model: str = "anthropic/claude-haiku-5.5"
-    # How sure the decision model must be of its verdict to be taken without asking Haiku.
-    gate_sure: float = 0.8
-    # Shadow mode: Haiku also judges every note the decision model was sure about, and both are kept, so
-    # the two can be compared on real notes before the cheaper one is trusted alone.
-    gate_shadow: bool = True
+    # The gatekeeper: a Haiku model that judges each note before a full turn is spent on it.
+    gate_model: str = "anthropic/claude-haiku-5.5"
     # Watchers that post notes on their own: new mail and Brightspace. Off unless asked for, so tests and
     # evals never read a real mailbox.
     watch: bool = False

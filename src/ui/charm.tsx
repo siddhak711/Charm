@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { ChevronDown, Download, Flag, KeyRound, Loader, MessageSquare, Plug, ShieldCheck, ShieldOff, Workflow, X } from "lucide-react";
+import { ChevronDown, Download, FileText, Flag, KeyRound, Loader, MessageSquare, Plug, ShieldCheck, ShieldOff, Workflow, X } from "lucide-react";
 import { hasCardNumber, madeFile, providerLabel, spotSecret, useBypass, useChat, useConnections, useVault, withoutSecret } from "../runtime";
 import type { ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
@@ -128,8 +128,10 @@ function ToolView({ tool, pending, accounts, onDecide, onReopen }: { tool: ToolC
         Connect {missing.label}
       </button>
     ) : file ? (
-      <a className="btn" href={file.url} download={file.name} title={`Download ${file.name}`}>
-        <Download size={14} strokeWidth={stroke} /> Download
+      <a className="file-chip" href={file.url} download={file.name} title={`Download ${file.name}`}>
+        <FileText size={15} strokeWidth={stroke} />
+        <span className="file-chip-name">{file.name}</span>
+        <Download size={14} strokeWidth={stroke} className="file-chip-get" />
       </a>
     ) : undefined;
   return <ActivityRow icon={icon} title={title} status={status} note={note} action={action} detail={<Detail tool={tool} />} />;

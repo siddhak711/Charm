@@ -50,3 +50,31 @@ Use the real assignment's title so the browser finds it. Charm's gatekeeper deci
 - Do several dry runs and use the best take. Speed up waits; never cut a step it took.
 - Film a loop run that actually promoted something, so the badge flip is real.
 - Hide personal data: other messages in the conversation, connected accounts, student ID, names and grades on Brightspace.
+
+---
+
+## Look and feel
+
+**Recording.** Use Screen Studio (Mac): it zooms in on clicks and typing by itself, smooths the cursor, and adds a soft background and shadow around the window. Record at 4K with the app window at about 1440 x 900, light mode, browser chrome hidden, notifications off.
+
+**Music.** One track, about 120 BPM, building electronic with a clear drop (search "tech product launch" on Artlist or Epidemic Sound). Every cut lands on a beat. Structure:
+
+| Music | Video |
+|---|---|
+| Quiet intro, 4 beats | Charm's notice slides in. Zoom to the message. |
+| Build | Browser on Brightspace, the work sped up. Cuts every 2 beats. |
+| Pause, one beat of silence | The "Submit?" card. Cursor hovers. |
+| Hit on the click | Approve. "Submitted." Hard cut. |
+| Drop | Harness tab. Discover, Replay, Propose, Promote, one step per bar. |
+| Hit | Version badge flips to "live". Zoom punch-in. |
+| Tail | Clover animation, "Charm". |
+
+**Zooms.** Every shot zooms to the one thing that matters: the message, the step list, the card, the Before / After, the badge. Zoom in at about 1.8x with a quick ease, hold, then zoom out on the cut. Never more than one zoom move per shot.
+
+**Cuts.** Hard cuts on beats only; no fades except the final logo. Sped-up stretches get a slight motion blur and a small "8x" tag in the corner. Never show loading spinners: cut over them.
+
+**Captions.** Bottom center, white, one font (Geist, matching the app), 4 words or fewer, on screen for exactly one bar. Each fades up in 150 ms on the beat.
+
+**Clover animation.** 1.5 seconds: the four leaves draw in one after another on each of the last four beats, then "Charm" fades in under it. Make it in Jitter or After Effects from the logo file.
+
+**Final pass.** Export at 1080 x 1080 for social and 1920 x 1080 for the site. Watch it once muted: if it doesn't make sense without sound, the captions are wrong.

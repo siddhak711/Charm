@@ -1,0 +1,150 @@
+{
+ "fps": 30,
+ "width": 1920,
+ "height": 1080,
+ "music": "footage/music.mp3",
+ "shots": [
+  {
+   "start": 0,
+   "end": 2,
+   "clip": "notice.webm",
+   "speed": 1,
+   "zoom": [
+    0.5,
+    0.75,
+    1.8
+   ],
+   "caption": "It watches your courses."
+  },
+  {
+   "start": 2,
+   "end": 3,
+   "clip": "reply.webm",
+   "speed": 1,
+   "zoom": [
+    0.5,
+    0.85,
+    1.6
+   ],
+   "caption": "One line. No files."
+  },
+  {
+   "start": 3,
+   "end": 5,
+   "clip": "brightspace.webm",
+   "speed": 2,
+   "zoom": [
+    0.5,
+    0.5,
+    1.3
+   ],
+   "caption": "It finds the assignment."
+  },
+  {
+   "start": 5,
+   "end": 8,
+   "clip": "work.webm",
+   "speed": 8,
+   "zoom": [
+    0.3,
+    0.5,
+    1.5
+   ],
+   "caption": "It does the work.",
+   "tag": "8x"
+  },
+  {
+   "start": 8,
+   "end": 10,
+   "clip": "approve.webm",
+   "speed": 1,
+   "zoom": [
+    0.5,
+    0.7,
+    1.8
+   ],
+   "caption": "You stay in control."
+  },
+  {
+   "start": 10,
+   "end": 12,
+   "clip": "submitted.webm",
+   "speed": 1,
+   "zoom": [
+    0.5,
+    0.6,
+    1.6
+   ],
+   "caption": "Submitted."
+  },
+  {
+   "start": 12,
+   "end": 14,
+   "clip": "report.webm",
+   "speed": 1,
+   "zoom": [
+    0.8,
+    0.2,
+    1.8
+   ],
+   "caption": "Point it out once."
+  },
+  {
+   "start": 14,
+   "end": 17,
+   "clip": "discover.webm",
+   "speed": 2,
+   "zoom": [
+    0.4,
+    0.45,
+    1.6
+   ],
+   "caption": "It finds the rest itself.",
+   "tag": "2x",
+   "from": 2.0
+  },
+  {
+   "start": 17,
+   "end": 20,
+   "clip": "replay.webm",
+   "speed": 1,
+   "zoom": [
+    0.42,
+    0.5,
+    1.8
+   ],
+   "caption": "It replays the mistake.",
+   "from": 2.5
+  },
+  {
+   "start": 20,
+   "end": 23,
+   "clip": "propose.webm",
+   "speed": 1,
+   "zoom": [
+    0.42,
+    0.33,
+    1.7
+   ],
+   "caption": "It writes its own fix.",
+   "from": 3.2
+  },
+  {
+   "start": 23,
+   "end": 27,
+   "clip": "promote.webm",
+   "speed": 1,
+   "zoom": [
+    0.43,
+    0.24,
+    2.4
+   ],
+   "caption": "Proven fixes go live."
+  },
+  {
+   "start": 27,
+   "end": 30,
+   "card": "clover"
+  }
+ ]
+}

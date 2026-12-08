@@ -87,27 +87,78 @@
   },
   {
    "start": 15.8,
-   "end": 26.6,
+   "end": 20.6,
    "clip": "story.webm",
-   "from": 25.2,
-   "speed": 2.5,
-   "caption": "later, Charm rereads its chats and spots what it missed",
+   "from": 25.4,
+   "speed": 1.6,
    "moves": [
     [
      0,
      0.5,
-     0.5,
+     0.55,
      1.45
     ]
-   ]
+   ],
+   "kicker": "1 \u00b7 discover",
+   "caption": "an agent reads Charm's past chats and flags where it fell short"
   },
   {
-   "start": 26.6,
-   "end": 30.2,
+   "start": 20.6,
+   "end": 24.5,
+   "clip": "story.webm",
+   "from": 33.0,
+   "speed": 1.4,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.55,
+     1.45
+    ]
+   ],
+   "kicker": "2 \u00b7 replay",
+   "caption": "it rebuilds that chat to prove the mistake really happens"
+  },
+  {
+   "start": 24.5,
+   "end": 27.8,
+   "clip": "story.webm",
+   "from": 38.5,
+   "speed": 1.15,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.55,
+     1.45
+    ]
+   ],
+   "kicker": "3 \u00b7 propose",
+   "caption": "it writes a change to Charm's own instructions"
+  },
+  {
+   "start": 27.8,
+   "end": 32.7,
+   "clip": "story.webm",
+   "from": 44.5,
+   "speed": 1.6,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.55,
+     1.45
+    ]
+   ],
+   "kicker": "4 \u00b7 promote",
+   "caption": "the change only ships if it fixes the chat and breaks nothing else"
+  },
+  {
+   "start": 32.7,
+   "end": 36.3,
    "clip": "story.webm",
    "from": 52.5,
    "speed": 1.15,
-   "caption": "the fix gets tested on old chats before it ships",
    "moves": [
     [
      0,
@@ -121,27 +172,29 @@
      0.42,
      1.8
     ]
-   ]
+   ],
+   "caption": "0% before, 100% after, every other test unchanged"
   },
   {
-   "start": 30.2,
-   "end": 34.0,
+   "start": 36.3,
+   "end": 40.5,
    "clip": "story.webm",
    "from": 58.2,
    "speed": 1.0,
-   "caption": "and now it just does it",
    "moves": [
     [
      0,
      0.45,
-     0.3,
+     0.66,
      1.7
     ]
-   ]
+   ],
+   "kicker": "harness v11",
+   "caption": "Charm now texts your friends the answers before it submits"
   },
   {
-   "start": 34.0,
-   "end": 37.0,
+   "start": 40.5,
+   "end": 43.7,
    "card": "clover"
   }
  ]

@@ -21,7 +21,7 @@ N = int(SR * (LENGTH + 2))
 rng = np.random.default_rng(7)
 
 # Section starts in seconds, lined up with the edit's shots.
-GROOVE, SUBMITTED, BREAK, DROP, LIFT, OUTRO = 4.2, 9.8, 12.2, 15.8, 30.2, 34.0
+GROOVE, SUBMITTED, BREAK, DROP, LIFT, OUTRO = 4.2, 9.8, 12.2, 15.8, 32.7, 40.6
 
 # A minor: Am7, Fmaj7, C, G, one chord a bar (2 s).
 CHORDS = [[57, 60, 64, 67], [53, 57, 60, 64], [48, 55, 60, 64], [55, 59, 62, 67]]

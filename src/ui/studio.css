@@ -454,3 +454,8 @@ body { margin: 0; background: #0b0b0c; }
   .studio .stat + .stat { border-left: 0; }
   .studio .view-btn span { display: none; }
 }
+
+/* The folded trace: one live line per reply, opening to every step. */
+.studio .trace { align-self: flex-start; margin-left: -8px; }
+.studio .trace.done .activity-title { color: var(--faint); }
+.studio .trace .trace-steps { margin: 2px 0 6px 8px; padding-left: 4px; border-left: 1px solid var(--border); }

@@ -1,13 +1,14 @@
 // The live chat: the one ongoing conversation with Charm, the same one texts to Charm go into.
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { Download, Flag, KeyRound, MessageSquare, Plug, ShieldCheck, ShieldOff, Workflow, X } from "lucide-react";
+import { ChevronDown, Download, Flag, KeyRound, Loader, MessageSquare, Plug, ShieldCheck, ShieldOff, Workflow, X } from "lucide-react";
 import { hasCardNumber, madeFile, providerLabel, spotSecret, useBypass, useChat, useConnections, useVault, withoutSecret } from "../runtime";
 import type { ConnectionsState, Decision, Message, SpottedSecret, ToolCall } from "../runtime";
 import { Markdown } from "./markdown";
 import { ActivityRow, Composer, Hero, Mark, Popover, SUGGESTIONS, stroke } from "./parts";
 import { describe, email, fields, request } from "./tools";
-import { rise } from "./studio-motion";
+import { collapse, rise, soft } from "./studio-motion";
 import { ReportForm } from "./report";
 import { HarnessPage } from "./harness";
 import { Popup, SecretForm, SecretLine, SpottedForm, VaultContent } from "./vault";
@@ -134,6 +135,51 @@ function ToolView({ tool, pending, accounts, onDecide, onReopen }: { tool: ToolC
   return <ActivityRow icon={icon} title={title} status={status} note={note} action={action} detail={<Detail tool={tool} />} />;
 }
 
+// Whether a tool call needs the person (a decision, a link, a download), so it stays in view instead of folding into the trace.
+function needsYou(tool: ToolCall, accounts: AccountState[]): boolean {
+  if (tool.secret || tool.status === "pending-approval" || tool.name === "ask_to_connect") return true;
+  const missing = tool.output ? missingAccount(tool.output, accounts) : undefined;
+  return Boolean((missing && missing.state !== "connected") || madeFile(tool));
+}
+
+// Every routine step folded into one line: what the agent is doing right now while it works,
+// a count once it is done. Opens to the full trace.
+function Trace({ tools, pending, thinking, children }: { tools: ToolCall[]; pending: boolean; thinking: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const running = pending ? [...tools].reverse().find((t) => t.output === undefined && !t.status) : undefined;
+  const failed = tools.filter((t) => t.status === "rejected" || /^error\b/i.test(t.output?.trim() ?? "")).length;
+  const busy = Boolean(running) || thinking;
+  const title = running
+    ? describe(running, false).title
+    : thinking
+      ? "Thinking"
+      : `${tools.length === 1 ? describe(tools[0], true).title : `Took ${tools.length} steps`}${failed ? ` · ${failed} failed` : ""}`;
+  return (
+    <div className={`activity trace ${busy ? "running" : "done"}`}>
+      <div className="activity-line">
+        <button type="button" className="activity-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {busy && (
+            <span className="activity-icon">
+              <Loader size={14} strokeWidth={stroke} className="spin" />
+            </span>
+          )}
+          <span className={busy ? "activity-title shimmer" : "activity-title"}>{title}</span>
+          <motion.span className="chev" animate={{ rotate: open ? 180 : 0 }} transition={soft}>
+            <ChevronDown size={14} strokeWidth={stroke} />
+          </motion.span>
+        </button>
+      </div>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div className="activity-detail" {...collapse}>
+            <div className="activities trace-steps">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 function Turn({ message, accounts, onDecide, onReopen }: { message: Message; accounts: AccountState[]; onDecide: (id: string, d: Decision) => void; onReopen: (id: string) => void }) {
   if (message.role === "user")
     return (
@@ -144,16 +190,20 @@ function Turn({ message, accounts, onDecide, onReopen }: { message: Message; acc
       </motion.li>
     );
   const thinking = message.pending && !message.text && message.tools.every((t) => t.output !== undefined || t.status);
+  const view = (tool: ToolCall) => (
+    <ToolView key={tool.id} tool={tool} pending={message.pending} accounts={accounts} onDecide={(d) => onDecide(tool.id, d)} onReopen={() => onReopen(tool.id)} />
+  );
+  const routine = message.tools.filter((t) => !needsYou(t, accounts));
+  const attention = message.tools.filter((t) => needsYou(t, accounts));
   return (
     <motion.li className="turn assistant" layout="position" {...rise}>
-      {message.tools.length > 0 && (
-        <div className="activities">
-          {message.tools.map((tool) => (
-            <ToolView key={tool.id} tool={tool} pending={message.pending} accounts={accounts} onDecide={(d) => onDecide(tool.id, d)} onReopen={() => onReopen(tool.id)} />
-          ))}
-        </div>
+      {routine.length > 0 && (
+        <Trace tools={routine} pending={message.pending} thinking={thinking}>
+          {routine.map(view)}
+        </Trace>
       )}
-      {thinking && <span className="shimmer thinking">Thinking</span>}
+      {attention.length > 0 && <div className="activities">{attention.map(view)}</div>}
+      {thinking && routine.length === 0 && <span className="shimmer thinking">Thinking</span>}
       {message.text && (
         <div className="md">
           <Markdown text={message.text} />

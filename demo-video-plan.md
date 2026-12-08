@@ -37,7 +37,13 @@ Caption over the Harness tab: "Runs every 3 hours. On its own." Then the charm/c
 
 ## The opening shot
 
-Course watching has to be switched on before recording, and its first look posts nothing. So turn it on a day early, or record the moment a real new due date gets posted. If neither lines up, stage the opening message the same way as the submission.
+Staged with one command while the app runs. It hands Charm the same notice the Brightspace watcher would, so everything after it is the real product reacting:
+
+```bash
+npm run demo -- "Problem Set 4" --course "Operations Management" --due "Fri Dec 11, 11:59 PM"
+```
+
+Use the real assignment's title so the browser finds it. Charm's gatekeeper decides whether the notice is worth speaking up about; if it stays quiet on a take, run it again with a nearer due date.
 
 ## Before recording
 

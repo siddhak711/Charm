@@ -17,6 +17,7 @@
     "eval": "uv run --directory agent python -m charm_evals",
     "improve": "uv run --directory agent python -m charm_improve",
     "improve:auto": "scripts/improve-auto.sh",
+    "demo": "node scripts/demo.mjs",
     "test:evals": "cd agent && python3 -m unittest discover -s tests -t .",
     "test:web": "node --test scripts/test-secrets.mjs"
   },

@@ -31,13 +31,24 @@ def glide_to(page: Page, text, offset: int, ms: int) -> None:
 
 
 def open_step(page: Page, name: str) -> None:
-    page.get_by_text(name, exact=True).first.click()
+    """Closes every loop step that is open, then opens `name`. A running stage opens itself."""
+    heads = page.locator("button.fold-head")
+    for i in range(heads.count()):
+        head = heads.nth(i)
+        if head.get_attribute("aria-expanded") == "true" and head.inner_text().split("\n")[0].strip() in ("Discover", "Replay", "Propose", "Promote"):
+            head.click()
+    page.wait_for_timeout(300)
+    head = heads.filter(has=page.get_by_text(name, exact=True)).first
+    if head.get_attribute("aria-expanded") != "true":
+        head.click()
 
 
 def film(play, name: str, moves) -> None:
     folder = Path(tempfile.mkdtemp())
     browser = play.chromium.launch()
     context = browser.new_context(viewport=SIZE, record_video_dir=str(folder), record_video_size=SIZE, color_scheme="dark")
+    # Show the whole record, rejected and unsuccessful attempts included.
+    context.add_init_script("for (const s of ['discover','replay','propose','promote']) localStorage.setItem('charm.harness.hideOld.' + s, '0')")
     page = context.new_page()
     page.goto(URL)
     page.get_by_text("Self-improvement loop").wait_for()
@@ -60,7 +71,7 @@ def discover(page: Page) -> None:
     page.wait_for_timeout(600)
     glide_to(page, "I007", 300, 900)
     page.wait_for_timeout(800)
-    glide_to(page, "I040", 700, 3500)
+    glide_to(page, "Replay", 820, 3500)
 
 
 def replay(page: Page) -> None:
@@ -72,13 +83,18 @@ def replay(page: Page) -> None:
 
 def propose(page: Page) -> None:
     glide_to(page, "Self-improvement loop", 60, 600)
-    open_step(page, "Promote")
+    open_step(page, "Propose")
     page.wait_for_timeout(600)
-    glide_to(page, re.compile(r"^v4 12/"), 160, 2200)
+    glide_to(page, "Propose", 120, 2500)
 
 
 def promote(page: Page) -> None:
-    page.wait_for_timeout(1500)
+    glide_to(page, "Self-improvement loop", 60, 600)
+    open_step(page, "Promote")
+    page.wait_for_timeout(600)
+    glide_to(page, "Promote", 120, 1200)
+    page.wait_for_timeout(1200)
+    glide_to(page, re.compile(r"^v4 12/"), 300, 2000)
 
 
 with sync_playwright() as play:

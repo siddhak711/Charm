@@ -61,8 +61,8 @@ def main() -> None:
                 print(f"  {start + i / fps:5.1f}s", end="\r", flush=True)
         browser.close()
 
-    music = FOOTAGE / "music.mp3"
-    if not music.exists():
+    music = next((m for m in (FOOTAGE / "music.mp3", FOOTAGE / "music.wav") if m.exists()), None)
+    if music is None:
         music = frames / "click.wav"
         click_track(music, total)
     out = HERE / ("charm-demo.mp4" if (start, end) == (0.0, float(total)) else f"check-{start:g}-{end:g}.mp4")

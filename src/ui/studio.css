@@ -315,6 +315,12 @@ body { margin: 0; background: #0b0b0c; }
 .studio .kv span { font-size: 11.5px; color: var(--faint); }
 .studio .kv pre { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .studio .card-head > strong:only-child { line-height: 1.4; }
+.studio .file-chip { display: inline-flex; align-items: center; gap: 9px; height: 34px; padding: 0 12px 0 11px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 500; text-decoration: none; transition: background-color 0.15s, transform 0.1s; }
+.studio .file-chip:hover { background: var(--raised); }
+.studio .file-chip:active { transform: scale(0.98); }
+.studio .file-chip svg { flex: none; color: var(--muted); }
+.studio .file-chip-name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .file-chip:hover .file-chip-get { color: var(--text); }
 .studio .btn.small { height: 30px; padding: 0 13px; font-size: 13px; }
 .studio .danger-btn { background: var(--danger); color: #fff; border-color: transparent; }
 .studio .danger-btn:hover { background: var(--danger); opacity: 0.88; }

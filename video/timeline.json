@@ -1,0 +1,201 @@
+{
+ "fps": 30,
+ "width": 1920,
+ "height": 1080,
+ "music": "footage/music.mp3",
+ "shots": [
+  {
+   "start": 0,
+   "end": 4.2,
+   "clip": "story.webm",
+   "from": 0.8,
+   "speed": 1.2,
+   "caption": "homework due in 10 minutes",
+   "moves": [
+    [
+     0,
+     0.5,
+     0.32,
+     1.5
+    ]
+   ]
+  },
+  {
+   "start": 4.2,
+   "end": 9.8,
+   "clip": "story.webm",
+   "from": 5.84,
+   "speed": 2.0,
+   "caption": "it logs into Brightspace and does the whole problem set",
+   "moves": [
+    [
+     0,
+     0.5,
+     0.32,
+     1.5
+    ],
+    [
+     0.0,
+     0.48,
+     0.24,
+     1.65
+    ],
+    [
+     3.9,
+     0.45,
+     0.36,
+     1.45
+    ]
+   ]
+  },
+  {
+   "start": 9.8,
+   "end": 12.2,
+   "clip": "story.webm",
+   "from": 17.0,
+   "speed": 1.0,
+   "moves": [
+    [
+     0,
+     0.45,
+     0.36,
+     1.45
+    ]
+   ]
+  },
+  {
+   "start": 12.2,
+   "end": 15.8,
+   "clip": "story.webm",
+   "from": 19.4,
+   "speed": 1.25,
+   "caption": "next time, you want your friends to get the answers too",
+   "moves": [
+    [
+     0,
+     0.45,
+     0.36,
+     1.45
+    ],
+    [
+     0.4,
+     0.5,
+     0.62,
+     1.5
+    ]
+   ]
+  },
+  {
+   "start": 15.8,
+   "end": 20.6,
+   "clip": "story.webm",
+   "from": 25.4,
+   "speed": 1.6,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.55,
+     1.45
+    ]
+   ],
+   "kicker": "1 \u00b7 discover",
+   "caption": "an agent reads Charm's past chats and flags where it fell short"
+  },
+  {
+   "start": 20.6,
+   "end": 24.5,
+   "clip": "story.webm",
+   "from": 33.0,
+   "speed": 1.4,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.55,
+     1.45
+    ]
+   ],
+   "kicker": "2 \u00b7 replay",
+   "caption": "it rebuilds that chat to prove the mistake really happens"
+  },
+  {
+   "start": 24.5,
+   "end": 27.8,
+   "clip": "story.webm",
+   "from": 38.5,
+   "speed": 1.15,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.55,
+     1.45
+    ]
+   ],
+   "kicker": "3 \u00b7 propose",
+   "caption": "it writes a change to Charm's own instructions"
+  },
+  {
+   "start": 27.8,
+   "end": 32.7,
+   "clip": "story.webm",
+   "from": 44.5,
+   "speed": 1.6,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.55,
+     1.45
+    ]
+   ],
+   "kicker": "4 \u00b7 promote",
+   "caption": "the change only ships if it fixes the chat and breaks nothing else"
+  },
+  {
+   "start": 32.7,
+   "end": 36.3,
+   "clip": "story.webm",
+   "from": 52.5,
+   "speed": 1.15,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.45,
+     1.45
+    ],
+    [
+     0.9,
+     0.45,
+     0.42,
+     1.8
+    ]
+   ],
+   "caption": "0% before, 100% after, every other test unchanged"
+  },
+  {
+   "start": 36.3,
+   "end": 40.5,
+   "clip": "story.webm",
+   "from": 58.2,
+   "speed": 1.0,
+   "moves": [
+    [
+     0,
+     0.45,
+     0.66,
+     1.7
+    ]
+   ],
+   "kicker": "harness v11",
+   "caption": "Charm now texts your friends the answers before it submits"
+  },
+  {
+   "start": 40.5,
+   "end": 43.7,
+   "card": "clover"
+  }
+ ]
+}

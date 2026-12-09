@@ -114,7 +114,8 @@ class TurnsTest(unittest.IsolatedAsyncioTestCase):
         for word in ("one", "two", "three"):
             await turns.start(said(word), lambda: count(1)).task
         start = turns.feed.start_of_last(2)
-        self.assertEqual(turns.feed.events[start], said("two"))
+        # Each turn's opening also carries when it started.
+        self.assertEqual({k: v for k, v in turns.feed.events[start].items() if k != "time"}, said("two"))
         self.assertEqual(turns.feed.start_of_last(10), 0)
 
 

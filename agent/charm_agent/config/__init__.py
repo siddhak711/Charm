@@ -28,17 +28,6 @@ COMPACT_KEEP_TOKENS = 20_000  # The newest stretch kept word for word when it is
 TRUNCATE_ARGS_TOKENS = 40_000  # From here, long arguments of old tool calls (a whole file written) are shortened.
 
 
-# The agent's own model may also be DeepSeek V4.1 Flash, which costs a fraction of Haiku.
-CHEAP_AGENT_MODELS = ("deepseek/deepseek-v4.1-flash",)
-
-
-def cheap_agent_model(name: str) -> str:
-    """The agent's model: Haiku, or one of the cheap models above. Anything else stops the program."""
-    if any(model in name.lower() for model in CHEAP_AGENT_MODELS):
-        return name
-    return haiku_only(name)
-
-
 def haiku_only(name: str) -> str:
     """This project runs on Claude Haiku alone: Sonnet and Opus cost 20 to 40 times as much, and
     a setting that names one stops the program instead of quietly spending."""
@@ -84,9 +73,8 @@ def current_harness() -> tuple[str, str]:
 current_harness()  # A harness that names a missing version stops the agent at start, not mid-chat.
 _BASE_PROMPT = os.environ.get("CHARM_AGENT_SYSTEM_PROMPT", DEFAULT_PROMPT)
 
-# The agent works on DeepSeek V4.1 Flash through OpenRouter. Grading, review (charm_evals, charm_improve),
-# the gatekeeper and web search stay on Claude Haiku 5.5.
-_MODEL = cheap_agent_model(os.environ.get("CHARM_AGENT_MODEL", "openrouter:deepseek/deepseek-v4.1-flash"))
+# The agent works on Claude Haiku 5.5 through OpenRouter, as do grading and review (charm_evals, charm_improve).
+_MODEL = haiku_only(os.environ.get("CHARM_AGENT_MODEL", "openrouter:anthropic/claude-haiku-5.5"))
 # Each model service reads its own key: openrouter:<vendor>/<model> needs OpenRouter's, everything else Anthropic's.
 _KEY_NAME = "OPENROUTER_API_KEY" if _MODEL.startswith("openrouter:") else "ANTHROPIC_API_KEY"
 

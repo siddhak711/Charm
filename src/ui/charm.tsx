@@ -182,6 +182,32 @@ function Trace({ tools, pending, thinking, children }: { tools: ToolCall[]; pend
   );
 }
 
+// A gap this long before a message puts the time above it.
+const QUIET_SECONDS = 30 * 60;
+
+// Each message's time to show above it: only where the last timed message was long enough ago.
+function timesAbove(messages: Message[]): Map<string, number> {
+  const above = new Map<string, number>();
+  let before: number | undefined;
+  for (const m of messages) {
+    if (m.time === undefined) continue;
+    if (before === undefined || m.time - before >= QUIET_SECONDS) above.set(m.id, m.time);
+    before = m.time;
+  }
+  return above;
+}
+
+function stamp(seconds: number): string {
+  const when = new Date(seconds * 1000);
+  const now = new Date();
+  const clock = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (when.toDateString() === now.toDateString()) return clock;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (when.toDateString() === yesterday.toDateString()) return `Yesterday ${clock}`;
+  const day = when.toLocaleDateString([], now.getTime() - when.getTime() < 6 * 86400000 ? { weekday: "long" } : { weekday: "short", month: "short", day: "numeric" });
+  return `${day} ${clock}`;
+}
+
 function Turn({ message, accounts, onDecide, onReopen }: { message: Message; accounts: AccountState[]; onDecide: (id: string, d: Decision) => void; onReopen: (id: string) => void }) {
   if (message.role === "user")
     return (
@@ -282,6 +308,7 @@ const viewFromHash = (): View => (location.hash === "#harness" ? "harness" : "ch
 
 export function Charm() {
   const chat = useChat();
+  const times = timesAbove(chat.messages);
   // The page shown: the chat, or the Harness tab. Kept in the address so a reload stays put.
   const [view, setView] = useState<View>(viewFromHash);
   useEffect(() => {
@@ -470,9 +497,18 @@ export function Charm() {
               <div className="scroll" ref={scroller} onScroll={onScroll}>
                 <ul className="thread">
                   <AnimatePresence initial={false}>
-                    {chat.messages.map((message) => (
-                      <Turn key={message.id} message={message} accounts={connections.accounts} onDecide={chat.decide} onReopen={reopen} />
-                    ))}
+                    {chat.messages.flatMap((message) => {
+                      const time = times.get(message.id);
+                      const turn = <Turn key={message.id} message={message} accounts={connections.accounts} onDecide={chat.decide} onReopen={reopen} />;
+                      return time === undefined
+                        ? [turn]
+                        : [
+                            <motion.li key={`time-${message.id}`} className="turn-time" layout="position" {...rise}>
+                              {stamp(time)}
+                            </motion.li>,
+                            turn,
+                          ];
+                    })}
                   </AnimatePresence>
                 </ul>
               </div>

@@ -52,6 +52,8 @@ export interface Message {
   source?: Source;
   // For a note: what it came through, such as "gmail".
   via?: string;
+  // When the turn this message started began, in seconds since 1970, if known.
+  time?: number;
 }
 
 export type Chunk =
@@ -69,7 +71,8 @@ export interface Provider {
 
 // One step of the conversation: what started a turn, what the turn did, and its end.
 export type Step =
-  | { type: "user"; text: string; source: Source; via?: string }
+  // `time`: seconds since 1970 when the turn started. Missing on turns saved before it was recorded.
+  | { type: "user"; text: string; source: Source; via?: string; time?: number }
   | { type: "resume"; decisions: Decision[] }
   | Chunk
   | { type: "error"; message: string }

@@ -157,7 +157,7 @@ class Reader(unittest.IsolatedAsyncioTestCase):
         self.post("flight cancelled", "wake")
         await self.settle()
         self.assertEqual(self.kept, ["receipt"])
-        opened = [e for e in turns.feed.events if e["type"] == "note"]
+        opened = [{k: v for k, v in e.items() if k != "time"} for e in turns.feed.events if e["type"] == "note"]
         self.assertEqual(opened, [{"type": "note", "source": "gmail", "sender": "someone", "title": "flight cancelled", "verdict": "wake"}])
         self.assertEqual(sum(e["type"] == "end" for e in turns.feed.events), 1)
 

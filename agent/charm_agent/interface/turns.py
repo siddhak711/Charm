@@ -11,6 +11,7 @@ text shows up on the web page as it happens.
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -83,7 +84,8 @@ class Turn:
                 feed.add({"type": "refused", "message": problem})
                 self.events.append({"type": "error", "message": problem})
                 return
-            feed.add(opening)
+            # When the turn started, so the page can show the time over messages after a long quiet.
+            feed.add({**opening, "time": round(time.time())})
             started = True
             async for event in events():
                 self.events.append(event)

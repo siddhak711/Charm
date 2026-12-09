@@ -69,7 +69,7 @@ export function step(messages: Message[], entry: Entry): Message[] {
     case "user": {
       // Approvals left waiting when the person said something new were answered no by it.
       const earlier = last?.role === "assistant" ? [...before, decide(last, last.tools.map(() => "reject"))] : messages;
-      const user: Message = { id: `u${entry.at}`, role: "user", text: entry.text, tools: [], pending: false, source: entry.source, via: entry.via };
+      const user: Message = { id: `u${entry.at}`, role: "user", text: entry.text, tools: [], pending: false, source: entry.source, via: entry.via, time: entry.time };
       return [...earlier, user, { id: `a${entry.at}`, role: "assistant", text: "", tools: [], pending: true }];
     }
     case "resume":
@@ -83,6 +83,17 @@ export function step(messages: Message[], entry: Entry): Message[] {
     default:
       return [...before, apply(reply, entry)];
   }
+}
+
+// The conversation the person sees. A turn the gatekeeper started from something that arrived (an email,
+// a Brightspace change) runs out of sight, unless its reply is waiting on the person to approve something.
+export function visible(messages: Message[]): Message[] {
+  return messages.filter((m, i) => {
+    const note = m.source === "note" ? m : messages[i - 1]?.source === "note" && m.role === "assistant" ? messages[i - 1] : null;
+    if (!note) return true;
+    const reply = note === m ? messages[i + 1] : m;
+    return reply?.tools.some((t) => t.status === "pending-approval") ?? false;
+  });
 }
 
 // The conversation run on a model in the page itself, when there is no agent server. Kept in this

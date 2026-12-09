@@ -166,6 +166,7 @@
 .studio .turn.user { align-self: flex-end; max-width: 80%; padding: 10px 15px; border-radius: var(--r3); border-bottom-right-radius: 6px; background: var(--raised); border: 1px solid var(--border); }
 .studio .turn.user p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .studio .turn-source { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); text-align: right; }
+.studio .turn-time { align-self: center; margin: 6px 0 -4px; font-size: 11px; color: var(--muted); }
 .studio .turn.assistant { display: flex; flex-direction: column; gap: 14px; }
 
 /* Activity rows */

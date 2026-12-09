@@ -1,6 +1,6 @@
 // Layer 6: runtime. Live state while the app is running. Imports: service.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { step, theConversation } from "../service";
+import { step, theConversation, visible } from "../service";
 import type { Decision, Message } from "../service";
 
 export { hasCardNumber, madeFile, providerLabel, reportIssue, spotSecret, withoutSecret } from "../service";
@@ -29,7 +29,7 @@ export interface Chat {
 }
 
 // How far back the page shows the one conversation when it opens.
-const TURNS_SHOWN = 30;
+const TURNS_SHOWN = 80;
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -62,8 +62,8 @@ export function useChat(): Chat {
         // Only the page whose answer was refused says so: an old refusal read back on load is not news.
         if (entry.type === "refused" && answers.current.size) setError(entry.message);
         if (entry.type === "resume" || entry.type === "user" || entry.type === "refused") forget();
-        latest.current = messages;
-        setShown(messages);
+        latest.current = visible(messages);
+        setShown(latest.current);
       }
     })();
     return () => controller.abort();

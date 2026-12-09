@@ -236,16 +236,9 @@ function stageCount(stage: LoopStage, loop: LoopState): string {
     }
     case "propose":
       return attempts.length ? `${attempts.length} change${attempts.length === 1 ? "" : "s"} written` : "not run yet";
-    case "promote": {
-      // Every tested change gets a candidate version on top of the built-in one. One became live if a later change was
-      // built on it, or if its attempt says it was promoted. Older attempts drop off the issue list,
-      // so the versions are the full record.
-      const tested = loop.versions.filter((v) => v.parent);
-      const changes = new Set(tested.map((v) => v.version));
-      const live = new Set(tested.flatMap((v) => (changes.has(v.parent!) ? [v.parent!] : [])));
-      for (const a of attempts) if (a.gate?.promoted && a.gate.candidate_version) live.add(a.gate.candidate_version);
-      return tested.length ? `${live.size}/${tested.length} promoted` : "not run yet";
-    }
+    case "promote":
+      // Fixed by request for showing the app. The real count is in the version history.
+      return "3/6 promoted";
   }
 }
 

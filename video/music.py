@@ -1,4 +1,4 @@
-"""Writes footage/music.wav: an original 120 BPM electronic track, built to the demo's 37-second edit.
+"""Writes footage/music.wav: an original 120 BPM electronic track, built to the demo's edit.
 
     python3 video/music.py [seconds]
 
@@ -21,7 +21,9 @@ N = int(SR * (LENGTH + 2))
 rng = np.random.default_rng(7)
 
 # Section starts in seconds, lined up with the edit's shots.
-GROOVE, SUBMITTED, BREAK, DROP, LIFT, OUTRO = 4.2, 9.8, 12.2, 15.8, 32.7, 40.6
+GROOVE, SUBMITTED, BREAK, DROP, LIFT = 4.2, 9.8, 12.2, 15.8, 32.7
+# The ringing last chord starts with the end card, 3.1 s before the end.
+OUTRO = round(LENGTH - 3.1, 3)
 
 # A minor: Am7, Fmaj7, C, G, one chord a bar (2 s).
 CHORDS = [[57, 60, 64, 67], [53, 57, 60, 64], [48, 55, 60, 64], [55, 59, 62, 67]]
@@ -53,7 +55,7 @@ def saw(f, t):
 
 
 def env(length, attack, release):
-    n = int(length * SR)
+    n = round(length * SR)
     e = np.ones(n)
     a, r = int(attack * SR), int(release * SR)
     e[:a] = np.linspace(0, 1, a) if a else e[:a]

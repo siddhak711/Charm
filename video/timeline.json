@@ -194,7 +194,72 @@
   },
   {
    "start": 40.5,
-   "end": 43.7,
+   "end": 44.0,
+   "clip": "router.webm",
+   "from": 0.2,
+   "speed": 0.85,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.22,
+     1.45
+    ]
+   ],
+   "kicker": "the router",
+   "caption": "every message gets sorted before Charm spends a turn on it"
+  },
+  {
+   "start": 44.0,
+   "end": 47.5,
+   "clip": "router.webm",
+   "from": 5.6,
+   "speed": 0.85,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.4,
+     1.4
+    ]
+   ],
+   "caption": "newsletters ignored, an expiring API key flagged"
+  },
+  {
+   "start": 47.5,
+   "end": 51.0,
+   "clip": "router.webm",
+   "from": 11.6,
+   "speed": 0.85,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.4,
+     1.35
+    ]
+   ],
+   "caption": "a reviewer catches its mistakes, like the extra credit it missed"
+  },
+  {
+   "start": 51.0,
+   "end": 54.5,
+   "clip": "router.webm",
+   "from": 24.0,
+   "speed": 0.85,
+   "moves": [
+    [
+     0,
+     0.5,
+     0.2,
+     1.5
+    ]
+   ],
+   "caption": "every Sunday it retrains on those corrections: 61% to 89%"
+  },
+  {
+   "start": 54.5,
+   "end": 57.7,
    "card": "clover"
   }
  ]

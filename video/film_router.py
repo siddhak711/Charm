@@ -33,12 +33,13 @@ HIDDEN_NAMES = ["Trajectory", "Baseten"]
 
 BLUR = """
 (() => {
-  const names = new RegExp("(" + %s.join("|") + ")", "gi");
+  const pattern = "(" + %s.join("|") + ")";
+  const names = new RegExp(pattern, "gi");  // for split only; test with has, which keeps no state
+  const has = new RegExp(pattern, "i");
   const style = document.createElement("style");
   style.textContent = ".co-blur{filter:blur(9px);display:inline-block}";
   const wrap = (node) => {
-    if (!names.test(node.data) || node.parentElement?.closest(".co-blur,script,style")) return;
-    names.lastIndex = 0;
+    if (!has.test(node.data) || node.parentElement?.closest(".co-blur,script,style")) return;
     const out = document.createDocumentFragment();
     node.data.split(names).forEach((part, i) => {
       if (!part) return;
@@ -103,6 +104,11 @@ def open_page(play, record: Path | None):
     if not page.get_by_text(f"latest {len(SHOWN_CALLS)}", exact=True).count():
         raise SystemExit("the page is not showing the curated calls; refusing to film the real inbox")
     page.mouse.move(SIZE["width"] / 2, SIZE["height"] / 2)
+    check_blur(page)
+    return browser, context, page
+
+
+def check_blur(page: Page) -> None:
     leaks = page.evaluate(
         "(names) => { const t = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);"
         " while (w.nextNode()) { const n = w.currentNode; if (new RegExp(names.join('|'), 'i').test(n.data)"
@@ -111,7 +117,6 @@ def open_page(play, record: Path | None):
     )
     if leaks:
         raise SystemExit(f"unblurred company names on the page: {leaks}")
-    return browser, context, page
 
 
 def glide_to(page: Page, text, offset: int, ms: int) -> None:
@@ -153,6 +158,7 @@ def film(play) -> None:
     folder = Path(tempfile.mkdtemp())
     browser, context, page = open_page(play, folder)
     take(page)
+    check_blur(page)  # Again after scrolling: nothing that rendered later may slip through.
     context.close()
     browser.close()
     raw = next(folder.glob("*.webm"))

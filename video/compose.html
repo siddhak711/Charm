@@ -62,13 +62,13 @@ window.render = async (t) => {
     $("caption").textContent = "";
     $("tag").classList.add("hidden");
     [...leaves.children].forEach((leaf, i) => {
-      const p = ease((local - i * BEAT) / 0.3);
+      const p = ease((local - i * BEAT / 2) / 0.3);
       leaf.style.opacity = p;
       leaf.style.transform = leaf.dataset.r ? `rotate(${leaf.dataset.r}deg) scale(${0.6 + 0.4 * p})` : "";
       leaf.style.transformOrigin = "12px 12px";
     });
-    $("card").querySelector(".word").style.opacity = ease((local - 2) / 0.4);
-    $("card").querySelector(".tagline").style.opacity = ease((local - 2.3) / 0.4);
+    $("card").querySelector(".word").style.opacity = ease((local - 1.0) / 0.4);
+    $("card").querySelector(".tagline").style.opacity = ease((local - 1.2) / 0.4);
     return;
   }
   // Camera: still between moves. Each move ([at, x, y, scale]) starts at `at` seconds into the shot and

@@ -15,6 +15,7 @@
   #shade { position: absolute; left: 0; right: 0; bottom: 0; height: 320px; background: linear-gradient(transparent, rgb(0 0 0 / .85)); pointer-events: none; }
   #caption { position: absolute; left: 0; right: 0; bottom: 92px; text-align: center; color: #f2f2f2; font-size: 40px; font-weight: 500;
              letter-spacing: -.01em; text-shadow: 0 2px 20px rgb(0 0 0 / .7); }
+  #caption.top { top: 625px; bottom: auto; }
   #caption .pill { display: inline-block; max-width: 1240px; padding: 16px 30px 18px; border-radius: 18px; background: rgb(11 11 12 / .82); backdrop-filter: blur(12px); box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 20px 50px rgb(0 0 0 / .5); text-shadow: none; }
   #caption .kicker { display: block; margin-bottom: 8px; color: #3ecf8e; font-size: 19px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
   #tag { position: absolute; right: 190px; top: 96px; padding: 6px 14px; border-radius: 999px; background: rgb(0 0 0 / .6);
@@ -57,7 +58,7 @@ window.render = async (t) => {
   const local = t - shot.start;
   const isCard = shot.card === "clover";
   $("card").classList.toggle("hidden", !isCard);
-  $("shade").classList.toggle("hidden", isCard || !shot.caption);
+  $("shade").classList.toggle("hidden", isCard || !shot.caption || shot.captionAt === "top");
   if (isCard) {
     $("caption").textContent = "";
     $("tag").classList.add("hidden");
@@ -87,6 +88,7 @@ window.render = async (t) => {
   const a = clamp(960 - 160 - z * fx * W, W - W * z, 0), b = clamp(520 - 70 - z * fy * H, H - H * z, 0);
   $("frame").style.transform = `translate(${a}px, ${b}px) scale(${z})`;
   const cap = $("caption");
+  cap.classList.toggle("top", shot.captionAt === "top");
   cap.innerHTML = shot.caption ? `<span class="pill">${shot.kicker ? `<span class="kicker">${shot.kicker}</span>` : ""}${shot.caption}</span>` : "";
   const c = ease(local / 0.45) * (1 - ease((local - span + 0.35) / 0.35));
   cap.style.opacity = c;

@@ -196,7 +196,7 @@
     ]
    ],
    "kicker": "the router",
-   "caption": "every message is sorted before Charm acts on it"
+   "caption": "it learns what you care about, and stays quiet about the rest"
   },
   {
    "start": 30.0,
@@ -212,7 +212,7 @@
      1.8
     ]
    ],
-   "caption": "newsletters ignored, an expiring API key flagged"
+   "caption": "newsletters wait; an expiring API key interrupts you"
   },
   {
    "start": 32.5,
@@ -228,7 +228,7 @@
      1.75
     ]
    ],
-   "caption": "a reviewer catches its mistakes, like a missed extra credit"
+   "caption": "miss something that mattered? it learns from that"
   },
   {
    "start": 35.0,
@@ -244,7 +244,7 @@
      1.9
     ]
    ],
-   "caption": "it retrains every Sunday: 61% to 89%"
+   "caption": "every week it knows you better: 61% to 89%"
   },
   {
    "start": 37.5,
